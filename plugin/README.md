@@ -28,6 +28,10 @@ Each time a session starts, the plugin does the following in the background; the
 3. **Installs shell completion** for `claudestra` and `clost` in zsh, bash or fish: a script under `~/.local/share/claudestra/` with one marked line in `~/.zshrc` or `~/.bashrc` that loads it, or a file in fish's completions folder.
 4. **Reminds the user to run `claudestra setup`**, with a notice, until they have chosen their preferences.
 
+## Tools
+
+The plugin offers the claudestra commands sessions run most as tools, each running the CLI: `whoami`, `show`, `summary`, `session_list`, `staff_list`, `open_items_list` and `permissions`, which read and answer with JSON, and `open_items_add`, `open_items_update` and `open_items_delete`. They appear as `mcp__claudestra__<name>`, so permission rules can allow or deny each one; claudestra applies its own rules to every call, as it does on the command line.
+
 ## Compaction
 
 For a session on claudestra's staff, the plugin also looks after compaction, so that the staffer's records are current when its conversation is compacted:

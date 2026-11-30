@@ -13,6 +13,8 @@ This skill is the commands and who may run them. claudestra's plugin has three m
 
 - `claudestra whoami`: who claudestra takes you to be (from the process chain, never an argument), your scope, and who manages you.
 - `claudestra permissions`: who may take each action, as the rules stand; what trust.yaml changed from the defaults is marked `*`.
+
+Where the plugin is loaded, the commands sessions run most are also tools, `mcp__claudestra__<name>`: `whoami`, `show`, `summary`, `session_list`, `staff_list`, `open_items_list`, `permissions`, `open_items_add`, `open_items_update` and `open_items_delete`. Each runs the CLI as this session, with the same rules; prefer them to the shell for these.
 - `claudestra preferences`: the user's choices about how sessions work for them. Follow them; a preference marked "not chosen" means ask the user.
 
 Run from a session, claudestra is in **restricted mode** and says so on stderr: anything the user alone may do is refused.

@@ -5,9 +5,11 @@
 // rules in the user's settings, so it holds whether or not this plugin is enabled; the plugin puts it
 // back at every session's start once the pinned claudestra is installed, and offers no way to leave it out.
 // It also looks after compaction (compact.ts), and answers `claudestra session compact` through the files
-// in claudestra's state folder that ops/compact.py describes.
+// in claudestra's state folder that ops/compact.py describes; and it offers claudestra's commands as tools
+// (tools.ts).
 import type { EngineInterface, Register } from 'claude-code'
 import { type Answer, Compaction, type Deps, type Request } from './compact'
+import { answer, TOOLS } from './tools'
 
 // The claudestra this plugin pins; a test holds it to plugin.json's version.
 export const VERSION = '0.4.0'
@@ -138,6 +140,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    for (const t of TOOLS) await $.tool.register({ name: t.name, description: t.description, inputSchema: t.inputSchema })
     const env = async () => await $.process.hookEnv()
     const sid = async () => (await env()).CLAUDE_CODE_SESSION_ID ?? ''
     compaction = new Compaction(deps($, () => cli, sid), compactAt)
@@ -164,6 +167,12 @@ export const register: Register = (on, options) => {
     })
     return started
   })
+
+  for (const t of TOOLS)
+    on('tool.run', { tool: `mcp__claudestra__${t.name}` }, async ($, e) => {
+      if (cli === undefined) return { deny: `claudestra ${VERSION} is not installed; the notice when this session started says how` }
+      return answer(await io($).run([cli, ...t.argv(e as Record<string, unknown>)], 120_000))
+    })
 
   on('session.compact', async ($, e, next) => {
     if (e.agentId === undefined && e.trigger === 'manual' && compaction !== undefined) {
