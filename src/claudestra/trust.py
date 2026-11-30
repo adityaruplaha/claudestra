@@ -131,6 +131,8 @@ class Trust:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     dismissed: set[str] = field(default_factory=set)  # session IDs with a file in staff-dismissed.d/
+    # What differs from the built-in permission rules: verb -> {"allow": [...], "deny": [...]} (DESIGN.md §6.1)
+    permissions: dict[str, dict[str, list[str]]] = field(default_factory=dict)
 
     @property
     def config(self) -> Path:
@@ -232,6 +234,7 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
     protected: list[Path] = []
     protected_raw: dict[str, list[str]] = {}
     machines: dict[str, MachineConf] = {}
+    permissions: dict[str, dict[str, list[str]]] = {}
     if trust_file.is_file():
         raw = _load_yaml(trust_file, "trust.yaml", errors)
         for sid, entry in (raw.get("sessions") or {}).items():
@@ -271,8 +274,9 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
             protected_raw[str(h)] = list(folders)
             if str(h).lower() == host.lower():
                 protected = [expand(f, home) for f in folders]
-        if set(raw) - {"sessions", "machines"}:
-            errors.append(f"trust.yaml: unknown keys {sorted(set(raw) - {'sessions', 'machines'})}")
+        permissions = _permissions(raw.get("permissions"), errors)
+        if set(raw) - {"sessions", "machines", "permissions"}:
+            errors.append(f"trust.yaml: unknown keys {sorted(set(raw) - {'sessions', 'machines', 'permissions'})}")
     else:
         warnings.append(f"no {trust_file}: no session may act on another; the user can, from a terminal")
 
@@ -332,7 +336,31 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
     for sid, scope in scopes.items():
         if sid not in on_staff and sid not in dismissed:
             errors.append(f"trust.yaml: {sid} has {scope} scope but no staff file; hire it, or revoke the scope")
-    return Trust(scopes, protected, protected_raw, staff, machines, trust_file, errors, warnings, dismissed)
+    return Trust(
+        scopes, protected, protected_raw, staff, machines, trust_file, errors, warnings, dismissed, permissions
+    )
+
+
+def _permissions(raw, errors: list[str]) -> dict[str, dict[str, list[str]]]:
+    """trust.yaml's `permissions`, as written: each verb's `allow` and `deny`, lists of relations or kinds.
+    Whether each verb and relation is one claudestra knows is `claudestra check`'s to say."""
+    if raw is None:
+        return {}
+    shape = "trust.yaml: permissions: must map each action to allow and deny, each a list of relations"
+    if not isinstance(raw, dict):
+        errors.append(shape)
+        return {}
+    out: dict[str, dict[str, list[str]]] = {}
+    for verb, entry in raw.items():
+        if (
+            not isinstance(entry, dict)
+            or set(entry) - {"allow", "deny"}
+            or not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in entry.values())
+        ):
+            errors.append(f"{shape} ({verb})")
+            continue
+        out[str(verb)] = {k: list(v) for k, v in entry.items() if v}
+    return out
 
 
 def machine_problem(hostname: str, machine_id: str | None, machines: dict[str, MachineConf]) -> str | None:

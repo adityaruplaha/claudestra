@@ -15,7 +15,7 @@ from .permissions import USER, Relations
 
 class Send(SessionAction):
     verb = "send"
-    who = Relations(frozenset({USER}))
+    who = Relations(frozenset({USER}), frozenset())  # moving between machines is the user's alone
 
     def __init__(self, session, host: str, dest: str | None = None, src: Path | None = None, copy_memory: bool = False):
         super().__init__(session)

@@ -1,5 +1,6 @@
-"""`claudestra trust …`: trust.yaml, changed by command rather than by hand. Every change is the user's alone,
-and refused in restricted mode; `trust show` is for anyone."""
+"""`claudestra trust …`: trust.yaml, changed by command rather than by hand. Every change is the user's, and
+refused in restricted mode, but for those the user delegates to a device scope in trust.yaml's `permissions`
+(DESIGN.md §6.1), which `trust permissions` changes; `trust show` is for anyone."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import typer
 from ..actions.trust_autostart import TrustAutostart
 from ..actions.trust_grant import TrustGrant
 from ..actions.trust_machine import TrustMachine
+from ..actions.trust_permissions import TrustPermissions
 from ..actions.trust_protect import TrustProtect
 from ..actions.trust_revoke import TrustRevoke
 from ..actions.trust_show import TrustShow
@@ -131,3 +133,43 @@ def machine(
 ) -> None:
     """Describe a machine in trust.yaml, or remove it. This machine's home and ID are worked out here."""
     _do(TrustMachine(_change(change), host, home, machine_id, ssh), yes, dry)
+
+
+permissions_app = typer.Typer(
+    no_args_is_help=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+    help="Who may do what, where it differs from the defaults (`claudestra permissions` shows the rules).",
+)
+trust_app.add_typer(permissions_app, name="permissions")
+ActionArg = Annotated[
+    str, typer.Argument(help="The action, as `claudestra permissions` names it (quote one with spaces).")
+]
+WhoArg = Annotated[
+    str,
+    typer.Argument(
+        help="A relation (user, manager, device-over-manager, …) or, for an action on anything else, a kind."
+    ),
+]
+
+
+@permissions_app.command("allow")
+def permissions_allow(action: ActionArg, who: WhoArg, dry: Dry = False, yes: Yes = False) -> None:
+    """Allow an action to a relation or kind its default does not, or take back a deny."""
+    _do(TrustPermissions("allow", action, who), yes, dry)
+
+
+@permissions_app.command("deny")
+def permissions_deny(action: ActionArg, who: WhoArg, dry: Dry = False, yes: Yes = False) -> None:
+    """Deny an action to a relation or kind its default allows, or take back an allow."""
+    _do(TrustPermissions("deny", action, who), yes, dry)
+
+
+@permissions_app.command("reset")
+def permissions_reset(
+    action: Annotated[str | None, typer.Argument(help="The action; none resets every one.")] = None,
+    who: Annotated[str | None, typer.Argument(help="The relation or kind; none resets the whole action.")] = None,
+    dry: Dry = False,
+    yes: Yes = False,
+) -> None:
+    """Put permissions back to their defaults: one relation's on an action, one action's, or all of them."""
+    _do(TrustPermissions("reset", action, who), yes, dry)

@@ -42,7 +42,7 @@ clost setup
 - A **device scope** is a machine's top manager, under you: it organises the machine's sessions and runs what no folder manager holds.
 - A **specialist** is a staffer with no scope.
 
-You alone decide who is on the staff with what scope (`clost trust`). claudestra works out who is calling from the process chain, never from an argument, so a session cannot claim to be someone else, and when any Claude process is in the chain it refuses whatever is yours alone. `clost whoami` says who claudestra takes you to be, and `clost permissions` who may do what.
+You alone decide who is on the staff with what scope (`clost trust`). claudestra works out who is calling from the process chain, never from an argument, so a session cannot claim to be someone else, and when any Claude process is in the chain it refuses whatever is yours alone. `clost whoami` says who claudestra takes you to be, and `clost permissions` who may do what. Who may do what is yours to change, within limits: `clost trust permissions allow | deny | reset` keeps what differs from the defaults in `trust.yaml`.
 
 ## Commands
 
@@ -92,7 +92,7 @@ Every reading command takes `--json`.
 
 **Installing parts one at a time**: `clost install guard | remote-control | login-unit | completion`
 
-**Trust**: `clost trust show | grant | revoke | autostart | protect | machine` (changes are yours alone)
+**Trust**: `clost trust show | grant | revoke | autostart | protect | machine | permissions` (changes are yours, unless you delegate some of them to a device scope with `trust permissions`)
 
 **Preferences**: `clost preferences` shows them; `clost preferences KEY [VALUE]` sets one (you only). Sessions follow them:
 

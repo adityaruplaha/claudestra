@@ -32,7 +32,8 @@ class Whoami(ReadOnlyAction):
         me = c.trust.staff_file(subject.session)
         rules = matrix()
         may = {
-            v: [a.name for a in c.trust.staff if _may(v, rules[v].allowed, subject, Session(a.session))] for v in VERBS
+            v: [a.name for a in c.trust.staff if _may(v, rules[v].effective(v), subject, Session(a.session))]
+            for v in VERBS
         }
         return Identity(
             subject, c.restricted, c.chain, c.trust.managed_by(me) if me else None, may, _spawn_in(c, subject)

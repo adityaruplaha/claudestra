@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..ops import inspect
 from .base import ReadOnlyAction
+from .permissions import permission_problems
 
 
 class Check(ReadOnlyAction):
@@ -12,4 +13,5 @@ class Check(ReadOnlyAction):
     def run(self) -> tuple[list[str], list[str]]:
         """(problems, warnings)."""
         c = self.context
-        return inspect.config_report(c.fs, c.trust, c.machine.hostname)
+        problems, warnings = inspect.config_report(c.fs, c.trust, c.machine.hostname)
+        return problems + permission_problems(c.trust.permissions), warnings

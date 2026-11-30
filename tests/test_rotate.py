@@ -139,7 +139,7 @@ def test_a_specialist_that_starts_at_login_is_the_users_to_rotate(home: Home, se
     c = home.acting(HUMAN)
     trust_with(home, {A: "folder"}, [B])
     c._subject = Caller("folder", A, "mgr", 1, folder=top)
-    with pytest.raises(Refused, match="trust.yaml.*is for the user"):
+    with pytest.raises(Refused, match="rotate a staffer in trust.yaml needs one of: user"):
         staffer(B).rotate(claude, "b", socket=socket, reason="r").perform()
 
 

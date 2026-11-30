@@ -1,5 +1,6 @@
 """`claudestra trust protect add|remove`: a machine's protected folders, whose sessions may not leave
-them. The user's alone."""
+them. The user's; protecting one, on its own machine, for a device scope the user allows it in trust.yaml's
+`permissions`. Unprotecting is the user's alone."""
 
 from __future__ import annotations
 
@@ -9,12 +10,12 @@ from ..caller import Refused
 from ..ops import trust_file
 from ..trust import tilde
 from .base import Action
-from .permissions import Kinds
+from .permissions import Kinds, on_this_machine, require_kind
 
 
 class TrustProtect(Action):
     verb = "trust protect"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({"human"}), frozenset({"device"}))
     needs: list[str] = []
     reversible = True
 
@@ -36,6 +37,12 @@ class TrustProtect(Action):
             raise Refused(f"{self.written} is already protected on {host}")
         if not self.add and self.written not in listed:
             raise Refused(f"{self.written} is not protected on {host}")
+
+    def authorize(self) -> None:
+        super().authorize()
+        if not self.add:
+            require_kind("unprotecting a folder", self.subject, frozenset({"human"}))
+        on_this_machine(self, host=self.host or self.context.machine.hostname)
 
     def describe(self) -> list[str]:
         host = self.host or self.context.machine.hostname

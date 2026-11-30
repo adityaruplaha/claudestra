@@ -1,7 +1,7 @@
 """Writing trust.yaml, for `claudestra trust` (DESIGN.md §6.1).
 
 The file is claudestra's to write, in its own layout: machines first, then sessions, each session ID
-followed by a comment with the session's current name. The comments are generated on every write, so
+followed by a comment with the session's current name, then the permissions that differ from the defaults. The comments are generated on every write, so
 they never go stale, and a comment written by hand does not survive the next change.
 """
 
@@ -65,6 +65,14 @@ def emit(raw: dict, name_of: Callable[[str], str | None]) -> str:
         for sid, entry in raw["sessions"].items():
             out.append(f"  {sid}:{_comment(sid, name_of)}")
             out.append(f"    scope: {_q(entry['scope'])}")
+        out.append("")
+    if raw.get("permissions"):
+        out.append("permissions:")
+        for verb, entry in raw["permissions"].items():
+            out.append(f"  {_q(str(verb))}:")
+            for k in ("allow", "deny"):
+                if entry.get(k):
+                    out.append(f"    {k}: [{', '.join(_q(x) for x in entry[k])}]")
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -74,6 +82,15 @@ def _tidy(raw: dict) -> None:
         for k in ("ssh", "autostart", "protected"):
             if not mc.get(k):
                 mc.pop(k, None)
+    perms = raw.get("permissions") or {}
+    for verb in list(perms):
+        for k in ("allow", "deny"):
+            if not perms[verb].get(k):
+                perms[verb].pop(k, None)
+        if not perms[verb]:
+            del perms[verb]
+    if not perms:
+        raw.pop("permissions", None)
 
 
 def change(path: Path, edit: Callable[[dict], None], name_of: Callable[[str], str | None]) -> str | None:

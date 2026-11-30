@@ -17,7 +17,7 @@ from ..actions.check import Check
 from ..actions.doctor import Doctor
 from ..actions.fix_audit import FixAudit
 from ..actions.ls import List
-from ..actions.permissions import Kinds, Relations, ToFolder
+from ..actions.permissions import SLUGS, Kinds, Relations, ToFolder
 from ..actions.permissions_view import Permissions
 from ..actions.whoami import Whoami
 from ..ops import remote_control
@@ -373,31 +373,71 @@ def log(
 
 @app.command()
 def permissions(as_json: AsJson = False) -> None:
-    """Who may take each action: on a session, by the caller's relation to it; otherwise, by the caller's kind."""
+    """Who may take each action: on a session, by the caller's relation to it; otherwise, by the caller's kind.
+    As the rules stand, with what trust.yaml changed from the defaults marked *."""
     relations, rules = refusing(Permissions().perform)
     if as_json:
 
-        def rule(r) -> dict:
+        def rule(verb, r) -> dict:
             if isinstance(r, Relations):
-                return {"relations": sorted(r.allowed), "to_folder": isinstance(r, ToFolder)}
+                return {
+                    "relations": sorted(r.effective(verb)),
+                    "default": sorted(r.allowed),
+                    "grantable": sorted(r.grantable),
+                    "to_folder": isinstance(r, ToFolder),
+                }
             if isinstance(r, Kinds):
-                return {"kinds": sorted(r.kinds)}
+                return {
+                    "kinds": sorted(r.effective(verb)),
+                    "default": sorted(r.kinds),
+                    "grantable": sorted(r.grantable),
+                }
             return {"anyone": r.note}
 
-        print(json.dumps({"relations": relations, "actions": {v: rule(r) for v, r in rules.items()}}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "relations": relations,
+                    "names": {r: SLUGS[r] for r in relations},
+                    "actions": {v: rule(v, r) for v, r in rules.items()},
+                },
+                indent=2,
+            )
+        )
         return
     t = Table(box=None, header_style="bold", pad_edge=False)
     t.add_column("action", style="bold", no_wrap=True)
     for r in relations:
-        t.add_column(r, justify="center")
+        t.add_column(f"{r}\n({SLUGS[r]})", justify="center")
     t.add_column("otherwise, by kind")
+    names = {"human": "the user", "device": "device scope"}
     for verb, rule in rules.items():
         if isinstance(rule, Relations):
-            yes = [Text("yes", style="green") if r in rule.allowed else Text("-", style="dim") for r in relations]
-            t.add_row(verb, *yes, "to the folder it will work in" if isinstance(rule, ToFolder) else "")
+            now = rule.effective(verb)
+
+            def cell(r, now=now, rule=rule):
+                changed = (r in now) != (r in rule.allowed)
+                if r in now:
+                    return Text("yes*" if changed else "yes", style="green")
+                return Text("no*", style="red") if changed else Text("-", style="dim")
+
+            t.add_row(
+                verb,
+                *(cell(r) for r in relations),
+                "to the folder it will work in" if isinstance(rule, ToFolder) else "",
+            )
         elif isinstance(rule, Kinds):
-            kinds = " or ".join({"human": "the user", "device": "device scope"}.get(k, k) for k in sorted(rule.kinds))
-            t.add_row(verb, *("" for _ in relations), kinds)
+            now = rule.effective(verb)
+            kinds = " or ".join(names.get(k, k) for k in sorted(now)) or "no one"
+            t.add_row(verb, *("" for _ in relations), kinds + ("*" if now != rule.kinds else ""))
         else:
             t.add_row(verb, *("" for _ in relations), rule.note)
     out.print(t)
+    from ..context import Context
+
+    if Context.current().trust.permissions:
+        out.print(
+            Text(
+                "* changed from the default in trust.yaml; `claudestra trust permissions reset` undoes it", style="dim"
+            )
+        )

@@ -405,11 +405,13 @@ def test_every_changing_action_declares_who_may_take_it():
         "attach", "compact", "completion", "describe", "dismiss", "fetch", "fix the audit", "guard", "hire", "install", "move", "purge", "rename",
         "fix-name", "preferences", "rotate", "staff history add",
             "open-items add", "open-items update", "open-items delete", "open-items reassign", "remote-control", "restore", "send", "spawn", "uninstall", "start", "stop", "trash", "type",
-        "trust grant", "trust revoke", "trust autostart", "trust protect", "trust machine",
+        "trust grant", "trust revoke", "trust autostart", "trust protect", "trust machine", "trust permissions",
         "local-folder assign", "local-folder remove",
+        "rotate a staffer in trust.yaml", "purge moved copies", "restore a specialist",
     }  # fmt: skip
-    # the audit's fixes are each authorized as their own verb; the guard and completion only add
-    assert all(R[v] for v in R if v not in ("fix the audit", "guard", "completion"))
+    # the audit's fixes are each authorized as their own verb; the guard and completion only add; restoring a
+    # specialist is no one's by default, only a manager's where trust.yaml allows it
+    assert all(R[v] for v in R if v not in ("fix the audit", "guard", "completion", "restore a specialist"))
     assert R["send"] == {perm.USER} and R["restore"] == {"human", "device"}
 
 
@@ -494,8 +496,8 @@ def test_trust_commands_write_their_own_layout_and_undo(home: Home):
     revoke.undo()
     assert Context.current().trust.scope(A) == "folder"
     c._subject = Caller("device", B, "d", 1)
-    with pytest.raises(Refused, match="is for the user"):
-        TrustRevoke(A).perform()  # changing trust is the user's alone
+    with pytest.raises(Refused, match="trust revoke needs one of: user"):
+        TrustRevoke(A).perform()  # changing trust is the user's, unless the user allows it
 
 
 def test_audit_errors_are_typed_and_say_whether_they_can_be_fixed(home: Home):

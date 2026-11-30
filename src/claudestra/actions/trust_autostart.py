@@ -1,16 +1,17 @@
-"""`claudestra trust autostart add|remove`: which staffers a machine's login unit starts. The user's alone."""
+"""`claudestra trust autostart add|remove`: which staffers a machine's login unit starts. The user's; on its own
+machine, for a device scope the user allows it in trust.yaml's `permissions`."""
 
 from __future__ import annotations
 
 from ..caller import Refused
 from ..ops import trust_file
 from .base import Action
-from .permissions import Kinds
+from .permissions import D_MANAGED, D_MANAGER, D_UNMANAGED, USER, Relations, on_this_machine
 
 
 class TrustAutostart(Action):
     verb = "trust autostart"
-    who = Kinds(frozenset({"human"}))
+    who = Relations(frozenset({USER}), frozenset({D_MANAGER, D_UNMANAGED, D_MANAGED}))
     needs: list[str] = []
     reversible = True
 
@@ -35,6 +36,10 @@ class TrustAutostart(Action):
                 raise Refused(f"{sid} already starts at login on {host}")
         elif sid not in mc.autostart:
             raise Refused(f"{sid} does not start at login on {host}")
+
+    def authorize(self) -> None:
+        super().authorize()
+        on_this_machine(self, self.object, self._host())
 
     def describe(self) -> list[str]:
         sid = self.object

@@ -1,4 +1,5 @@
-"""`claudestra trust grant`: give a staffer a scope. The user's alone."""
+"""`claudestra trust grant`: give a staffer a scope. The user's; folder scope, on its own machine, for a device
+scope the user allows it in trust.yaml's `permissions`. Device scope is the user's alone."""
 
 from __future__ import annotations
 
@@ -7,12 +8,12 @@ from ..claude_fs import UUID
 from ..ops import trust_file
 from ..trust import SCOPES
 from .base import Action
-from .permissions import Kinds
+from .permissions import D_MANAGED, D_UNMANAGED, USER, Relations, on_this_machine, require_kind
 
 
 class TrustGrant(Action):
     verb = "trust grant"
-    who = Kinds(frozenset({"human"}))
+    who = Relations(frozenset({USER}), frozenset({D_UNMANAGED, D_MANAGED}))
     needs: list[str] = []
     reversible = True
 
@@ -31,6 +32,12 @@ class TrustGrant(Action):
             raise Refused(f"{sid} is not on the staff; a scope is a staffer's, so hire it first")
         if c.trust.scopes.get(sid) == self.scope:
             raise Refused(f"{sid} already has {self.scope} scope")
+
+    def authorize(self) -> None:
+        if self.scope == "device":
+            require_kind("granting device scope", self.subject, frozenset({"human"}))
+        super().authorize()
+        on_this_machine(self, self.object)
 
     def describe(self) -> list[str]:
         sid = self.object

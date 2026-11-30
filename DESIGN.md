@@ -183,6 +183,11 @@ The relations, with D for a device scope:
 | move | ✅ | | ✅ | | | | | |
 | trash | ✅ | | | | | | ✅ | |
 | send | ✅ | | | | | | | |
+| trust grant | ✅ | | | | | | | |
+| trust revoke | ✅ | | | | | | | |
+| trust autostart | ✅ | | | | | | | |
+| rotate a staffer in trust.yaml | ✅ | | | | | | | |
+| restore a specialist | | | | | | | | |
 | open-items add | ✅ | | | | | | | |
 | open-items update | ✅ | | | | | | | |
 | open-items delete | ✅ | | | | | | | |
@@ -190,17 +195,48 @@ The relations, with D for a device scope:
 | local-folder assign | ✅ | | ✅ | ✅ | ✅ | ✅ | | |
 | local-folder remove | ✅ | | ✅ | ✅ | ✅ | ✅ | | |
 
-✅ allowed; ⚠️ allowed, with a caveat noted here; blank, refused. `fix-name`, `describe` and `staff history add` also allow the staffer itself. The `open-items` actions are on the manager that holds the item, and allow it and the user alone: another manager's project is that manager's to keep, even one that answers to it. For `hire` and `spawn`, the columns are the relation the subject would have to the session once hired or begun. `rotate` of a staffer with a scope, or one that starts at login, is the user's alone, since it rewrites `trust.yaml`. `local-folder assign` and `remove` act only on a staffer whose session lives on another machine, and change only this machine's folder in its staff file; while the user's preference `device-scopes-machine-bound` holds (it does unless set to `no`), `assign` refuses a device scope, and `machine send` and `fetch` refuse to move one, since a device scope belongs to its own machine; set to `no`, each goes ahead with a warning.
+✅ allowed; ⚠️ allowed, with a caveat noted here; blank, refused. `fix-name`, `describe` and `staff history add` also allow the staffer itself. The `open-items` actions are on the manager that holds the item, and allow it and the user alone: another manager's project is that manager's to keep, even one that answers to it. For `hire` and `spawn`, the columns are the relation the subject would have to the session once hired or begun. `rotate` of a staffer with a scope, or one that starts at login, rewrites `trust.yaml`, so it follows its own rule, `rotate a staffer in trust.yaml`, in place of `rotate`'s. `trust grant`, `trust revoke` and `trust autostart` act on the staffer they change; `restore a specialist` is the rule `restore` applies to a manager, by the folder the trashed session worked in. `local-folder assign` and `remove` act only on a staffer whose session lives on another machine, and change only this machine's folder in its staff file; while the user's preference `device-scopes-machine-bound` holds (it does unless set to `no`), `assign` refuses a device scope, and `machine send` and `fetch` refuse to move one, since a device scope belongs to its own machine; set to `no`, each goes ahead with a warning.
 
 **Actions on anything else:**
 
 | Action | Who |
 | :--- | :--- |
 | restore | the user, or a device scope |
-| attach, fetch, install, preferences, purge, remote-control, uninstall | the user |
-| trust grant, trust revoke, trust autostart, trust protect, trust machine | the user |
+| attach, fetch, install, preferences, purge, purge moved copies, remote-control, uninstall | the user |
+| trust protect, trust machine, trust permissions | the user |
 
 Anything the user alone may do is refused in restricted mode (§5). A session off the staff can be started, stopped and renamed only by the user, since no relation but the user's reaches it.
+
+**Changing the rules.** The tables are the defaults. The user changes them in `trust.yaml`, under `permissions`, which holds only what differs from the defaults: for an action, the relations (or, for an action on anything else, the kinds) it allows besides its default, and those it does not, by the names below.
+
+```yaml
+permissions:
+  stop:
+    allow: [device-over-managed]
+    deny: [manager]
+  trust grant:
+    allow: [device-over-unmanaged, device-over-managed]
+```
+
+The relations are named `user`, `manager`, `device-over-manager`, `device-over-unmanaged`, `device-over-managed`, `device-over-device`, `device-over-unstaffed` and `login-over-autostart`; the kinds `user` and `device`. `claudestra trust permissions allow ACTION WHO`, `deny ACTION WHO` and `reset [ACTION [WHO]]` change the section; `reset` takes the overrides away, back to the default, and the section never holds a default. `claudestra permissions` prints each rule as it stands, marking what the config changed, and `claudestra check` reports an entry it cannot apply, which is ignored.
+
+What the config may do is bounded, so that no session can widen its own reach or act for the machine as the user:
+
+- **Taking away:** any relation or kind but the user's; the user is never denied anything.
+- **Adding, to an action on a session:** any relation but the login unit's, which only starts staffers at login. `send` takes none, since moving between machines is the user's alone.
+- **Adding, to an action that is otherwise the user's alone:** only these, each of them by a device scope, for its own machine and the staffers on it:
+
+| Rule | The config may also allow |
+| :--- | :--- |
+| trust grant | D: unmanaged, D: managed (folder scope only) |
+| trust revoke | D: manager |
+| trust autostart | D: manager, D: unmanaged, D: managed |
+| rotate a staffer in trust.yaml | D: manager, D: unmanaged, D: managed |
+| trust protect | a device scope (protecting only) |
+| purge moved copies | a device scope |
+| restore a specialist | Manager |
+
+- **Fixed, whatever the config says:** restricted mode; no session acting on itself; the `permissions` section itself; granting device scope; `trust machine`; unprotecting a folder; `attach`, `fetch`, `send`, `install`, `remote-control`, `uninstall` and `preferences`.
 
 ### 6.2 Staff files
 

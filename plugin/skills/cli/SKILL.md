@@ -12,7 +12,7 @@ This skill is the commands and who may run them. claudestra's plugin has three m
 ## First, find out who you are to it
 
 - `claudestra whoami`: who claudestra takes you to be (from the process chain, never an argument), your scope, and who manages you.
-- `claudestra permissions`: who may take each action.
+- `claudestra permissions`: who may take each action, as the rules stand; what trust.yaml changed from the defaults is marked `*`.
 - `claudestra preferences`: the user's choices about how sessions work for them. Follow them; a preference marked "not chosen" means ask the user.
 
 Run from a session, claudestra is in **restricted mode** and says so on stderr: anything the user alone may do is refused.
@@ -30,7 +30,7 @@ A session has no terminal, so give every argument: claudestra picks from a list 
 - **`trash`**: `list`, `add`, `restore`; `purge` is the user's, of the entries named or those passing `--older-than`, `--moved` and `--moved-to HOST` (the copies a send or fetch left behind). `trash list` shows when each entry was trashed and why.
 - **`machine`**: `list`; `send` and `fetch` are the user's.
 - **`install`**: `guard` and `completion` anyone may run; `remote-control` and `login-unit` are the user's. If `clost` does not complete in the user's shell, run `claudestra install completion -y`.
-- **`trust`**: `show`; every change is the user's.
+- **`trust`**: `show`; every change is the user's, except those the user has delegated to a device scope under `permissions` in trust.yaml (granting or revoking folder scope, autostart, protecting a folder), which `claudestra permissions` shows marked `*`. `trust permissions allow | deny | reset` changes who may do what, and is the user's alone.
 
 ## The chain of command
 

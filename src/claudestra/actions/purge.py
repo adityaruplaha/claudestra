@@ -1,6 +1,7 @@
 """`claudestra trash purge`: delete trash entries for good, the ones named or every one the filters pass: older
 than some days, or left behind when their session moved to another machine, to any or to the ones given. The
-user's alone."""
+user's; purging only copies left behind by a move, for a device scope the user allows it in trust.yaml's
+`permissions` (`purge moved copies`), since the session lives on elsewhere."""
 
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ from .permissions import Kinds
 class Purge(Action):
     verb = "purge"
     who = Kinds(frozenset({"human"}))
+    moved_only = Kinds(frozenset({"human"}), frozenset({"device"}), key="purge moved copies")
+    also = (moved_only,)
     needs: list[str] = []
 
     def __init__(self, choice: trash_ops.Choice):
@@ -27,6 +30,13 @@ class Purge(Action):
         if unknown := [h for h in self.choice.moved_to if h.lower() not in known]:
             raise Refused(f"--moved-to: trust.yaml names no machine {', '.join(unknown)}")
         self.doomed = trash_ops.purgeable(self.context.fs, self.choice)
+
+    def authorize(self) -> None:
+        ch = self.choice
+        if not ch.names and (ch.moved or ch.moved_to):
+            self.moved_only.require(self)
+        else:
+            super().authorize()
 
     def describe(self) -> list[str]:
         manifests = dict(trash_ops.entries(self.context.fs))

@@ -5,6 +5,11 @@ the relations are, works one out (`relation`, from the same code that says who a
 `Trust.managers_over`), and refuses with the reason. Whatever is the user's alone is refused in restricted mode,
 whoever the subject is taken to be, since a Claude session may be driving the terminal. `matrix()`
 collects every action's rule, for `claudestra permissions`.
+
+A rule is the default. The user may change it in trust.yaml's `permissions` section (§6.1), which holds only
+what differs from the defaults: relations or kinds a verb allows besides its default, and ones it does not.
+Each rule says what may be added to it (`grantable`); the user is never taken away, a session never acts on
+itself, and nothing grants what restricted mode refuses.
 """
 
 from __future__ import annotations
@@ -95,6 +100,21 @@ def relation_to_folder(subject: Caller, folder: Path, sid: str) -> str:
     return NONE
 
 
+def on_this_machine(action, sid: str | None = None, host: str | None = None) -> None:
+    """A change to trust.yaml the user delegated is made by a session for its own machine only: for a staffer
+    with a folder there, and to that machine's entry."""
+    c = action.context
+    if action.subject.kind == "human":
+        return
+    here = c.machine.hostname.lower()
+    if host is not None and host.lower() != here:
+        raise Refused(f"{action.verb} by a session is for its own machine, {c.machine.hostname}, not {host}")
+    if sid is not None:
+        sf = c.trust.staff_file(sid)
+        if sf is None or not any(h.lower() == here for h in sf.folders):
+            raise Refused(f"{action.verb} by a session is for staffers on its own machine, {c.machine.hostname}")
+
+
 def require_on_session(verb: str, subject: Caller, session, allowed: frozenset[str], rel: str | None = None) -> None:
     """Refuse unless the subject's relation to the session (worked out here unless given) is one of
     `allowed`, saying why not."""
@@ -115,8 +135,11 @@ def require_on_session(verb: str, subject: Caller, session, allowed: frozenset[s
 def require_kind(verb: str, subject: Caller, kinds: frozenset[str]) -> None:
     """Refuse unless the subject's kind is one of `kinds`, and anything the user's alone in restricted mode."""
     if subject.kind not in kinds:
-        who = " or ".join(
-            {"human": "the user at a terminal", "device": "a device-scope session"}[k] for k in sorted(kinds)
+        who = (
+            " or ".join(
+                {"human": "the user at a terminal", "device": "a device-scope session"}.get(k, k) for k in sorted(kinds)
+            )
+            or "no one"
         )
         raise Refused(f"{verb} is for {who}; the caller is {subject.describe()}")
     if kinds == {"human"} and Context.current().restricted:
@@ -124,6 +147,37 @@ def require_kind(verb: str, subject: Caller, kinds: frozenset[str]) -> None:
 
 
 RELATIONS = [USER, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_OTHER, LOGIN_AUTOSTART]
+
+# How trust.yaml's `permissions` section names each relation, and each subject kind a Kinds rule names.
+SLUGS = {
+    USER: "user",
+    MANAGER: "manager",
+    D_MANAGER: "device-over-manager",
+    D_UNMANAGED: "device-over-unmanaged",
+    D_MANAGED: "device-over-managed",
+    D_DEVICE: "device-over-device",
+    D_OTHER: "device-over-unstaffed",
+    LOGIN_AUTOSTART: "login-over-autostart",
+}
+KIND_SLUGS = {"human": "user", "device": "device", "folder": "manager", "unscoped": "specialist", "login": "login"}
+# What the config may add to a rule on a session, unless the rule says otherwise: any session's relation but
+# the login unit's, which only ever starts staffers at login.
+SESSION_GRANTABLE = frozenset({MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_OTHER})
+
+
+def overrides(verb: str) -> tuple[frozenset[str], frozenset[str]]:
+    """What trust.yaml's `permissions` adds to the verb's rule and takes from it, as slugs."""
+    o = Context.current().trust.permissions.get(verb, {})
+    return frozenset(o.get("allow", ())), frozenset(o.get("deny", ()))
+
+
+def configured(verb: str, default: frozenset[str], grantable: frozenset[str], slugs: dict[str, str]) -> frozenset[str]:
+    """The relations (or kinds) a verb allows: its default, with what the config adds from `grantable`, less
+    what it takes away, the user never among those taken."""
+    allow, deny = overrides(verb)
+    added = {r for r in grantable if slugs[r] in allow}
+    taken = {r for r in default | added if slugs.get(r) in deny and slugs.get(r) != "user"}
+    return frozenset((default | added) - taken)
 
 
 # --- the rules an action declares, as its `who` ----------------------------------------------------
@@ -134,35 +188,56 @@ class Rule(Protocol):
         """Refuse, saying why, unless the action's subject may take it."""
 
 
+def _session(obj):
+    """The session an action acts on: its object, or the session its object names (a session ID)."""
+    return obj if hasattr(obj, "on_staff") else Context.current().session(obj)
+
+
 @dataclass(frozen=True)
 class Relations:
-    """An action on a session: the subject's relations to it that may take it."""
+    """An action on a session: the subject's relations to it that may take it, and those the config may add.
+    `key` names the rule in the config where it is not the action's verb (a rule an action applies besides
+    its own, such as rotating a staffer that trust.yaml names)."""
 
     allowed: frozenset[str]
+    grantable: frozenset[str] = SESSION_GRANTABLE
+    key: str | None = None
+
+    def effective(self, verb: str) -> frozenset[str]:
+        return configured(self.key or verb, self.allowed, self.grantable, SLUGS)
 
     def require(self, action) -> None:
-        require_on_session(action.verb, action.subject, action.object, self.allowed)
+        verb = self.key or action.verb
+        require_on_session(verb, action.subject, _session(action.object), self.effective(verb))
 
 
 @dataclass(frozen=True)
 class ToFolder(Relations):
     """Hiring: the relation the subject would have to the specialist hired, worked out from the folder it
-    will work in (`action.folder_here`), since the session is not on the staff yet."""
+    will work in (`action.folder_here`), since the session is not on the staff yet. Restoring from the trash
+    uses it too, with the folder the session worked in."""
 
     def require(self, action) -> None:
-        rel = relation_to_folder(action.subject, action.folder_here, action.object.id)
-        require_on_session(action.verb, action.subject, action.object, self.allowed, rel)
+        verb = self.key or action.verb
+        rel = relation_to_folder(action.subject, action.folder_here, _session(action.object).id)
+        require_on_session(verb, action.subject, _session(action.object), self.effective(verb), rel)
 
 
 @dataclass(frozen=True)
 class Kinds:
-    """An action on anything else: the subject kinds that may take it; the user's alone is refused in restricted
-    mode."""
+    """An action on anything else: the subject kinds that may take it, and those the config may add; the
+    user's alone is refused in restricted mode."""
 
     kinds: frozenset[str]
+    grantable: frozenset[str] = frozenset()
+    key: str | None = None
+
+    def effective(self, verb: str) -> frozenset[str]:
+        return configured(self.key or verb, self.kinds, self.grantable, KIND_SLUGS)
 
     def require(self, action) -> None:
-        require_kind(action.verb, action.subject, self.kinds)
+        verb = self.key or action.verb
+        require_kind(verb, action.subject, self.effective(verb))
 
 
 @dataclass(frozen=True)
@@ -176,7 +251,8 @@ class Anyone:
 
 
 def matrix() -> dict[str, Rule]:
-    """Every action that changes something, by verb, with the rule it declares."""
+    """Every action that changes something, by verb, with the rule it declares, and every rule an action
+    applies besides its own (its `also`), by the rule's key."""
     from . import base, load_all
 
     load_all()
@@ -191,7 +267,46 @@ def matrix() -> dict[str, Rule]:
                 and sub is not base.Transaction
             ):
                 found[sub.verb] = sub.who
+                for rule in sub.__dict__.get("also", ()):
+                    found[rule.key] = rule
             walk(sub)
 
     walk(base.Action)
     return dict(sorted(found.items()))
+
+
+def grantable_slugs(rule: Rule) -> tuple[set[str], set[str]]:
+    """(what the config may add to a rule, what it may take from it), as slugs."""
+    if isinstance(rule, Relations):
+        return {SLUGS[r] for r in rule.grantable}, {SLUGS[r] for r in rule.allowed | rule.grantable if r in SLUGS} - {
+            "user"
+        }
+    if isinstance(rule, Kinds):
+        return {KIND_SLUGS[k] for k in rule.grantable}, {KIND_SLUGS[k] for k in rule.kinds | rule.grantable} - {"user"}
+    return set(), set()
+
+
+def permission_problems(permissions: dict[str, dict[str, list[str]]]) -> list[str]:
+    """What in trust.yaml's `permissions` claudestra cannot apply: an action it does not know, a relation the
+    rule cannot be given or have taken, and the user taken from anything. Such an entry is ignored."""
+    rules = matrix()
+    out = []
+    for verb, entry in permissions.items():
+        rule = rules.get(verb)
+        if rule is None:
+            out.append(f"trust.yaml: permissions: {verb}: no such action; `claudestra permissions` lists them")
+            continue
+        may_add, may_take = grantable_slugs(rule)
+        for slug in entry.get("allow", []):
+            if slug not in may_add:
+                out.append(
+                    f"trust.yaml: permissions: {verb}: {slug} cannot be allowed it; it can be given "
+                    + (", ".join(sorted(may_add)) or "nothing")
+                )
+        for slug in entry.get("deny", []):
+            if slug not in may_take:
+                out.append(
+                    f"trust.yaml: permissions: {verb}: {slug} cannot be denied it"
+                    + ("; the user is never denied anything" if slug == "user" else "")
+                )
+    return out

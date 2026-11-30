@@ -10,7 +10,8 @@ session is stopped, and the old session goes to the trash, where `claudestra tra
 The new session's first prompt is an opening written from the staff file, then the brief given; a session
 that rotates a staffer must give the brief, since only it knows where the work stands. Who may rotate is
 who may dismiss: the user, the staffer's manager, or the device scope where no manager holds it. A staffer
-with a scope or one that starts at login is the user's alone, since rotating it rewrites trust.yaml.
+with a scope or one that starts at login is the user's, since rotating it rewrites trust.yaml, and a device
+scope's over it where the user allows that in trust.yaml's `permissions` (`rotate a staffer in trust.yaml`).
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from ..ops.common import log
 from ..runners import Launch
 from ..trust import tilde
 from .base import SessionAction, tmux
-from .permissions import D_UNMANAGED, MANAGER, USER, Relations, require_kind
+from .permissions import D_MANAGED, D_MANAGER, D_UNMANAGED, MANAGER, USER, Relations, on_this_machine
 
 
 class Rotate(SessionAction):
@@ -35,6 +36,10 @@ class Rotate(SessionAction):
 
     verb = "rotate"
     who = Relations(frozenset({USER, MANAGER, D_UNMANAGED}))
+    in_trust = Relations(
+        frozenset({USER}), frozenset({D_MANAGER, D_UNMANAGED, D_MANAGED}), key="rotate a staffer in trust.yaml"
+    )
+    also = (in_trust,)
     needs = ["pid-files", "proc-start", "remote-control"]
     reversible = True
 
@@ -89,13 +94,11 @@ class Rotate(SessionAction):
             raise Refused("a session that rotates a staffer gives its brief, where the work stands; use --prompt")
 
     def authorize(self) -> None:
-        super().authorize()
-        if self._in_trust():
-            require_kind(
-                f"rotating {self.staffer.staff_name!r}, whose scope or autostart is in trust.yaml,",
-                self.subject,
-                frozenset({"human"}),
-            )
+        if not self._in_trust():
+            super().authorize()
+            return
+        self.in_trust.require(self)  # it rewrites trust.yaml: this rule alone says who may
+        on_this_machine(self, self.staffer.id)
 
     @property
     def prompt(self) -> str:
