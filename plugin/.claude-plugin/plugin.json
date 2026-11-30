@@ -38,6 +38,12 @@
       "title": "Install claudestra automatically",
       "description": "Off: when a session starts, the plugin checks that the claudestra it pins is installed, and if not, says the command that installs it. On: it runs that command itself, with uv tool install.",
       "default": false
+    },
+    "compact_at": {
+      "type": "number",
+      "title": "Compact a staffer past this many tokens",
+      "description": "Past this many tokens of context, the plugin has a staffer bring its records up to date and then compacts it, between turns; 0 leaves it to the staffer and the user.",
+      "default": 300000
     }
   }
 }

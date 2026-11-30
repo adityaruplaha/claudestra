@@ -431,3 +431,26 @@ def test_a_session_that_has_not_reported_its_status_yet_is_starting_not_stopped(
     (sess / "50.json").write_text(json.dumps(record | {"status": "idle"}))
     assert compact_ops.status(fs, A) == "idle"
     assert compact_ops.status(fs, B) is None  # not running
+
+
+def test_stale_compaction_files_are_pruned(home, tmp_path):
+    """A plugin's marker goes once its process is gone, an answer a day after it was given."""
+    import json
+    import os
+    import time
+
+    from claudestra.ops import compact as compact_ops
+
+    folder = compact_ops.requests()
+    folder.mkdir(parents=True)
+    proc = tmp_path / "proc"
+    (proc / "41").mkdir(parents=True)
+    (folder / "a.plugin.json").write_text(json.dumps({"pid": 41}))
+    (folder / "b.plugin.json").write_text(json.dumps({"pid": 42}))
+    (folder / "a.answer.json").write_text("{}")
+    old = folder / "b.answer.json"
+    old.write_text("{}")
+    os.utime(old, (time.time() - 2 * 86400,) * 2)
+    gone = compact_ops.prune(proc)
+    assert sorted(f.name for f in gone) == ["b.answer.json", "b.plugin.json"]
+    assert sorted(f.name for f in folder.iterdir()) == ["a.answer.json", "a.plugin.json"]

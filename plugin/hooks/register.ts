@@ -4,7 +4,10 @@
 // `claudestra setup` until they have chosen their preferences. The guard is the CLI's own, a PreToolUse hook and deny
 // rules in the user's settings, so it holds whether or not this plugin is enabled; the plugin puts it
 // back at every session's start once the pinned claudestra is installed, and offers no way to leave it out.
+// It also looks after compaction (compact.ts), and answers `claudestra session compact` through the files
+// in claudestra's state folder that ops/compact.py describes.
 import type { EngineInterface, Register } from 'claude-code'
+import { type Answer, Compaction, type Deps, type Request } from './compact'
 
 // The claudestra this plugin pins; a test holds it to plugin.json's version.
 export const VERSION = '0.3.1'
@@ -86,13 +89,95 @@ export async function ensure(io: Io, source: string, autoInstall: boolean): Prom
   return cli
 }
 
+// Where claudestra and this plugin talk about compacting: `compact/` in claudestra's state folder.
+const requests = async ($: EngineInterface) => {
+  const state = (await $.env.get('XDG_STATE_HOME')) || `${await $.env.get('HOME')}/.local/state`
+  return `${state}/claudestra/compact`
+}
+
+const STAFFER_TTL_MS = 60_000 // how long a reading of whether the session is on the staff stands
+const POLL_MS = 5_000 // how often the plugin looks for a request from `claudestra session compact`
+
+export const deps = ($: EngineInterface, cli: () => string | undefined, sid: () => Promise<string>): Deps => {
+  let staffer: { at: number; is: boolean } | undefined
+  return {
+    tokens: async () => (await $.session.usage()).context.tokens,
+    autoPoint: async () => {
+      const b = (await $.session.usage({ breakdown: 'summary' })).context.breakdown
+      if (b === undefined) return undefined
+      return b.rawMaxTokens - b.categories.filter(c => c.kind === 'buffer').reduce((n, c) => n + c.tokens, 0)
+    },
+    isStaffer: async () => {
+      const now = await $.clock.now()
+      if (staffer !== undefined && now - staffer.at < STAFFER_TTL_MS) return staffer.is
+      const path = cli()
+      if (path === undefined) return false
+      const shown = await io($).run([path, 'show', await sid(), '--json'])
+      let is = false
+      try {
+        is = shown?.exitCode === 0 && typeof JSON.parse(shown.stdout).staffer === 'string'
+      } catch {}
+      staffer = { at: now, is }
+      return is
+    },
+    prompt: text => $.prompt.submit({ text }),
+    note: text => $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } }),
+    compact: async instructions => (await $.session.compact(instructions ? { instructions } : {})).skip === undefined,
+    later: fn => void $.clock.after(0, fn),
+    now: () => Date.now(),
+  }
+}
+
 export const register: Register = (on, options) => {
   const source = typeof options.source === 'string' && options.source !== '' ? pinned(options.source) : RELEASE
   const autoInstall = options.auto_install === true
+  const compactAt = typeof options.compact_at === 'number' ? options.compact_at : 300_000
+  let cli: string | undefined
+  let compaction: Compaction | undefined
+  const handled = new Set<string>()
+
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    const env = async () => await $.process.hookEnv()
+    const sid = async () => (await env()).CLAUDE_CODE_SESSION_ID ?? ''
+    compaction = new Compaction(deps($, () => cli, sid), compactAt)
     // An install can take a while; the session does not wait.
-    $.clock.after(0, () => void ensure(io($), source, autoInstall))
+    $.clock.after(0, async () => {
+      cli = await ensure(io($), source, autoInstall)
+      if (cli === undefined) return
+      const folder = await requests($)
+      const id = await sid()
+      const pid = Number((await env()).CLAUDE_PID)
+      await $.fs.write(`${folder}/${id}.plugin.json`, JSON.stringify({ pid, version: VERSION }))
+      $.clock.every(POLL_MS, async () => {
+        let r: Request
+        try {
+          r = JSON.parse(await $.fs.read(`${folder}/${id}.request.json`))
+        } catch {
+          return // no request
+        }
+        if (typeof r.id !== 'string' || handled.has(r.id) || compaction === undefined) return
+        handled.add(r.id)
+        const a: Answer = await compaction.requested(r)
+        await $.fs.write(`${folder}/${id}.answer.json`, JSON.stringify(a))
+      })
+    })
     return started
+  })
+
+  on('session.compact', async ($, e, next) => {
+    if (e.agentId === undefined && e.trigger === 'manual' && compaction !== undefined) {
+      const skip = await compaction.manual(e.instructions).catch(() => undefined) // on a failure, it compacts
+      if (skip !== undefined) return { skip }
+    }
+    const done = await next(e)
+    if (e.agentId === undefined && e.trigger !== 'precompute' && done.messages !== undefined) compaction?.compacted()
+    return done
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const ended = await next(e)
+    if (e.agentId === undefined) $.clock.after(0, () => void compaction?.turnEnded(e.isAborted))
+    return ended
   })
 }

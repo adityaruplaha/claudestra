@@ -48,7 +48,7 @@ STOPPABLE = select.Sessions(running=True, many=True, help="Running sessions, by 
 RESTARTABLE = select.Sessions(here=True, many=True, help="Sessions, by name or ID; picked at a terminal.")
 RUNNING = select.Sessions(running=True)
 BUSY = select.Sessions(running=True, many=True, help="Running sessions, by name or ID; picked at a terminal.")
-STOPPED = select.Sessions(running=False, here=True)
+COMPACTABLE = select.Sessions(here=True)
 HIRABLE = select.Sessions(staff=False, here=True)
 STAFFER = select.Staffers()
 SPAWN_IN = select.Folder(message="Spawn it in which folder?", help="The folder it works in; browsed to at a terminal.")
@@ -273,22 +273,27 @@ def attach(
 @session_app.command()
 def compact(
     ctx: typer.Context,
-    session: STOPPED.arg = None,
+    session: COMPACTABLE.arg = None,
     instructions: Annotated[
         str, typer.Argument(help="What the summary should keep, as /compact takes it.", show_default=False)
     ] = "",
     timeout: Annotated[float, typer.Option(help="Seconds to wait for the compaction.")] = 600.0,
     claude: ClaudePath = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Compact a running session however little its context holds.")
+    ] = False,
     dry: Dry = False,
     yes: Yes = False,
     socket: Socket = None,
 ) -> None:
-    """Compact a stopped session: resume it in claudestra's tmux, type /compact, stop it. A running one compacts itself."""
+    """Compact a session. A running one is asked through claudestra's plugin, which has it bring its records up
+    to date first, or has /compact typed into it; a stopped one is resumed in claudestra's tmux to compact and
+    stopped again, which the plan warns against."""
     c: Ctx = ctx.obj
     caller = c.act(["pid-files", "proc-start", "slug-rule"])
-    s = STOPPED.get(session)
-    exe = _claude(caller.kind, claude, socket)
-    action = s.compact(exe, instructions, timeout, socket)
+    s = COMPACTABLE.get(session)
+    exe = _claude(caller.kind, claude, socket) if s.running_pid is None else ""
+    action = s.compact(exe, instructions, timeout, socket, force)
     for line in refusing(lambda: action.perform(go_ahead(yes, dry))) or []:
         out.print(outcome(line))
 

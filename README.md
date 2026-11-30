@@ -73,7 +73,7 @@ Every reading command takes `--json`.
 | `peek SESSION`                 | The end of a running session's screen, without attaching.                                                                      |
 | `wait SESSIONS`                | Wait until sessions are idle or stopped.                                                                                       |
 | `attach [SESSION]`             | Open claudestra's tmux at one session's window, or the whole of it (you only). Ctrl-b d detaches.                              |
-| `compact SESSION`              | Compact a stopped session.                                                                                                     |
+| `compact SESSION`              | Compact a session: a running one through the plugin, or by typing `/compact`; a stopped one by starting it, which is discouraged. |
 | `spawn FOLDER`                 | Begin a new session in a folder, with `--prompt`, `--name`, and `--staff` to hire it. A session's spawn is always hired. |
 | `rename SESSION NAME`          | Rename a session as `/rename` does.                                                                                          |
 | `move SESSION FOLDER`          | Refile a stopped session under another folder, as if it had always run there.                                                  |

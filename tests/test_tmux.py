@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import shutil
+import time
 import uuid
 from pathlib import Path
 
 import pytest
 
 from claudestra.caller import Caller, Refused
+from claudestra.context import Context
 from claudestra.runners import tmux as runner
 
 from conftest import HERE, HUMAN, A, B, Home
@@ -33,18 +35,12 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     t.server.cmd("kill-server")
 
 
-def test_compact_a_stopped_session(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Resumed in tmux, compacted when idle, stopped again; a running session is refused."""
-    from claudestra.actions import wait
-    from claudestra.session import Session
-
-    tr = home.transcript(A, home.folder("w"))
-    home.staff_file(A, "one", {HERE: "~/w"})
+def _compacting_claude(home: Home, tmp_path: Path, tr: Path) -> tuple[Path, Path]:
+    """A stand-in that registers a live session file, idles, records a compaction when it reads /compact,
+    and removes its file on Ctrl-C, as Claude Code does on a clean exit."""
     sessions = home.home / ".claude" / "sessions"
-    sessions.mkdir(parents=True)
+    sessions.mkdir(parents=True, exist_ok=True)
     fake = tmp_path / "claude-compacting"
-    # A stand-in that registers a live session file, idles, records a compaction when it reads
-    # /compact, and removes its file on Ctrl-C, as Claude Code does on a clean exit.
     fake.write_text(f"""#!/bin/sh
 start=$(awk '{{print $22}}' /proc/$$/stat)
 printf '{{"pid":%s,"sessionId":"%s","procStart":"%s","status":"idle","kind":"interactive","cwd":"%s"}}' $$ "$2" "$start" "$PWD" > {sessions}/$$.json
@@ -55,17 +51,93 @@ while IFS= read -r line; do
 done
 """)
     fake.chmod(0o755)
+    return fake, sessions
+
+
+def test_compact_a_stopped_session(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Resumed in tmux, compacted when idle, stopped again, and the plan warns against it."""
+    from claudestra.actions import wait
+    from claudestra.session import Session
+
+    tr = home.transcript(A, home.folder("w"))
+    home.staff_file(A, "one", {HERE: "~/w"})
+    fake, sessions = _compacting_claude(home, tmp_path, tr)
     monkeypatch.setattr(wait, "POLL", 0.1)
     socket = f"camtest-{uuid.uuid4().hex[:8]}"
     t = runner.Tmux(socket)
     try:
         c = home.acting(HUMAN)
-        out = Session(A).compact(str(fake), "keep the decisions", timeout=10, socket=socket).perform()
+        plans: list[list[str]] = []
+        action = Session(A).compact(str(fake), "keep the decisions", timeout=10, socket=socket)
+        out = action.perform(lambda plan: plans.append(plan) or True)
+        assert plans[0][0].startswith("warning: this starts the session only to compact it")
         assert out[0].startswith("started") and out[1] == f"compacted {A}" and out[2].startswith("stopped")
         assert '"note":"/compact keep the decisions"' in tr.read_text()
         assert t.window(A) is None and not list(sessions.glob("*.json"))
         c._subject = Caller("unscoped", B, "x", 1)
         with pytest.raises(Refused, match="relation to it is none"):
             Session(A).compact(str(fake), socket=socket).perform()
+    finally:
+        t.server.cmd("kill-server")
+
+
+def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Without claudestra's plugin, /compact is typed into it; with the plugin, the plugin is asked, and
+    its refusal is the command's. Either way the session keeps running."""
+    import json
+    import threading
+
+    from claudestra.actions import compact as compact_action
+    from claudestra.actions import wait
+    from claudestra.ops import compact as compact_ops
+    from claudestra.session import Session
+
+    tr = home.transcript(A, home.folder("w"))
+    home.staff_file(A, "one", {HERE: "~/w"})
+    fake, _ = _compacting_claude(home, tmp_path, tr)
+    monkeypatch.setattr(wait, "POLL", 0.1)
+    monkeypatch.setattr(compact_action, "ANSWER_WAIT", 2.0)
+    socket = f"camtest-{uuid.uuid4().hex[:8]}"
+    t = runner.Tmux(socket)
+    try:
+        home.acting(HUMAN)
+        Session(A).start(str(fake), socket).perform()
+        wait.Wait("it to come up", lambda: compact_ops.status(Context.current().fs, A) == "idle", 10).run()
+        pid = Session(A).running_pid
+        out = Session(A).compact("", "", timeout=10, socket=socket).perform()
+        assert out == [f"compacted {A}"] and tr.read_text().count("compact_boundary") == 1
+        assert Session(A).running_pid == pid
+
+        folder = compact_ops.requests()
+        folder.mkdir(parents=True)
+        (folder / f"{A}.plugin.json").write_text(json.dumps({"pid": pid}))
+
+        def plugin(outcome: str, reason: str = "") -> threading.Thread:
+            def answer() -> None:
+                while not (req := folder / f"{A}.request.json").exists():
+                    time.sleep(0.05)
+                body = json.loads(req.read_text())
+                assert body["records"] is True and body["force"] is False
+                (folder / f"{A}.answer.json").write_text(
+                    json.dumps({"id": body["id"], "outcome": outcome, "reason": reason})
+                )
+                if outcome == "compacting":
+                    with tr.open("a") as f:
+                        f.write('{"type":"system","subtype":"compact_boundary"}\n')
+
+            th = threading.Thread(target=answer)
+            th.start()
+            return th
+
+        th = plugin("compacting")
+        out = Session(A).compact("", "", timeout=10, socket=socket).perform()
+        th.join()
+        assert out == [f"compacted {A}", f"the plugin in {A} is compacting it"]
+        assert not (folder / f"{A}.request.json").exists()
+
+        th = plugin("skipped", "the context holds only 40000 tokens")
+        with pytest.raises(Refused, match="only 40000 tokens"):
+            Session(A).compact("", "", timeout=10, socket=socket).perform()
+        th.join()
     finally:
         t.server.cmd("kill-server")

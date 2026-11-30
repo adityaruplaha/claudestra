@@ -175,10 +175,17 @@ class Session:
 
         return Send(self, host, dest, src, copy_memory)
 
-    def compact(self, claude: str, instructions: str = "", timeout: float = 600.0, socket: str | None = None):
+    def compact(
+        self,
+        claude: str,
+        instructions: str = "",
+        timeout: float = 600.0,
+        socket: str | None = None,
+        force: bool = False,
+    ):
         from .actions.compact import Compact
 
-        return Compact(self, claude, instructions, timeout, socket)
+        return Compact(self, claude, instructions, timeout, socket, force)
 
     def hire(self, name: str | None = None, folder: Path | None = None, description: str | None = None):
         from .actions.hire import Hire
