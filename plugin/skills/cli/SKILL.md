@@ -15,7 +15,7 @@ This skill is the commands and who may run them. claudestra's plugin has three m
 - `claudestra permissions list`: who may take each action, as the rules stand; what trust.yaml changed from the defaults is marked `*`.
 
 Where the plugin is loaded, the commands sessions run most are also tools, `mcp__claudestra__<name>`: `whoami`, `show`, `summary`, `session_list`, `staff_list`, `open_items_list`, `permissions`, `open_items_add`, `open_items_update` and `open_items_delete`. Each runs the CLI as this session, with the same rules; prefer them to the shell for these.
-- `claudestra preferences list`: the user's choices about how sessions work for them. Follow them; a preference marked "not chosen" means ask the user. `when-away` says what to do with a decision that is the user's while they are away: `wait` for them, or `continue` with everything that does not depend on it, the decision written down where they will look. `state-files` says whether a manager keeps a state file besides its open items, and in what form.
+- `claudestra preferences list`: the user's choices about how sessions work for them. Follow them; a preference marked "not chosen" means ask the user. `when-away` says what to do with a decision that is the user's while they are away: `wait` for them, or `continue` with everything that does not depend on it, the decision written down where they will look. `state-files` says whether a manager keeps a state file besides its open items, and in what form, and `state-files-at` where.
 
 Run from a session, claudestra is in **restricted mode** and says so on stderr: anything the user alone may do is refused.
 

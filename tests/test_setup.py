@@ -77,7 +77,9 @@ def test_setup_walks_every_step_and_installs_into_the_fixture(home: Home, as_him
     assert not guard.missing(Context.current().fs, home.config)
     assert unit.unit_path().is_file() and ["systemctl", "--user", "enable", unit.UNIT] in no_real_login_unit.ran
     assert completion.installed("zsh", home.home) and (home.home / ".zshrc").is_file()
-    assert all(v is not None for v in prefs.load(home.config).values())
+    chosen = prefs.load(home.config)  # every one chosen but where state files go, moot once there are none
+    assert chosen["state-files"] == "none" and chosen["state-files-at"] is None
+    assert all(v is not None for k, v in chosen.items() if k != "state-files-at")
     assert "setup has done what it can" in r.output
     # Run again, everything is done and nothing is asked but whether to go on.
     terminal["asked"].clear()

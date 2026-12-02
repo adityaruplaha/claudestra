@@ -29,6 +29,7 @@ class Choice:
     question: str
     choices: dict[str, str]  # value -> what it means, for the question and for sessions reading it
     unset: str = "ask the user"  # what holds until the user chooses
+    moot: tuple[str, str] | None = None  # (preference, value): while that one has that value, setup does not ask
 
     @property
     def annotation(self):
@@ -51,6 +52,7 @@ class Number:
     maximum: int
     unit: str
     default: int
+    moot: tuple[str, str] | None = None  # (preference, value): while that one has that value, setup does not ask
 
     @property
     def annotation(self):
@@ -72,6 +74,7 @@ class Text:
     max_length: int = 500
     multiline: bool = False
     unset: str = "nothing"
+    moot: tuple[str, str] | None = None  # (preference, value): while that one has that value, setup does not ask
 
     @property
     def annotation(self):
@@ -134,6 +137,11 @@ PREFERENCES: dict[str, Preference] = {
             "per-staffer": "each project keeps a folder of them outside the project, one file per staffer named by "
             "staffer, which its manager reads when briefing a replacement",
         },
+    ),
+    "state-files-at": Text(
+        "Where are state files kept, and how is each named?",
+        unset="outside the project, where the manager chooses",
+        moot=("state-files", "none"),
     ),
     "compact-before-stop": Choice(
         "Is a running staffer compacted before it is stopped, so that its next start resumes from a small context?",
