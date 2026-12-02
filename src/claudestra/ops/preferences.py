@@ -130,9 +130,9 @@ PREFERENCES: dict[str, Preference] = {
         "Besides its open items, does a manager keep a state file, to carry what matters past its context window?",
         {
             "none": "no; a manager's open items are its record",
-            "per-manager": "each manager keeps one, in claudestra's state folder under its name",
-            "per-staffer": "each project keeps a folder in claudestra's state folder with one file per staffer, "
-            "named by staffer, which its manager reads when briefing a replacement",
+            "per-manager": "each manager keeps one, outside its project, named by the manager",
+            "per-staffer": "each project keeps a folder of them outside the project, one file per staffer named by "
+            "staffer, which its manager reads when briefing a replacement",
         },
     ),
     "compact-before-stop": Choice(
@@ -144,8 +144,9 @@ PREFERENCES: dict[str, Preference] = {
         },
     ),
     "compact-at": Number(
-        "Past how many tokens of context does claudestra's plugin compact a busy staffer between its turns?",
-        100_000,
+        "Past how many tokens of context does claudestra's plugin compact a busy staffer between its turns? "
+        "0 leaves it to the staffer and the user.",
+        0,
         1_000_000,
         "tokens",
         300_000,

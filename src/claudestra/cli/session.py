@@ -34,6 +34,7 @@ from .ui import (
     err,
     fail,
     go_ahead,
+    interactive,
     label,
     lines,
     out,
@@ -253,7 +254,10 @@ def lifecycle(
             out.print(Text("dry run; nothing changed", style="dim"))
         raise typer.Exit(1 if failed else 0)
     confirmed(yes, dry, f"{verb.capitalize()} {', '.join(c.name_of(s.id) or s.id for s in ready)}?")
+    compacting = do_stop and _compact_first(c, yes)
     for s in ready:
+        if compacting and s.on_staff and s.running_pid is not None:
+            _compact(c, s, socket)
         for action in steps(s):
             try:
                 if (line := action.perform()) is not None:
@@ -263,6 +267,30 @@ def lifecycle(
                 failed = True
                 break
     raise typer.Exit(1 if failed else 0)
+
+
+def _compact_first(c: Ctx, yes: bool) -> bool:
+    """Whether to compact a running staffer before stopping it: the user's `compact-before-stop`, asked at a
+    terminal where it is `ask` or not chosen; off a terminal, `ask` is the session's to put to the user first."""
+    from ..ops import preferences
+
+    try:
+        choice = preferences.load(c.trust.config).get("compact-before-stop")
+    except Refused:
+        choice = None
+    if choice in ("always", "never"):
+        return choice == "always"
+    return interactive() and not yes and bool(questionary.confirm("Compact each running staffer first?").ask())
+
+
+def _compact(c: Ctx, s: Session, socket: str | None) -> None:
+    """Compact a running staffer before it stops, through claudestra's plugin; a refusal, such as a context too
+    small to be worth it, is said and the stop goes on, since compacting is there to save cost, not to guard."""
+    try:
+        for line in s.compact("", socket=socket).perform() or []:
+            out.print(outcome(line))
+    except Refused as e:
+        out.print(Text(f"not compacted  {c.name_of(s.id) or s.id}: {e}", style="dim"))
 
 
 @session_app.command()

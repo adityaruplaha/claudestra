@@ -2,7 +2,7 @@
 // says what to run; with auto_install it installs only a claudestra other than the one it pins. Either
 // way it puts the guard back whenever the pinned claudestra is there, and says so when it cannot.
 import { expect, test } from 'claude-code/testing'
-import { ensure, type Io, installCommand, pinned, RELEASE, VERSION } from '../hooks/register'
+import { ensure, type Io, installCommand, pinned, preferences, RELEASE, VERSION } from '../hooks/register'
 
 function standIns(answers: Record<string, { exitCode: number; stdout?: string }>) {
   const ran: string[] = []
@@ -36,7 +36,6 @@ test('with auto_install, it installs a claudestra other than the one it pins, th
     `uv tool install --quiet --force ${RELEASE}`,
     '/b/claudestra install guard -y',
     '/b/claudestra install completion -y',
-    '/b/claudestra preferences list',
   ])
   expect(s.toasts).toEqual([])
 })
@@ -55,16 +54,15 @@ test('the pinned claudestra is not reinstalled, and the guard goes back all the 
   expect(s.toasts).toEqual([])
 })
 
-test('until the user has chosen their preferences, it reminds them to run setup', async () => {
-  const s = standIns({
-    'uv tool dir --bin': { exitCode: 0, stdout: '/b\n' },
-    '/b/claudestra --version': { exitCode: 0, stdout: `${VERSION}\n` },
-    '/b/claudestra install guard -y': { exitCode: 0 },
-    '/b/claudestra install completion -y': { exitCode: 0 },
-    '/b/claudestra preferences list': { exitCode: 0, stdout: 'fan-out-model: -  (not chosen, so ask the user)\n' },
-  })
-  await ensure(s.io, RELEASE, false)
+test('it reads the preferences, and until the user has chosen every one, reminds them to run setup', async () => {
+  const shown = (fanOut: string | null) =>
+    JSON.stringify({ 'fan-out-model': { value: fanOut }, 'compact-at': { value: 200_000 } })
+  const s = standIns({ '/b/claudestra preferences list --json': { exitCode: 0, stdout: shown(null) } })
+  expect((await preferences(s.io, '/b/claudestra'))?.['compact-at']).toBe(200_000)
   expect(s.toasts.join()).toContain('claudestra setup')
+  const t = standIns({ '/b/claudestra preferences list --json': { exitCode: 0, stdout: shown('same') } })
+  await preferences(t.io, '/b/claudestra')
+  expect(t.toasts).toEqual([])
 })
 
 test('without uv it says the guard is not in place', async () => {

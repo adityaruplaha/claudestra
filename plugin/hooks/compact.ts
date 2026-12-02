@@ -59,7 +59,7 @@ export class Compaction {
 
   constructor(
     private d: Deps,
-    private compactAt: number,
+    public compactAt: number, // set again from `compact-at` once claudestra is found
   ) {}
 
   // Compact, and start over once it stands: the plugin does not hear its own compaction as an event.

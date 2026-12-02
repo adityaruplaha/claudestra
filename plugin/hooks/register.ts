@@ -85,11 +85,27 @@ export async function ensure(io: Io, source: string, autoInstall: boolean): Prom
   const guard = await io.run([cli, 'install', 'guard', '-y'])
   if (guard?.exitCode !== 0) io.toast(`claudestra's guard could not be put in place: ${said(guard)}`)
   await io.run([cli, 'install', 'completion', '-y']) // a convenience; a failure is not worth a toast
-  const prefs = await io.run([cli, 'preferences', 'list'])
-  if (prefs?.exitCode === 0 && prefs.stdout.includes('not chosen'))
-    io.toast('claudestra is not set up yet: run `claudestra setup` in a terminal')
   return cli
 }
+
+// The user's preferences as `preferences list --json` gives them: each one's value, null where not chosen. Until
+// every one is chosen, the user is reminded to run setup.
+export async function preferences(io: Io, cli: string): Promise<Record<string, unknown> | undefined> {
+  const got = await io.run([cli, 'preferences', 'list', '--json'])
+  if (got?.exitCode !== 0) return undefined
+  let values: Record<string, unknown>
+  try {
+    const shown = JSON.parse(got.stdout) as Record<string, { value: unknown }>
+    values = Object.fromEntries(Object.entries(shown).map(([k, v]) => [k, v.value]))
+  } catch {
+    return undefined
+  }
+  if (Object.values(values).some(v => v === null))
+    io.toast('claudestra is not set up yet: run `claudestra setup` in a terminal')
+  return values
+}
+
+export const COMPACT_AT = 300_000 // `compact-at` until the user chooses
 
 // Where claudestra and this plugin talk about compacting: `compact/` in claudestra's state folder.
 const requests = async ($: EngineInterface) => {
@@ -133,7 +149,6 @@ export const deps = ($: EngineInterface, cli: () => string | undefined, sid: () 
 export const register: Register = (on, options) => {
   const source = typeof options.source === 'string' && options.source !== '' ? pinned(options.source) : RELEASE
   const autoInstall = options.auto_install === true
-  const compactAt = typeof options.compact_at === 'number' ? options.compact_at : 300_000
   let cli: string | undefined
   let compaction: Compaction | undefined
   const handled = new Set<string>()
@@ -143,11 +158,13 @@ export const register: Register = (on, options) => {
     for (const t of TOOLS) await $.tool.register({ name: t.name, description: t.description, inputSchema: t.inputSchema })
     const env = async () => await $.process.hookEnv()
     const sid = async () => (await env()).CLAUDE_CODE_SESSION_ID ?? ''
-    compaction = new Compaction(deps($, () => cli, sid), compactAt)
+    compaction = new Compaction(deps($, () => cli, sid), COMPACT_AT)
     // An install can take a while; the session does not wait.
     $.clock.after(0, async () => {
       cli = await ensure(io($), source, autoInstall)
       if (cli === undefined) return
+      const prefs = await preferences(io($), cli)
+      if (typeof prefs?.['compact-at'] === 'number' && compaction) compaction.compactAt = prefs['compact-at']
       const folder = await requests($)
       const id = await sid()
       const pid = Number((await env()).CLAUDE_PID)

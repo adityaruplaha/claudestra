@@ -38,7 +38,7 @@ For a session on claudestra's staff, the plugin also looks after compaction, so 
 
 - a `/compact` typed into it waits for one turn, in which the staffer brings its open items, and its state file if it has one, up to date; the plugin then compacts it;
 - a `/compact` under 100K tokens is refused once, since compacting that early saves little; typing it again goes ahead;
-- past the **`compact_at`** option, 300K tokens by default, the plugin compacts the staffer itself between turns, records first; 0 turns this off;
+- past the user's **`compact-at`** preference (`claudestra preferences set compact-at`), 300K tokens until chosen, the plugin compacts the staffer itself between turns, records first; 0 turns this off;
 - an automatic compaction is never held, but near its point the staffer is told to bring its records up to date.
 
 `claudestra session compact` reaches a running session through the plugin, using files in claudestra's state folder, `~/.local/state/claudestra/compact/`.
