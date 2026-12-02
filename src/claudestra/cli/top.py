@@ -3,7 +3,6 @@ autostart. `setup`, `install` and `uninstall` are in setup.py and install.py."""
 
 from __future__ import annotations
 
-import json
 from typing import Annotated
 
 import questionary
@@ -20,18 +19,9 @@ from ..ops import remote_control
 from ..ops.audit import REPORTS
 from ..proctree import describe as describe_chain
 from .base import Ctx, app, refusing
+from .output import Changes, Shown
 from .session import ANY, lifecycle
-from .ui import (
-    AsJson,
-    ClaudePath,
-    Dry,
-    Socket,
-    Yes,
-    go_ahead,
-    interactive,
-    lines,
-    out,
-)
+from .ui import OPTIONS, ClaudePath, Socket, go_ahead, interactive, lines, out
 
 
 @app.command()
@@ -40,54 +30,43 @@ def whoami(
     chain: Annotated[
         bool, typer.Option("--chain", help="Also print the process chain claudestra judged the caller by.")
     ] = False,
-    as_json: AsJson = False,
-) -> None:
+) -> Shown:
     """The caller, as the process chain shows it, whether it runs under Claude, and what it may do."""
     c: Ctx = ctx.obj
-    if as_json:
-        me = refusing(Whoami().perform)
-        sub = me.subject
-        print(
-            json.dumps(
-                {
-                    "kind": sub.kind,
-                    "session": sub.session,
-                    "name": sub.name,
-                    "describe": sub.describe(),
-                    "folder": str(sub.folder) if sub.folder else None,
-                    "restricted": me.restricted,
-                    "chain": [p.describe() for p in me.chain],
-                    "managed_by": me.managed_by,
-                    "may": me.may,
-                    "spawn_and_hire": me.spawn_in,
-                },
-                indent=2,
-            )
-        )
-        return
-    if chain:
-        for line in describe_chain(c.fs):
-            out.print(Text(line, style="bold" if "session" in line else "dim"))
     me = refusing(Whoami().perform)
-    out.print(Text(me.subject.describe(), style="bold"))
+    sub = me.subject
+    record = {
+        "kind": sub.kind,
+        "session": sub.session,
+        "name": sub.name,
+        "describe": sub.describe(),
+        "folder": str(sub.folder) if sub.folder else None,
+        "restricted": me.restricted,
+        "chain": [p.describe() for p in me.chain],
+        "managed_by": me.managed_by,
+        "may": me.may,
+        "spawn_and_hire": me.spawn_in,
+    }
+    text: list = []
+    if chain:
+        text += [Text(line, style="bold" if "session" in line else "dim") for line in describe_chain(c.fs)]
+    text.append(Text(sub.describe(), style="bold"))
     if me.chain:  # restricted mode is announced before every command; here, every Claude process found
-        out.print(Text("Claude processes in the chain, nearest first:", style="bold"))
-        for p in me.chain:
-            out.print(Text("    " + p.describe()))
-    if me.subject.kind == "folder":
-        out.print(
-            Text(f"folder: {me.subject.folder}")
-            if me.subject.folder
-            else Text(f"folder: none, because {me.subject.note}", style="red")
+        text.append(Text("Claude processes in the chain, nearest first:", style="bold"))
+        text += [Text("    " + p.describe()) for p in me.chain]
+    if sub.kind == "folder":
+        text.append(
+            Text(f"folder: {sub.folder}") if sub.folder else Text(f"folder: none, because {sub.note}", style="red")
         )
     if me.managed_by is not None:
-        out.print(Text("managed by: ", style="bold") + Text(me.managed_by))
+        text.append(Text("managed by: ", style="bold") + Text(me.managed_by))
     for verb, names in me.may.items():
-        out.print(
+        text.append(
             Text(f"may run {verb} on: ", style="bold")
             + Text(", ".join(names) or "nothing", style="green" if names else "dim")
         )
-    out.print(Text("may spawn and hire: ", style="bold") + Text(me.spawn_in))
+    text.append(Text("may spawn and hire: ", style="bold") + Text(me.spawn_in))
+    return Shown(record, text)
 
 
 def _choice(options) -> callable:
@@ -111,38 +90,30 @@ def audit(
             "--fix", help="Fix the trivial drift found: staffers' staff file names following their sessions' titles."
         ),
     ] = False,
-    dry: Dry = False,
-    yes: Yes = False,
-    as_json: AsJson = False,
-) -> None:
-    """What needs attention: forks, subagent copies, links, redirects, orphans, stale state. Read-only."""
-    found = 0
+) -> Shown | Changes:
+    """What needs attention: forks, subagent copies, links, redirects, orphans, stale state. Read-only but for --fix,
+    whose result is the fix's."""
     result = refusing(Audit(reports).perform)
-    if as_json and not fix:
-        print(
-            json.dumps(
-                {
-                    n: [{"subject": f.subject, "detail": f.detail, "kind": type(f).__name__} for f in fs]
-                    for n, fs in result.items()
-                },
-                indent=2,
-            )
-        )
-        raise typer.Exit(1 if any(result.values()) else 0)
+    found = sum(len(fs) for fs in result.values())
+    text: list = []
     for name, findings in result.items():
-        found += len(findings)
-        out.print(
+        text.append(
             Text(f"{name:<10} ", style="bold")
             + (Text("none", style="green") if not findings else Text(str(len(findings)), style="bold yellow"))
         )
-        for f in findings:
-            out.print(Text("    ") + Text(f.subject, style="cyan") + Text(f"  {f.detail}"))
-    if fix:
-        fixed = refusing(lambda: FixAudit(reports).perform(go_ahead(yes, dry)))
-        if fixed:
-            out.print(Text(f"fixed {len(fixed)}", style="green"))
-            return
-    raise typer.Exit(1 if found else 0)
+        text += [Text("    ") + Text(f.subject, style="cyan") + Text(f"  {f.detail}") for f in findings]
+    record = {
+        n: [{"subject": f.subject, "detail": f.detail, "kind": type(f).__name__} for f in fs]
+        for n, fs in result.items()
+    }
+    if not fix:
+        return Shown(record, text, 1 if found else 0)
+    if not OPTIONS.json:
+        for line in text:
+            out.print(line)
+    changes = Changes()
+    changes.one("audit", FixAudit(reports), said=lambda fixed: f"fixed {len(fixed or [])}")
+    return changes
 
 
 @app.command()
@@ -159,13 +130,9 @@ def doctor(
     deep: Annotated[
         bool, typer.Option("--deep", help="Read every record of every transcript, not only heads and tails.")
     ] = False,
-    as_json: AsJson = False,
-) -> None:
+) -> Shown:
     """Check on this machine every fact about Claude Code's files that claudestra relies on (docs/architecture.md §3)."""
     results = refusing(Doctor(names, deep).perform)
-    if as_json:
-        print(json.dumps([{"name": r.name, "status": r.status, "detail": r.detail} for r in results], indent=2))
-        raise typer.Exit(1 if any(r.status == checks.FAIL for r in results) else 0)
     style = {checks.PASS: "green", checks.WARN: "yellow", checks.FAIL: "bold red", checks.NA: "dim"}
     t = Table(box=None, show_header=False, pad_edge=False)
     t.add_column(no_wrap=True)
@@ -173,20 +140,28 @@ def doctor(
     t.add_column(overflow="fold")
     for r in results:
         t.add_row(Text(r.status, style=style[r.status]), r.name, r.detail)
-    out.print(t)
-    if any(r.name == "remote-control" and r.status == checks.FAIL for r in results) and _offer_remote_control(ctx.obj):
-        results = [r for r in results if r.name != "remote-control"] + refusing(Doctor(["remote-control"]).perform)
-    raise typer.Exit(1 if any(r.status == checks.FAIL for r in results) else 0)
+    text: list = [t]
+    if (
+        not OPTIONS.json
+        and any(r.name == "remote-control" and r.status == checks.FAIL for r in results)
+        and _may_offer_remote_control(ctx.obj)
+    ):
+        out.print(t)  # the checks first, then the offer
+        text = []
+        if questionary.confirm("Turn Remote Control on for every session (claudestra install remote-control)?").ask():
+            c: Ctx = ctx.obj
+            lines(refusing(lambda: c.enable_remote_control().perform(go_ahead(True, False))) or [], "green")
+            results = [r for r in results if r.name != "remote-control"] + refusing(Doctor(["remote-control"]).perform)
+    return Shown(
+        [{"name": r.name, "status": r.status, "detail": r.detail} for r in results],
+        text,
+        1 if any(r.status == checks.FAIL for r in results) else 0,
+    )
 
 
-def _offer_remote_control(c: Ctx) -> bool:
-    """At the user's terminal, offer to turn Remote Control on where the user's settings can; whether it did."""
-    if not interactive() or c.subject.kind != "human" or remote_control.effective(c.fs)[0] is True:
-        return False
-    if not questionary.confirm("Turn Remote Control on for every session (claudestra install remote-control)?").ask():
-        return False
-    lines(refusing(lambda: c.enable_remote_control().perform(go_ahead(True, False))) or [], "green")
-    return True
+def _may_offer_remote_control(c: Ctx) -> bool:
+    """Whether to offer to turn Remote Control on: at the user's terminal, where the user's settings can."""
+    return interactive() and c.subject.kind == "human" and remote_control.effective(c.fs)[0] is not True
 
 
 @app.command()
@@ -197,17 +172,13 @@ def log(
         typer.Argument(help="Only what was done to this session.", autocompletion=ANY.complete, show_default=False),
     ] = None,
     last: Annotated[int, typer.Option("--last", help="How many entries to show, newest last.")] = 50,
-    as_json: AsJson = False,
-) -> None:
+) -> Shown:
     """What claudestra has done on this machine: who did what to which session, and when."""
     from ..actions.log import Log
 
     c: Ctx = ctx.obj
     sid = ANY.get(session).id if session else None
     entries = refusing(Log(sid, last).perform)
-    if as_json:
-        print(json.dumps(entries, indent=2))
-        return
     t = Table(box=None, header_style="bold", pad_edge=False)
     for col in ("at", "action", "session", "by", "detail"):
         t.add_column(col, no_wrap=col in ("at", "action", "session"), style="dim" if col == "at" else None)
@@ -220,12 +191,10 @@ def log(
             str(e.get("caller", "")),
             str(e.get("detail", "")),
         )
-    out.print(t)
+    return Shown(entries, [t])
 
 
 @app.command()
-def autostart(
-    ctx: typer.Context, claude: ClaudePath = None, dry: Dry = False, yes: Yes = False, socket: Socket = None
-) -> None:
+def autostart(ctx: typer.Context, claude: ClaudePath = None, socket: Socket = None) -> Changes:
     """Start this machine's autostart staffers, as trust.yaml lists them; the login unit runs this at login."""
-    lifecycle(ctx.obj, [], dry, False, socket, False, True, yes, True, claude)
+    return lifecycle(ctx.obj, [], False, socket, False, True, True, claude)

@@ -21,9 +21,10 @@ from ..ops import completion, guard, remote_control
 from ..ops import preferences as prefs
 from ..trust import machine_problem
 from . import listing, select
-from .base import Ctx, app, refusing
+from .base import Ctx, app
+from .output import Changes
 from .preferences import value_of
-from .ui import Dry, Yes, err, fail, go_ahead, interactive, lines, out
+from .ui import OPTIONS, err, fail, go_ahead, interactive, out, text_only
 
 
 def _step(title: str, done: str | None) -> bool:
@@ -48,7 +49,8 @@ def _do(action, dry: bool) -> bool:
 
 
 @app.command()
-def setup(ctx: typer.Context, dry: Dry = False) -> None:
+@text_only
+def setup(ctx: typer.Context) -> None:
     """Set claudestra up on this machine, a step at a time, skipping what is done (the user, at a terminal)."""
     c: Ctx = ctx.obj
     if not interactive():
@@ -58,6 +60,7 @@ def setup(ctx: typer.Context, dry: Dry = False) -> None:
     if c.subject.kind != "human" or c.restricted:
         raise fail("setup is the user's, at a terminal with no Claude process in the chain that called it")
     host = c.machine.hostname
+    dry = OPTIONS.dry
 
     known = c.trust.machines.get(host.lower())
     why = machine_problem(host, c.machine.machine_id, c.trust.machines)
@@ -147,8 +150,11 @@ def _device_manager(c: Ctx, dry: bool) -> None:
 
 
 @app.command()
-def uninstall(dry: Dry = False, yes: Yes = False) -> None:
+def uninstall() -> Changes:
     """Take out the guard, shell completion and the login unit, so removing claudestra leaves nothing broken (the user only)."""
     from ..actions.uninstall import Uninstall
+    from .install import green
 
-    lines(refusing(lambda: Uninstall().perform(go_ahead(yes, dry))) or [], "green")
+    changes = Changes()
+    changes.one("claudestra", Uninstall(), show=green)
+    return changes

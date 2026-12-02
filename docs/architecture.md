@@ -293,20 +293,22 @@ claudestra/
     cli/                the command line: base.py holds the app, its global options and the groups; a module
                         per group (session.py, staff.py, tags.py, …) and top.py for the commands about
                         claudestra itself, the machine or the caller; select.py finds the object,
-                        listing.py prints lists
+                        output.py prints what each command returns, listing.py makes lists
   plugin/               the Claude Code plugin: hooks/ (TypeScript), skills/, tests/
   tests/                against fixture homes, a fake /proc, a stand-in for the other machine and for claude
 ```
 
 **Selecting objects.** Every argument that names a session, staffer, trash entry, machine, folder, or choice goes through `cli/select.py`. A value given on the command line is used as given. A value left out at a terminal is picked from a table the command narrows by declaring what it allows (`staff=False`, `running=False`, `scoped=True`, a staffer `on` a machine, and, for the tags picker, each target's current tags ticked). A value left out with no terminal, as when a session runs claudestra, makes the command refuse and name what to give. No command builds its own picker.
 
-**Lists.** Every list prints through a `Listing` in `cli/listing.py`, which declares its columns and the JSON record each row becomes, and prints a table at a terminal or JSON with `--json`. The cells that recur, such as a session's ID, a scope, a machine, or a staffer's tags, are built there, so they look the same in every list and in the pickers. No command builds its own table.
+**Output.** Every command returns its result, and the app's result callback prints it through `cli/output.py`, as text at a terminal or as JSON with `--json`, so no command prints its own JSON. A reading command returns a `Shown`, its record and how it reads at a terminal, with the exit status it ends with. A changing command returns its `Changes`: one entry for each thing it acted on, with its plan, whether it ran, the lines it reported and what its run returned, or why it was refused. At a terminal a change is printed as it happens, since it may take a while and asks before it runs; with `--json` nothing is printed until the record, `{"dry_run": …, "changes": […]}`, and at a terminal a change then needs `--yes`, since its plan is not shown. A refusal of the action is part of the record and makes the command exit 1; an error that ends the command before it has a result, such as a session that cannot be found, goes through `ui.fail`, as JSON on standard error under `--json`.
+
+**Lists.** Every list is made by a `Listing` in `cli/listing.py`, which declares its columns and the JSON record each row becomes, and gives the command a `Shown` of a table and those records. The cells that recur, such as a session's ID, a scope, a machine, or a staffer's tags, are built there, so they look the same in every list and in the pickers. No command builds its own table.
 
 **Completion.** `claudestra install completion` writes the completion script for zsh, bash, or fish to a file of its own and, for zsh and bash, adds one marked line to the shell's startup file to source it.
 
-**Global options.** `--json`, `--yes`, and `--dry-run` are options of `claudestra` itself, kept in `ui.OPTIONS`. Each command that takes one also accepts it after its name, through a hidden option of its own that falls back to the global one, so either position works. The group class refuses `--json` for a command that has no JSON form, and `ui.fail` prints a refusal as JSON under `--json`.
+**Global options.** `--json`, `--yes`, and `--dry-run` are options of `claudestra` itself, kept in `ui.OPTIONS`; no command declares them. The group class adds each to every command as a hidden option, so it may also follow the command's name, and refuses `--json` for a command marked `ui.text_only` (`session attach`, `setup`, `config show`, `help`, `version`).
 
-**The same action on several things.** `ui.each` runs one action per thing: it shows every plan and refusal, asks once, then runs each, reporting any refused without stopping the rest. `trash add` and a named `trash purge` use it; `session start`, `stop`, and `restart` do the same in `session.lifecycle`, which also orders a restart's stop and start.
+**One action, or the same action on several things.** `Changes.one` performs one action on one thing, all or nothing: its plan, the question, and the run, checked again inside the lock against the plan shown. `Changes.each` runs one action per thing: it shows every plan and refusal, asks once, then runs each, reporting any refused without stopping the rest. `trash add`, a named `trash purge` and `tags` on several targets use it; `session start`, `stop`, and `restart` do the same in `session.lifecycle` with `Changes.plan` and `Changes.run`, which also orders a restart's stop and start.
 
 **Dependencies.** Typer with rich output and questionary pickers for the command line, PyYAML read through pydantic models, and libtmux, pinned to a minor version since its API still changes. Python is managed with uv.
 

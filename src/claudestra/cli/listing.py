@@ -1,4 +1,4 @@
-"""How the commands that list things print them: a table at a terminal, or JSON with --json, from the same rows.
+"""How the commands that list things show them: a table at a terminal, or JSON with --json, from the same rows.
 A command declares a `Listing` (its columns, and the record each row becomes in JSON) and hands it the rows;
 the cells that recur across lists (a session's ID, a scope, a machine, a staffer's tags) are made here, so that
 they read and are coloured the same in every list, and in the pickers `select` shows, which use the same
@@ -6,7 +6,6 @@ cells. No list command builds a table of its own."""
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -14,7 +13,7 @@ from typing import Any
 from rich.table import Table
 from rich.text import Text
 
-from .ui import out
+from .output import Shown
 
 Cell = str | Text
 
@@ -31,25 +30,20 @@ class Column[R]:
 
 @dataclass
 class Listing[R]:
-    """A list one command prints: `columns` at a terminal, and `record` for each row with --json."""
+    """A list one command returns: `columns` at a terminal, and `record` for each row with --json."""
 
     columns: list[Column[R]]
     record: Callable[[R], dict[str, Any]]
     title: str | None = None
     empty: str | None = None  # said, in place of an empty table, when there are no rows
 
-    def print(
-        self, rows: Iterable[R], as_json: bool = False, more: Iterable[tuple[tuple[Cell, ...], dict]] = ()
-    ) -> None:
-        """Print the rows. `more` are rows of another kind, each as its cells and its JSON record, made by the
-        command (as for runs with no transcript yet), printed after the rest."""
+    def of(self, rows: Iterable[R], more: Iterable[tuple[tuple[Cell, ...], dict]] = ()) -> Shown:
+        """The rows, as a command returns them. `more` are rows of another kind, each as its cells and its JSON
+        record, made by the command (as for runs with no transcript yet), shown after the rest."""
         rows, more = list(rows), list(more)
-        if as_json:
-            print(json.dumps([self.record(r) for r in rows] + [rec for _, rec in more], indent=2))
-            return
+        record = [self.record(r) for r in rows] + [rec for _, rec in more]
         if not rows and not more and self.empty:
-            out.print(Text(self.empty, style="green"))
-            return
+            return Shown(record, [Text(self.empty, style="green")])
         t = Table(title=self.title, title_justify="left", box=None, header_style="bold", pad_edge=False)
         for col in self.columns:
             t.add_column(col.header, style=col.style or None, no_wrap=not col.wrap)
@@ -57,7 +51,7 @@ class Listing[R]:
             t.add_row(*(col.cell(r) for col in self.columns))
         for cells, _ in more:
             t.add_row(*cells)
-        out.print(t)
+        return Shown(record, [t])
 
 
 # --- the cells that recur ------------------------------------------------------------------------------

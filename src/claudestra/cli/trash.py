@@ -11,16 +11,8 @@ from rich.text import Text
 
 from ..ops import trash as trash_ops
 from . import listing, select
-from .base import FS_CHECKS, Ctx, refusing, trash_app
-from .ui import (
-    AsJson,
-    Dry,
-    Yes,
-    each,
-    go_ahead,
-    lines,
-    out,
-)
+from .base import FS_CHECKS, Ctx, trash_app
+from .output import Changes, Shown
 
 TRASHABLE = select.Sessions(
     staff=False, running=False, here=True, many=True, help="Sessions off the staff and stopped; picked at a terminal."
@@ -36,11 +28,11 @@ PURGEABLE = select.TrashEntries(
 
 
 @trash_app.command("list")
-def trash_list(ctx: typer.Context, as_json: AsJson = False) -> None:
+def trash_list(ctx: typer.Context) -> Shown:
     """The trash: each entry, the title of the session in it, when it was trashed, and why, for a copy a send or a
     fetch left behind."""
     c: Ctx = ctx.obj
-    listing.Listing(
+    return listing.Listing(
         [
             listing.Column("entry", lambda em: Text(em[0].name, style="cyan")),
             listing.Column(
@@ -50,7 +42,7 @@ def trash_list(ctx: typer.Context, as_json: AsJson = False) -> None:
             listing.Column("reason", lambda em: listing.trash_reason(em[1])),
         ],
         lambda em: {"entry": em[0].name, "manifest": em[1]},
-    ).print(trash_ops.entries(c.fs), as_json)
+    ).of(trash_ops.entries(c.fs))
 
 
 @trash_app.command("add")
@@ -58,17 +50,13 @@ def trash(
     ctx: typer.Context,
     sessions: TRASHABLE.arg = None,
     recent_minutes: Annotated[float, typer.Option(help="Refuse a session written this recently.")] = 10.0,
-    dry: Dry = False,
-    yes: Yes = False,
-) -> None:
+) -> Changes:
     """Move sessions to the trash, every store with them."""
     c: Ctx = ctx.obj
     c.act(FS_CHECKS)
     picked = TRASHABLE.get(sessions)
-    each(
+    return Changes().each(
         [(c.name_of(s.id) or s.id, lambda s=s: s.trash(recent_minutes)) for s in picked],
-        yes,
-        dry,
         "Trash {}? `claudestra trash restore` puts each back.",
         "trashed",
     )
@@ -78,14 +66,13 @@ def trash(
 def restore(
     ctx: typer.Context,
     entry: ENTRY.arg = None,
-    dry: Dry = False,
-    yes: Yes = False,
-) -> None:
+) -> Changes:
     """Put a trashed session back where it came from."""
     c: Ctx = ctx.obj
     entry = ENTRY.get(entry)
-    done = refusing(lambda: c.restore(entry).perform(go_ahead(yes, dry)))
-    lines(done or [], "green")
+    changes = Changes()
+    changes.one(entry, c.restore(entry), show=lambda line: Text(line, style="green"))
+    return changes
 
 
 @trash_app.command()
@@ -110,27 +97,25 @@ def purge(
             help="Only those copies whose session moved to HOST, as trust.yaml names it; repeatable.",
         ),
     ] = None,
-    dry: Dry = False,
-    yes: Yes = False,
-) -> None:
+) -> Changes:
     """Delete trash entries permanently (the user only): the ones named, or every one the filters pass, which
     combine. With neither, they are ticked from the trash at a terminal."""
     c: Ctx = ctx.obj
     choice = trash_ops.Choice(tuple(entries or ()), older_than, moved, tuple(moved_to or ()))
     if not choice.names and not choice.filtered:
         choice.names = tuple(PURGEABLE.get(None))
+    changes = Changes()
     if choice.names and not choice.filtered:  # each entry named is purged on its own
-        each(
-            [(n, lambda n=n: c.purge(trash_ops.Choice((n,)))) for n in choice.names],
-            yes,
-            dry,
-            "Delete {} for good?",
-            "deleted",
+        return changes.each(
+            [(n, lambda n=n: c.purge(trash_ops.Choice((n,)))) for n in choice.names], "Delete {} for good?", "deleted"
         )
     action = c.purge(choice)
-    done = refusing(
-        lambda: action.perform(lambda plan: bool(plan) and go_ahead(yes, dry, prompt="Delete these for good?")(plan))
+    changes.one(
+        "the trash",
+        action,
+        show=lambda line: Text(line, style="red"),
+        confirm=lambda: bool(action.doomed) and changes.confirm("Delete these for good?"),
     )
     if not action.doomed:
-        out.print("nothing in the trash passes those filters")
-    lines(done or [], "red")
+        changes.say(Text("nothing in the trash passes those filters"))
+    return changes

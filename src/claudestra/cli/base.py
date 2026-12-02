@@ -18,7 +18,7 @@ from ..actions.base import FS_CHECKS  # noqa: F401 - the commands import it from
 from ..caller import Caller, Refused
 from ..context import Context
 from ..model import Model
-from . import ui
+from . import output, ui
 from .ui import fail, out
 
 # Typer loads its shells' completion protocols only with its own --install-completion, which claudestra
@@ -27,17 +27,22 @@ completion_init()
 
 
 class Group(TyperGroup):
-    """A command group that refuses the global --json for a command with no JSON form, rather than ignoring it."""
+    """A command group whose commands each take the global options after their names too, and which refuses
+    --json for a command with no JSON form, rather than ignoring it."""
+
+    def get_command(self, ctx: typer.Context, name: str):
+        cmd = super().get_command(ctx, name)
+        if (
+            cmd is not None
+            and not hasattr(cmd, "list_commands")
+            and not any(p.name == "global_json" for p in cmd.params)
+        ):
+            cmd.params += ui.global_options()
+        return cmd
 
     def resolve_command(self, ctx: typer.Context, args: list[str]):
         name, cmd, rest = super().resolve_command(ctx, args)
-        as_json = ui.OPTIONS.json or ctx.find_root().params.get("as_json", False)
-        if (
-            as_json
-            and cmd is not None
-            and not hasattr(cmd, "list_commands")  # a group resolves its own commands
-            and not any(p.name == "as_json" for p in cmd.params)
-        ):
+        if ui.OPTIONS.json and cmd is not None and getattr(cmd.callback, "text_only", False):
             raise typer.BadParameter(f"{ctx.command_path} {name} has no JSON form; leave out --json")
         return name, cmd, rest
 
@@ -49,6 +54,7 @@ app = typer.Typer(
     context_settings={"help_option_names": ["-h", "--help"]},
     pretty_exceptions_show_locals=False,
     add_completion=False,  # `claudestra install completion` installs it, for claudestra and clost
+    result_callback=lambda result, **_: output.show(result),  # what every command returns, printed one way
 )
 
 
@@ -151,7 +157,7 @@ def main(
     as_json: Annotated[bool, typer.Option("--json", help="Print JSON, for scripts; errors too.")] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask before changing anything.")] = False,
     dry: Annotated[bool, typer.Option("--dry-run", "-n", help="Say what would happen, and do nothing.")] = False,
-) -> None:
+) -> output.Result | None:
     """Each of --json, --yes and --dry-run may also follow the command it is for."""
     ui.OPTIONS.json, ui.OPTIONS.yes, ui.OPTIONS.dry = as_json, yes, dry
     c = Context(home, config)
@@ -168,7 +174,7 @@ def main(
         if not ui.interactive():
             out.print(ctx.get_help())
             raise typer.Exit(0)
-        menu(ctx)
+        return menu(ctx)
 
 
 def _asks_for_help() -> bool:
@@ -212,12 +218,14 @@ def _remind(c: Context) -> None:
 
 
 @app.command("help")
+@ui.text_only
 def help_(ctx: typer.Context) -> None:
     """Show this help, as -h does."""
     out.print(ctx.parent.get_help())
 
 
 @app.command("version")
+@ui.text_only
 def version_() -> None:
     """Print claudestra's version, as -v does."""
     _version(True)
@@ -241,7 +249,7 @@ def _commands(ctx: typer.Context) -> dict[str, tuple]:
     return out
 
 
-def menu(ctx: typer.Context) -> None:
+def menu(ctx: typer.Context) -> output.Result | None:
     """Every visible command, a group's by its full name, chosen by name; it then asks for what it needs."""
     commands = _commands(ctx)
     choices = [
@@ -256,4 +264,4 @@ def menu(ctx: typer.Context) -> None:
     # A group itself is not parsed, since a bare group shows its help.
     cmd = commands[choice][-1][1]
     with cmd.make_context(choice, [], parent=ctx) as sub:
-        cmd.invoke(sub)
+        return cmd.invoke(sub)

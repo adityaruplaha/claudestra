@@ -9,10 +9,9 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import questionary
 import typer
@@ -125,20 +124,10 @@ def lines(items: list[str], style: str = "") -> None:
 # --- pickers and confirmation -------------------------------------------------------------------------
 
 
-def confirmed(yes: bool, dry: bool, prompt: str = "Go ahead?") -> None:
-    """At a terminal, a change is confirmed first; -y, a dry run, or no terminal skip the question.
-
-    It is asked before claudestra takes its lock, so a question left open never holds up another claudestra.
-    """
-    if yes or dry or not interactive():
-        return
-    if not questionary.confirm(prompt, default=False).ask():
-        raise fail("nothing changed")
-
-
 def go_ahead(yes: bool, dry: bool, show=None, prompt: str = "Go ahead?"):
-    """An action's go_ahead (actions/base.py): print its plan, stop there for a dry run, and ask at a
-    terminal. `show` turns a plan line into what is printed."""
+    """An action's go_ahead (actions/base.py) for what runs outside a command's own changes, such as setup's steps
+    and the offers made at the user's terminal: print its plan, stop there for a dry run, and ask at a terminal.
+    `show` turns a plan line into what is printed. A command's own changes go through output.Changes."""
 
     def decide(plan: list[str]) -> bool:
         for line in plan:
@@ -146,48 +135,11 @@ def go_ahead(yes: bool, dry: bool, show=None, prompt: str = "Go ahead?"):
         if dry:
             out.print(Text("dry run; nothing changed", style="dim"))
             return False
-        confirmed(yes, dry, prompt)
+        if not yes and interactive() and not questionary.confirm(prompt, default=False).ask():
+            raise fail("nothing changed")
         return True
 
     return decide
-
-
-def each(actions: list[tuple[str, Callable[[], Any]]], yes: bool, dry: bool, prompt: str, done: str) -> None:
-    """The same action on several things, each an action of its own (docs/design.md §2): every plan is shown
-    first, with the refusals; one question covers the rest; then each runs, and one that is refused, or fails,
-    is reported without stopping the others, and each that ran is reported as `done`. Exits 1 if any was refused.
-    `actions` are (label, a factory for the action): a fresh one to plan and another to run, since a plan is checked
-    again inside the lock."""
-
-    def show(plan: list[str]) -> bool:
-        for line in plan:
-            out.print(outcome(line))
-        return False
-
-    def refused_(label: str, e: Refused) -> None:
-        err.print(Text(f"refused   {label}: {e}", style="bold red"))
-
-    failed, ready = False, []
-    for label, make in actions:
-        try:
-            make().perform(show)
-            ready.append((label, make))
-        except Refused as e:
-            refused_(label, e)
-            failed = True
-    if dry or not ready:
-        if dry:
-            out.print(Text("dry run; nothing changed", style="dim"))
-        raise typer.Exit(1 if failed else 0)
-    confirmed(yes, dry, prompt.format(", ".join(label for label, _ in ready)))
-    for label, make in ready:
-        try:
-            make().perform()
-            out.print(Text(f"{done:<9} {label}", style="green"))
-        except Refused as e:
-            refused_(label, e)
-            failed = True
-    raise typer.Exit(1 if failed else 0)
 
 
 # --- options several commands take -----------------------------------------------------------------------
@@ -195,7 +147,7 @@ def each(actions: list[tuple[str, Callable[[], Any]]], yes: bool, dry: bool, pro
 
 @dataclass
 class Options:
-    """The global options, as `claudestra` itself took them; a command may also take each after its name."""
+    """The global options, as given before the command or after it."""
 
     json: bool = False
     yes: bool = False
@@ -205,15 +157,38 @@ class Options:
 OPTIONS = Options()
 
 
-def _global(name: str):
-    """A command's own copy of a global option: given after the command, or else as given before it."""
-    return lambda value: value or getattr(OPTIONS, name)
+def text_only(command):
+    """Mark a command with no JSON form (attach, setup, …): --json is refused for it, rather than ignored."""
+    command.text_only = True
+    return command
 
 
-# Each is hidden from a command's help, since `claudestra -h` lists them once.
-Dry = Annotated[bool, typer.Option("--dry-run", "-n", hidden=True, callback=_global("dry"))]
-Yes = Annotated[bool, typer.Option("--yes", "-y", hidden=True, callback=_global("yes"))]
-AsJson = Annotated[bool, typer.Option("--json", hidden=True, callback=_global("json"))]
+def _given(name: str):
+    def callback(ctx, param, value: bool) -> None:
+        if value and name == "json" and getattr(ctx.command.callback, "text_only", False):
+            raise typer.BadParameter(f"{ctx.command_path} has no JSON form; leave out --json")
+        setattr(OPTIONS, name, getattr(OPTIONS, name) or value)
+
+    return callback
+
+
+def global_options() -> list:
+    """--json, --yes and --dry-run as a command takes them after its name, hidden from its help since `claudestra
+    -h` lists them once; each only adds to what was given before the command."""
+    from typer.core import TyperOption
+
+    return [
+        TyperOption(
+            param_decls=[*flags, f"global_{name}"],
+            is_flag=True,
+            hidden=True,
+            expose_value=False,
+            callback=_given(name),
+        )
+        for name, flags in (("json", ["--json"]), ("yes", ["--yes", "-y"]), ("dry", ["--dry-run", "-n"]))
+    ]
+
+
 Socket = Annotated[str | None, typer.Option(hidden=True, help="A tmux socket other than the default (tests).")]
 CopyMemory = Annotated[
     bool,

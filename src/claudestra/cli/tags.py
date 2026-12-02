@@ -16,8 +16,9 @@ from ..actions.tags import Tags
 from ..context import Context
 from ..trust import TAGS, tilde
 from . import listing, select
-from .base import app, refusing
-from .ui import AsJson, Dry, Yes, each, go_ahead, interactive
+from .base import app
+from .output import Changes, Shown
+from .ui import OPTIONS, interactive
 
 TARGETS = select.Taggable(many=True)
 TICK = select.OneOf(TAGS, "a tag", "Its tags:", many=True)
@@ -41,11 +42,11 @@ def _now(target: Path | str, host: str | None) -> frozenset[str]:
     return dict(c.trust.protected_raw.get(mc.hostname if mc else "", [])).get(written, frozenset())
 
 
-def _list(as_json: bool) -> None:
+def _list() -> Shown:
     c = Context.current()
     rows = [("folder", f, h, tags) for h, entries in c.trust.protected_raw.items() for f, tags in entries]
     rows += [("session", sid, c.name_of(sid) or "-", tags) for sid, tags in c.trust.session_tags.items()]
-    listing.Listing(
+    return listing.Listing(
         [
             listing.Column("", lambda r: listing.dim(r[0])),
             listing.Column("folder or session", lambda r: listing.name(r[1])),
@@ -54,7 +55,7 @@ def _list(as_json: bool) -> None:
         ],
         lambda r: {"kind": r[0], r[0]: r[1], "machine" if r[0] == "folder" else "name": r[2], "tags": sorted(r[3])},
         empty="nothing is tagged",
-    ).print(rows, as_json)
+    ).of(rows)
 
 
 @app.command()
@@ -74,21 +75,17 @@ def tags(
             "--machine", help="Folders on this machine, as trust.yaml names it, as paths there; default: this one."
         ),
     ] = None,
-    dry: Dry = False,
-    yes: Yes = False,
-    as_json: AsJson = False,
-) -> None:
+) -> Shown | Changes:
     """The tags on folders and sessions: list them, or change one target's at a terminal, or change them with
     --add, --remove or --set."""
     if folder and session:
         raise typer.BadParameter("give --folder or --session, not both")
     kind = "folder" if folder else "session" if session else None
     changes = add is not None or remove is not None or set_ is not None
-    if not targets and (not changes and not interactive() or as_json):
+    if not targets and (not changes and not interactive() or OPTIONS.json):
         if changes:
             raise typer.BadParameter("say which folders or sessions to change")
-        _list(as_json)
-        return
+        return _list()
     if set_ is not None and (add is not None or remove is not None):
         raise typer.BadParameter("give --set, or --add and --remove, not both")
     picked = (
@@ -101,12 +98,11 @@ def tags(
             raise typer.BadParameter("--set, and ticking at a terminal, change one folder or session at a time")
         now = _now(picked[0], machine)
         wanted = _tags(set_) if set_ is not None else frozenset(TICK.where(checked=now, none=True).get())
-        refusing(lambda: Tags(picked[0], wanted - now, now - wanted, machine).perform(go_ahead(yes, dry)))
-        return
-    each(
+        done = Changes()
+        done.one(str(picked[0]), Tags(picked[0], wanted - now, now - wanted, machine))
+        return done
+    return Changes().each(
         [(str(t), lambda t=t: Tags(t, _tags(add), _tags(remove), machine)) for t in picked],
-        yes,
-        dry,
         "Change the tags of {}?",
         "tagged",
     )

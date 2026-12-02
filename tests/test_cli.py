@@ -109,8 +109,35 @@ def test_the_global_options_go_before_or_after_the_command(home: Home):
     for group in ("session", "staff"):
         a = run(app, [*home.cli_args(), "--json", group, "list"]).output
         assert a == run(app, [*home.cli_args(), group, "list", "--json"]).output and A in a
-    r = run(app, [*home.cli_args(), "--json", "session", "attach"])
-    assert r.exit_code != 0 and "has no JSON form" in r.output
+    for args in (["--json", "session", "attach"], ["session", "attach", "--json"]):
+        r = run(app, [*home.cli_args(), *args])
+        assert r.exit_code != 0 and "has no JSON form" in r.output
+
+
+def test_a_change_with_json_gives_its_record_and_nothing_else(home: Home, as_him, at_terminal):
+    """Every change, with --json, ends with one record on standard output, one entry for each thing it acted on:
+    its plan, whether it ran, and why it was refused. At a terminal it needs --yes, since its plan is not shown."""
+    import json
+
+    tr = aged(home.transcript(A, home.folder("w")))
+    aged(home.transcript(B, home.folder("w")))
+    home.staff_file(B, "two", {HERE: "~/w"})  # a staffer, so not to be trashed
+
+    r = run(app, [*home.cli_args(), "--json", "session", "rename", A, "new"])
+    assert r.exit_code == 1 and "needs --yes" in r.output and "new" not in tr.read_text()
+
+    r = run(app, [*home.cli_args(), "session", "rename", A, "new", "--json", "--dry-run"])
+    got = json.loads(r.stdout)
+    assert r.exit_code == 0 and got["dry_run"] and not got["changes"][0]["done"]
+    assert "'new'" in got["changes"][0]["plan"][0] and "new" not in tr.read_text()
+
+    r = run(app, [*home.cli_args(), "--json", "-y", "session", "rename", A, "new"])
+    [change] = json.loads(r.stdout)["changes"]
+    assert r.exit_code == 0 and change["done"] and change["refused"] is None
+
+    r = run(app, [*home.cli_args(), "trash", "add", A, B, "--recent-minutes", "0", "--json", "-y"])
+    changes = {ch["target"]: ch for ch in json.loads(r.stdout)["changes"]}
+    assert r.exit_code == 1 and changes["new"]["done"] and "staff" in changes["two"]["refused"]
 
 
 def test_completion_prints_and_installs_nothing():

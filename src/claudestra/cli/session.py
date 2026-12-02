@@ -5,7 +5,6 @@ session by its ID."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Annotated
 
@@ -21,23 +20,17 @@ from ..session import Session
 from ..trust import tilde
 from . import listing, select, ui
 from .base import FS_CHECKS, Ctx, refusing, session_app
+from .output import Changes, Shown
 from .ui import (
-    AsJson,
+    OPTIONS,
     ClaudePath,
     CopyMemory,
-    Dry,
     Force,
     Socket,
-    Yes,
     claude_to_run,
-    confirmed,
-    err,
     fail,
-    go_ahead,
     interactive,
     label,
-    lines,
-    out,
     outcome,
     refused,
     state_text,
@@ -52,7 +45,7 @@ ANY_MANY = select.Sessions(many=True, help="Sessions, as for one; picked at a te
 
 
 @session_app.command("list")
-def ls_cmd(ctx: typer.Context, as_json: AsJson = False) -> None:
+def ls_cmd(ctx: typer.Context) -> Shown:
     """Every session on this machine, staffers first, then running ones."""
     c: Ctx = ctx.obj
     found = refusing(List().perform)
@@ -99,18 +92,15 @@ def ls_cmd(ctx: typer.Context, as_json: AsJson = False) -> None:
         )
         for r in found.unwritten
     ]
-    sessions.print([s.record for s in found.sessions], as_json, unwritten)
+    return sessions.of([s.record for s in found.sessions], unwritten)
 
 
 @session_app.command()
-def show(ctx: typer.Context, session: ANY.arg = None, as_json: AsJson = False) -> None:
+def show(ctx: typer.Context, session: ANY.arg = None) -> Shown:
     """One session in full."""
     session = ANY.get(session)
     info = refusing(session.show().perform)
     s = session.record
-    if as_json:
-        print(json.dumps(info, indent=2, default=str))
-        return
     t = Table.grid(padding=(0, 2))
     t.add_column(style="bold", no_wrap=True)
     t.add_column(overflow="fold")
@@ -125,7 +115,7 @@ def show(ctx: typer.Context, session: ANY.arg = None, as_json: AsJson = False) -
             k.replace("_", " "),
             state_text(s) if k == "state" else Text(str(v), style="red" if k == "drop_in_problem" else ""),
         )
-    out.print(t)
+    return Shown(info, [t])
 
 
 @session_app.command()
@@ -133,44 +123,35 @@ def summary(
     ctx: typer.Context,
     sessions: ANY_MANY.arg = None,
     reply_chars: Annotated[int, typer.Option(help="How much of the last reply to show.")] = 1500,
-    as_json: AsJson = False,
-) -> None:
+) -> Shown:
     """Is a session finished? Its typed prompts, what was relayed, and its last reply."""
     c: Ctx = ctx.obj
-    picked = ANY_MANY.get(sessions)
-    if as_json:
-        rows = []
-        for session in picked:
-            sm = refusing(session.summary(reply_chars).perform)
-            s = session.record
-            rows.append(
-                {
-                    "session": s.session_id,
-                    "name": s.name,
-                    "state": s.state,
-                    "typed": sm.typed,
-                    "relayed": sm.relayed,
-                    "last_reply": sm.last_reply[:reply_chars],
-                }
-            )
-        print(json.dumps(rows, indent=2))
-        return
-    for session in picked:
+    rows, text = [], []
+    for session in ANY_MANY.get(sessions):
         sm = refusing(session.summary(reply_chars).perform)
         s = session.record
-        out.rule(
+        rows.append(
+            {
+                "session": s.session_id,
+                "name": s.name,
+                "state": s.state,
+                "typed": sm.typed,
+                "relayed": sm.relayed,
+                "last_reply": sm.last_reply[:reply_chars],
+            }
+        )
+        text += [
             Text(s.session_id, style="cyan") + Text(f"  {s.name or '(untitled)'}  ", style="bold") + state_text(s),
-            align="left",
-        )
-        out.print(Text(where(s, c.fs.home), style="dim"))
-        out.print(
-            f"{len(sm.typed)} typed prompts; relayed: "
-            + (", ".join(f"{n} {k}" for k, n in sorted(sm.relayed.items())) or "none")
-        )
-        for p in sm.typed:
-            out.print(Text("> ", style="bold green") + Text(p[:220]))
-        out.print(Text("last reply: ", style="bold") + Text(sm.last_reply[:reply_chars].replace("\n", " ")))
-        out.print()
+            Text(where(s, c.fs.home), style="dim"),
+            Text(
+                f"{len(sm.typed)} typed prompts; relayed: "
+                + (", ".join(f"{n} {k}" for k, n in sorted(sm.relayed.items())) or "none")
+            ),
+            *(Text("> ", style="bold green") + Text(p[:220]) for p in sm.typed),
+            Text("last reply: ", style="bold") + Text(sm.last_reply[:reply_chars].replace("\n", " ")),
+            Text(""),
+        ]
+    return Shown(rows, text)
 
 
 STARTABLE = select.Sessions(
@@ -214,15 +195,13 @@ def _sessions(c: Ctx, refs: list[str], autostart: bool, chooser: select.Sessions
 def lifecycle(
     c: Ctx,
     names: list[str],
-    dry: bool,
     force: bool,
     socket: str | None,
     do_stop: bool,
     do_start: bool,
-    yes: bool,
     autostart: bool = False,
     claude: str | None = None,
-) -> None:
+) -> Changes:
     caller = c.act(["pid-files", "proc-start", "slug-rule"])
     if caller.kind == "login" and not (autostart and do_start and not do_stop):
         raise fail("refused: the login unit only runs `claudestra autostart`")
@@ -234,42 +213,26 @@ def lifecycle(
     def steps(s: Session) -> list:
         return ([s.stop(force, socket)] if do_stop else []) + ([s.start(exe, socket)] if do_start else [])
 
-    def show(plan: list[str]) -> bool:  # print the plan, and do not run it
-        for line in plan:
-            out.print(outcome(line))
-        return False
+    def name(s: Session) -> str:
+        return c.name_of(s.id) or s.id
 
     # Every session's plan first, as every changing command shows it; a restart's start is planned once
     # its stop has run, so only the stop is shown for it.
-    failed, ready = False, []
-    for s in sessions:
-        try:
-            steps(s)[0].perform(show)
-            ready.append(s)
-        except Refused as e:
-            err.print(Text(f"refused   {c.name_of(s.id) or s.id}: {e}", style="bold red"))
-            failed = True
-    if dry or not ready:
-        if dry:
-            out.print(Text("dry run; nothing changed", style="dim"))
-        raise typer.Exit(1 if failed else 0)
-    confirmed(yes, dry, f"{verb.capitalize()} {', '.join(c.name_of(s.id) or s.id for s in ready)}?")
-    compacting = do_stop and _compact_first(c, yes)
+    changes = Changes()
+    ready = [s for s in sessions if changes.plan(name(s), steps(s)[0])]
+    if not ready or not changes.confirm(f"{verb.capitalize()} {', '.join(name(s) for s in ready)}?"):
+        return changes
+    compacting = do_stop and _compact_first(c)
     for s in ready:
         if compacting and s.on_staff and s.running_pid is not None:
-            _compact(c, s, socket)
+            _compact(changes, name(s), s, socket)
         for action in steps(s):
-            try:
-                if (line := action.perform()) is not None:
-                    out.print(outcome(line))
-            except Refused as e:
-                err.print(Text(f"refused   {c.name_of(s.id) or s.id}: {e}", style="bold red"))
-                failed = True
+            if not changes.run(name(s), action):
                 break
-    raise typer.Exit(1 if failed else 0)
+    return changes
 
 
-def _compact_first(c: Ctx, yes: bool) -> bool:
+def _compact_first(c: Ctx) -> bool:
     """Whether to compact a running staffer before stopping it: the user's `compact-before-stop`, asked at a
     terminal where it is `ask` or not chosen; off a terminal, `ask` is the session's to put to the user first."""
     from ..ops import preferences
@@ -280,17 +243,17 @@ def _compact_first(c: Ctx, yes: bool) -> bool:
         choice = None
     if choice in ("always", "never"):
         return choice == "always"
-    return interactive() and not yes and bool(questionary.confirm("Compact each running staffer first?").ask())
+    return interactive() and not OPTIONS.yes and bool(questionary.confirm("Compact each running staffer first?").ask())
 
 
-def _compact(c: Ctx, s: Session, socket: str | None) -> None:
+def _compact(changes: Changes, name: str, s: Session, socket: str | None) -> None:
     """Compact a running staffer before it stops, through claudestra's plugin; a refusal, such as a context too
     small to be worth it, is said and the stop goes on, since compacting is there to save cost, not to guard."""
     try:
         for line in s.compact("", socket=socket).perform() or []:
-            out.print(outcome(line))
+            changes.note(name, outcome(line))
     except Refused as e:
-        out.print(Text(f"not compacted  {c.name_of(s.id) or s.id}: {e}", style="dim"))
+        changes.note(name, Text(f"not compacted  {name}: {e}", style="dim"))
 
 
 @session_app.command()
@@ -298,25 +261,21 @@ def start(
     ctx: typer.Context,
     sessions: STARTABLE.arg = None,
     claude: ClaudePath = None,
-    dry: Dry = False,
-    yes: Yes = False,
     socket: Socket = None,
-) -> None:
+) -> Changes:
     """Start sessions in claudestra's tmux session: staffers by name, any other session (the user only) by ID."""
-    lifecycle(ctx.obj, sessions or [], dry, False, socket, False, True, yes, False, claude)
+    return lifecycle(ctx.obj, sessions or [], False, socket, False, True, claude=claude)
 
 
 @session_app.command()
 def stop(
     ctx: typer.Context,
     sessions: STOPPABLE.arg = None,
-    dry: Dry = False,
     force: Force = False,
-    yes: Yes = False,
     socket: Socket = None,
-) -> None:
+) -> Changes:
     """Stop sessions running in claudestra's tmux; their conversations are kept."""
-    lifecycle(ctx.obj, sessions or [], dry, force, socket, True, False, yes)
+    return lifecycle(ctx.obj, sessions or [], force, socket, True, False)
 
 
 @session_app.command()
@@ -324,13 +283,11 @@ def restart(
     ctx: typer.Context,
     sessions: RESTARTABLE.arg = None,
     claude: ClaudePath = None,
-    dry: Dry = False,
     force: Force = False,
-    yes: Yes = False,
     socket: Socket = None,
-) -> None:
+) -> Changes:
     """Stop, then start."""
-    lifecycle(ctx.obj, sessions or [], dry, force, socket, True, True, yes, claude=claude)
+    return lifecycle(ctx.obj, sessions or [], force, socket, True, True, claude=claude)
 
 
 @session_app.command("type")
@@ -340,16 +297,15 @@ def type_(
     text: Annotated[
         str | None, typer.Argument(help="One line to type; Enter is pressed after it.", show_default=False)
     ] = None,
-    dry: Dry = False,
-    yes: Yes = False,
     socket: Socket = None,
-) -> None:
+) -> Changes:
     """Type a line into a session running in claudestra's tmux and press Enter (the user's, a device scope's, or its manager's)."""
+    c: Ctx = ctx.obj
     s = RUNNING.get(session)
     text = LINE.get(text)
-    refusing(lambda: s.type(text, socket).perform(go_ahead(yes, dry)))
-    if not dry:
-        out.print(Text("typed", style="green"))
+    changes = Changes()
+    changes.one(c.name_of(s.id) or s.id, s.type(text, socket), said="typed")
+    return changes
 
 
 @session_app.command()
@@ -358,13 +314,13 @@ def peek(
     session: RUNNING.arg = None,
     lines: Annotated[int, typer.Option("--lines", "-l", help="How many lines of its screen to show.")] = 40,
     socket: Socket = None,
-) -> None:
+) -> Shown:
     """Show the screen of a session running in claudestra's tmux, without attaching (anyone)."""
     from ..actions.session_peek import Peek
 
     s = RUNNING.get(session)
-    for line in refusing(Peek(s, lines, socket).perform):
-        print(line)
+    screen = refusing(Peek(s, lines, socket).perform)
+    return Shown(screen, [Text(line) for line in screen])
 
 
 @session_app.command("wait")
@@ -372,17 +328,21 @@ def wait_(
     ctx: typer.Context,
     sessions: BUSY.arg = None,
     timeout: Annotated[float, typer.Option("--timeout", "-t", help="Seconds to wait before giving up.")] = 3600.0,
-) -> None:
+) -> Shown:
     """Wait until sessions are idle, or have stopped; exits 1 if any is still busy at the timeout (anyone)."""
     from ..actions.session_wait_idle import WaitIdle
 
     picked = BUSY.get(sessions)
     c: Ctx = ctx.obj
-    for sid, how in refusing(WaitIdle(picked, timeout).perform).items():
-        out.print(Text(f"{how:<9} {c.name_of(sid) or sid}", style="green"))
+    done = refusing(WaitIdle(picked, timeout).perform)
+    return Shown(
+        [{"session": sid, "name": c.name_of(sid), "state": how} for sid, how in done.items()],
+        [Text(f"{how:<9} {c.name_of(sid) or sid}", style="green") for sid, how in done.items()],
+    )
 
 
 @session_app.command()
+@ui.text_only
 def attach(
     ctx: typer.Context,
     session: select.Windows().arg = None,
@@ -407,10 +367,8 @@ def compact(
     force: Annotated[
         bool, typer.Option("--force", help="Compact a running session however little its context holds.")
     ] = False,
-    dry: Dry = False,
-    yes: Yes = False,
     socket: Socket = None,
-) -> None:
+) -> Changes:
     """Compact a session. A running one is asked through claudestra's plugin, which has it bring its records up
     to date first, or has /compact typed into it; a stopped one is resumed in claudestra's tmux to compact and
     stopped again, which the plan warns against."""
@@ -418,9 +376,9 @@ def compact(
     caller = c.act(["pid-files", "proc-start", "slug-rule"])
     s = COMPACTABLE.get(session)
     exe = claude_to_run(caller.kind, claude, socket) if s.running_pid is None else ""
-    action = s.compact(exe, instructions, timeout, socket, force)
-    for line in refusing(lambda: action.perform(go_ahead(yes, dry))) or []:
-        out.print(outcome(line))
+    changes = Changes()
+    changes.one(c.name_of(s.id) or s.id, s.compact(exe, instructions, timeout, socket, force))
+    return changes
 
 
 @session_app.command()
@@ -432,17 +390,21 @@ def spawn(
     staff: Annotated[bool, typer.Option("--staff", help="Hire it into the folder, as a specialist.")] = False,
     description: Annotated[str | None, typer.Option("--description", help="What it works on, with --staff.")] = None,
     claude: ClaudePath = None,
-    dry: Dry = False,
-    yes: Yes = False,
     socket: Socket = None,
-) -> None:
+) -> Changes:
     """Begin a new session in a folder, in claudestra's tmux (the user's, anywhere; a device scope's, anywhere on its machine; a manager's, inside its folder)."""
     c: Ctx = ctx.obj
     caller = c.act(["pid-files", "proc-start", "remote-control"])
     folder = SPAWN_IN.get(folder)
     action = c.spawn(folder, claude_to_run(caller.kind, claude, socket), prompt, name, staff, description, socket)
-    for line in (refusing(lambda: action.perform(go_ahead(yes, dry))) or "").splitlines():
-        out.print(outcome(line) if not line.startswith("session ") else Text(line, style="bold"))
+    changes = Changes()
+    changes.one(name or str(folder), action, show=new_session_line)
+    return changes
+
+
+def new_session_line(line: str) -> Text:
+    """A line of a spawn's or a rotation's plan or report: the new session's own line stands out."""
+    return Text(line, style="bold") if line.startswith("session ") else outcome(line)
 
 
 STOPPED = select.Sessions(running=False, here=True)
@@ -473,18 +435,16 @@ def move(
         typer.Option("--exact", help="Rewrite only the launch folder's cwd, leaving work in its subfolders as it was."),
     ] = False,
     copy_memory: CopyMemory = False,
-    dry: Dry = False,
-    yes: Yes = False,
-) -> None:
+) -> Changes:
     """Refile a stopped session under FOLDER on this machine, as if it had always run there."""
     c: Ctx = ctx.obj
     c.act(FS_CHECKS)
     s = STOPPED.get(session)
     dest = MOVE_TO.get(folder)
     frm = given_folder(src) if src else None
-    refusing(lambda: s.move(dest, frm, exact, copy_memory).perform(go_ahead(yes, dry)))
-    if not dry:
-        out.print(Text("moved", style="green"))
+    changes = Changes()
+    changes.one(c.name_of(s.id) or s.id, s.move(dest, frm, exact, copy_memory), said="moved")
+    return changes
 
 
 @session_app.command()
@@ -492,19 +452,17 @@ def rename(
     ctx: typer.Context,
     session: HERE.arg = None,
     name: Annotated[str | None, typer.Argument(help="The new name.", show_default=False)] = None,
-    dry: Dry = False,
-    yes: Yes = False,
     socket: Socket = None,
-) -> None:
+) -> Changes:
     """Rename a session as /rename does inside one; one running in claudestra's tmux has /rename typed into it. A staffer's staff file follows."""
     c: Ctx = ctx.obj
     c.act(FS_CHECKS)
     s = HERE.get(session)
+    old = c.name_of(s.id) or s.id
     name = NEW_NAME.get(name, s.name or "")
-
-    refusing(lambda: s.rename(name, socket).perform(go_ahead(yes, dry)))
-    if not dry:
-        out.print(Text("renamed", style="green"))
+    changes = Changes()
+    changes.one(old, s.rename(name, socket), said="renamed")
+    return changes
 
 
 SENDABLE = select.Sessions(running=False, here=True)
@@ -526,26 +484,32 @@ def send(
     ] = None,
     src: Annotated[Path | None, typer.Option("--from", help="The folder the session is filed under here.")] = None,
     copy_memory: CopyMemory = False,
-    dry: Dry = False,
-) -> None:
+) -> Changes:
     """Move a stopped session from this machine to HOST. The user confirms by typing its ID (docs/architecture.md §6.3)."""
     c: Ctx = ctx.obj
     c.act(FS_CHECKS)
     s = SENDABLE.get(session)
     host = OTHER.get(host)
 
-    def typed_yes(plan: list[str]) -> bool:  # asked before the lock is taken
-        lines(plan)
-        if dry:
-            return False
-        out.print(Text(f"This moves {s.id} off {c.machine.hostname}.", style="bold yellow"))
+    changes = Changes()
+
+    def typed_id() -> bool:  # asked before the lock is taken; --yes does not answer it
+        if OPTIONS.dry:
+            return changes.confirm()
+        ui.err.print(Text(f"This moves {s.id} off {c.machine.hostname}.", style="bold yellow"))
         typed = ui.interactive() and (questionary.text("Type the session's full ID to confirm:").ask() or "").strip()
         if typed != s.id:
             raise refused(Refused("the user did not confirm sending this session off this machine"))
         return True
 
-    if refusing(lambda: s.send(host, dest, src, copy_memory).perform(typed_yes)) is not None:
-        out.print(Text("sent; the copy here is in the trash", style="green"))
+    changes.one(
+        c.name_of(s.id) or s.id,
+        s.send(host, dest, src, copy_memory),
+        said="sent; the copy here is in the trash",
+        show=Text,
+        confirm=typed_id,
+    )
+    return changes
 
 
 @session_app.command()
@@ -563,14 +527,13 @@ def fetch(
         Path | None, typer.Option("--to", file_okay=False, help="The folder here; default: the staffer's staff file.")
     ] = None,
     copy_memory: CopyMemory = False,
-    dry: Dry = False,
-    yes: Yes = False,
-) -> None:
+) -> Changes:
     """Move a stopped session from HOST to this machine: its full ID, or a staffer that works there (the user only)."""
     c: Ctx = ctx.obj
     c.act(FS_CHECKS)
     host = OTHER.get(host)
     session = FETCHABLE.where(on=host, message=f"Which staffer on {host}?").get(session.strip() if session else None)
     action = c.fetch(session, host, src, given_folder(dest) if dest else None, copy_memory)
-    if refusing(lambda: action.perform(go_ahead(yes, dry))) is not None:
-        out.print(Text("fetched; the copy there is in its trash", style="green"))
+    changes = Changes()
+    changes.one(c.name_of(session) or session, action, said="fetched; the copy there is in its trash")
+    return changes

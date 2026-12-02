@@ -20,7 +20,7 @@ from ..ops import open_items as items_ops
 from ..session import Session
 from . import listing, select
 from .base import Ctx, open_items_app, refusing
-from .ui import AsJson, Dry, Yes, go_ahead, out
+from .output import Changes, Shown
 
 ITEM = select.OpenItems()
 PROJECT = select.Projects()
@@ -35,7 +35,7 @@ Where = Annotated[str | None, typer.Option("--where", help="Where the project tr
 Description = Annotated[str | None, typer.Option("--description", help="A short description.")]
 
 
-def _rows(c, found: list[tuple[str, dict]], as_json: bool, owners: bool, empty: str) -> None:
+def _rows(c, found: list[tuple[str, dict]], owners: bool, empty: str) -> Shown:
     columns = [listing.Column("item", lambda p: listing.item_id(p[1]["id"]))]
     if owners:
         columns.append(listing.Column("manager", lambda p: listing.staffer_name(c, p[0])))
@@ -46,7 +46,7 @@ def _rows(c, found: list[tuple[str, dict]], as_json: bool, owners: bool, empty: 
         listing.Column("held by", lambda p: listing.staffer_name(c, p[1].get("held_by"))),
         listing.Column("where", lambda p: listing.dim(p[1].get("where")), wrap=True),
     ]
-    listing.Listing(columns, lambda p: {"manager": p[0], **p[1]}, empty=empty).print(found, as_json)
+    return listing.Listing(columns, lambda p: {"manager": p[0], **p[1]}, empty=empty).of(found)
 
 
 def _wait(c, value: str | None) -> Text:
@@ -69,13 +69,12 @@ def list_(
     session: PROJECT.arg = None,
     everything: All = False,
     waiting_on: WaitingOn = None,
-    as_json: AsJson = False,
-) -> None:
+) -> Shown:
     """The open items of a project: a manager's own, or those a specialist holds; with none, the caller's; --all for every manager's."""
     c: Ctx = ctx.obj
     sid, everything = _whose(c, session, everything)
     found = refusing(lambda: OpenItemsList(sid, everything, waiting_on).perform())
-    _rows(c, found, as_json, owners=everything or c.subject.kind == "human", empty="no open items")
+    return _rows(c, found, owners=everything or c.subject.kind == "human", empty="no open items")
 
 
 @open_items_app.command()
@@ -84,26 +83,20 @@ def search(
     text: Annotated[str, typer.Argument(help="Text in the title, description or where, in any case.")],
     session: PROJECT.arg = None,
     everything: All = False,
-    as_json: AsJson = False,
-) -> None:
+) -> Shown:
     """The open items in a project whose title, description or where holds the text; --all for every manager's."""
     c: Ctx = ctx.obj
     sid, everything = _whose(c, session, everything)
     found = refusing(lambda: OpenItemsSearch(text, sid, everything).perform())
-    _rows(c, found, as_json, owners=True, empty=f"no open item holds {text!r}")
+    return _rows(c, found, owners=True, empty=f"no open item holds {text!r}")
 
 
 @open_items_app.command()
-def get(ctx: typer.Context, item: ITEM.arg = None, as_json: AsJson = False) -> None:
+def get(ctx: typer.Context, item: ITEM.arg = None) -> Shown:
     """One open item in full: its manager, when it was made, and every field."""
     c: Ctx = ctx.obj
     owner, i = refusing(lambda: OpenItemGet(ITEM.get(item)).perform())
     made = _dt.datetime.fromtimestamp(items_ops.made_at(i["id"])).astimezone().isoformat(timespec="seconds")
-    if as_json:
-        import json
-
-        out.print_json(json.dumps({"manager": owner, "made": made, **i}))
-        return
     rows = [
         ("item", i["id"]),
         ("manager", listing.staffer_name(c, owner)),
@@ -115,8 +108,10 @@ def get(ctx: typer.Context, item: ITEM.arg = None, as_json: AsJson = False) -> N
         ("held by", listing.staffer_name(c, i.get("held_by"))),
         ("where", i.get("where") or "-"),
     ]
-    for k, v in rows:
-        out.print(Text(f"{k:<12}", style="bold") + (v if isinstance(v, Text) else Text(str(v))))
+    return Shown(
+        {"manager": owner, "made": made, **i},
+        [Text(f"{k:<12}", style="bold") + (v if isinstance(v, Text) else Text(str(v))) for k, v in rows],
+    )
 
 
 @open_items_app.command()
@@ -131,9 +126,7 @@ def add(
     waiting_on: WaitingOn = None,
     held_by: Annotated[str | None, typer.Option("--held-by", help="The specialist in the project holding it.")] = None,
     where: Where = None,
-    dry: Dry = False,
-    yes: Yes = False,
-) -> None:
+) -> Changes:
     """Add an open item to a manager's project (the manager's own, or the user's)."""
     c: Ctx = ctx.obj
     owner = MANAGER.get(manager) if manager or c.subject.session is None else c.subject.session
@@ -145,9 +138,9 @@ def add(
         "held_by": held_by,
         "where": where,
     }
-    ulid = refusing(lambda: OpenItemAdd(Session(owner), fields).perform(go_ahead(yes, dry)))
-    if ulid:
-        out.print(Text(f"added {ulid}", style="green"))
+    changes = Changes()
+    changes.one(fields["title"], OpenItemAdd(Session(owner), fields), said=lambda ulid: f"added {ulid}")
+    return changes
 
 
 @open_items_app.command()
@@ -159,23 +152,28 @@ def update(
     state: State = None,
     waiting_on: WaitingOn = None,
     where: Where = None,
-    dry: Dry = False,
-    yes: Yes = False,
-) -> None:
+) -> Changes:
     """Change an open item's title, description, state, what it waits on, or where it is tracked (its manager's, or the user's)."""
     changes = {"title": title, "description": description, "state": state, "waiting_on": waiting_on, "where": where}
-    refusing(lambda: OpenItemUpdate(ITEM.get(item), changes).perform(go_ahead(yes, dry)))
+    ulid = ITEM.get(item)
+    done = Changes()
+    done.one(ulid, OpenItemUpdate(ulid, changes))
+    return done
 
 
 @open_items_app.command()
-def delete(ctx: typer.Context, item: ITEM.arg = None, dry: Dry = False, yes: Yes = False) -> None:
+def delete(ctx: typer.Context, item: ITEM.arg = None) -> Changes:
     """Delete an open item once its manager has checked the work is done (its manager's, or the user's)."""
-    refusing(lambda: OpenItemDelete(ITEM.get(item)).perform(go_ahead(yes, dry)))
+    ulid = ITEM.get(item)
+    changes = Changes()
+    changes.one(ulid, OpenItemDelete(ulid))
+    return changes
 
 
 @open_items_app.command()
-def reassign(
-    ctx: typer.Context, item: ITEM.arg = None, to: TARGET.arg = None, dry: Dry = False, yes: Yes = False
-) -> None:
+def reassign(ctx: typer.Context, item: ITEM.arg = None, to: TARGET.arg = None) -> Changes:
     """Give an open item to a manager on this machine, or to a specialist, held by it in its manager's project (its manager's, or the user's)."""
-    refusing(lambda: OpenItemReassign(ITEM.get(item), TARGET.get(to)).perform(go_ahead(yes, dry)))
+    ulid = ITEM.get(item)
+    changes = Changes()
+    changes.one(ulid, OpenItemReassign(ulid, TARGET.get(to)))
+    return changes

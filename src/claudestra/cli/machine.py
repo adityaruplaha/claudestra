@@ -11,18 +11,18 @@ from rich.text import Text
 
 from ..actions.machine import ChangeMachine
 from . import listing, select
-from .base import Ctx, machine_app, refusing
-from .ui import AsJson, Dry, Yes, go_ahead
+from .base import Ctx, machine_app
+from .output import Changes, Shown
 
 OTHER_OR_THIS = select.Machines(other=False, help="The machine, as trust.yaml names it; picked at a terminal.")
 
 
 @machine_app.command("list")
-def machine_list(ctx: typer.Context, as_json: AsJson = False) -> None:
+def machine_list(ctx: typer.Context) -> Shown:
     """The machines trust.yaml describes: home, ssh address, and how many staffers start at login."""
     c: Ctx = ctx.obj
     here = c.machine.hostname
-    listing.Listing(
+    return listing.Listing(
         [
             listing.Column(
                 "machine",
@@ -42,7 +42,7 @@ def machine_list(ctx: typer.Context, as_json: AsJson = False) -> None:
             "ssh": m.ssh,
             "autostart": m.autostart,
         },
-    ).print(c.machines.values(), as_json)
+    ).of(c.machines.values())
 
 
 Host = Annotated[str | None, typer.Argument(help="The machine's hostname; default: this one.", show_default=False)]
@@ -56,16 +56,18 @@ def add(
         str | None, typer.Option("--machine-id", help="Its derived ID, as `machine add` prints it there.")
     ] = None,
     ssh: Annotated[str | None, typer.Option("--ssh", help="user@address, if it accepts connections.")] = None,
-    dry: Dry = False,
-    yes: Yes = False,
-) -> None:
+) -> Changes:
     """Describe a machine in trust.yaml. This machine's home and derived ID are worked out here; another's are
     given, as `machine add` run there prints them."""
-    refusing(lambda: ChangeMachine(True, host, home, machine_id, ssh).perform(go_ahead(yes, dry)))
+    changes = Changes()
+    changes.one(host or "this machine", ChangeMachine(True, host, home, machine_id, ssh))
+    return changes
 
 
 @machine_app.command()
-def remove(host: Host = None, dry: Dry = False, yes: Yes = False) -> None:
+def remove(host: Host = None) -> Changes:
     """Take a machine out of trust.yaml."""
     host = OTHER_OR_THIS.get(host)
-    refusing(lambda: ChangeMachine(False, host).perform(go_ahead(yes, dry)))
+    changes = Changes()
+    changes.one(host, ChangeMachine(False, host))
+    return changes
