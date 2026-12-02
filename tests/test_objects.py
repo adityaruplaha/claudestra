@@ -14,7 +14,7 @@ from claudestra.caller import Refused
 from claudestra.context import Context
 from claudestra.session import Session
 
-from conftest import A, B, C, Home
+from conftest import HUMAN, A, B, C, Home
 
 HERE = socket.gethostname()  # a context reads this machine's hostname
 
@@ -94,7 +94,7 @@ def test_reading_actions(home: Home):
     home.transcript(B, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     home.staff_file(C, "far", {HERE: "~/x"})
-    Context(home.home, home.config)
+    home.acting(HUMAN)  # summary asks who is reading
     listing = List().perform()
     assert [s.id for s in listing.sessions] == [A, B]  # every session here, staffers first
     assert listing.total == 2 and listing.running == 0

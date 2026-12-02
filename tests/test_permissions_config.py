@@ -15,8 +15,8 @@ from claudestra.actions.trust_autostart import TrustAutostart
 from claudestra.actions.trust_grant import TrustGrant
 from claudestra.actions.trust_machine import TrustMachine
 from claudestra.actions.trust_permissions import TrustPermissions
-from claudestra.actions.trust_protect import TrustProtect
 from claudestra.actions.trust_revoke import TrustRevoke
+from claudestra.actions.trust_tag import TrustTag
 from claudestra.caller import Caller, Refused
 from claudestra.context import Context
 from claudestra.ops import trash as trash_ops
@@ -113,7 +113,7 @@ def test_a_device_scope_takes_over_trust_changes_the_user_delegates(home: Home):
     TrustPermissions("allow", "trust grant", "device-over-managed").perform()
     TrustPermissions("allow", "trust grant", "device-over-unmanaged").perform()
     TrustPermissions("allow", "trust autostart", "device-over-manager").perform()
-    TrustPermissions("allow", "trust protect", "device").perform()
+    TrustPermissions("allow", "trust tag", "device").perform()
     c._subject = Caller("device", A, "dev", 1)
     TrustRevoke(B).perform()
     assert Context.current().trust.scope(B) is None
@@ -124,10 +124,10 @@ def test_a_device_scope_takes_over_trust_changes_the_user_delegates(home: Home):
         TrustGrant(B, "device").perform()
     TrustAutostart(B, add=True).perform()
     with pytest.raises(Refused, match="for its own machine"):
-        TrustProtect(Path("/home/far/lab"), add=True, host="far").perform()
-    TrustProtect(home.folder("lab"), add=True).perform()
-    with pytest.raises(Refused, match="unprotecting a folder is for the user"):
-        TrustProtect(home.folder("lab"), add=False).perform()
+        TrustTag(Path("/home/far/lab"), True, ["machine-bound"], host="far").perform()
+    TrustTag(home.folder("lab"), True, ["machine-bound"]).perform()
+    with pytest.raises(Refused, match="removing a tag is for the user"):
+        TrustTag(home.folder("lab"), False, ["machine-bound"]).perform()
     with pytest.raises(Refused, match="may not trust revoke itself|a session may not trust revoke itself"):
         TrustRevoke(A).perform()
 

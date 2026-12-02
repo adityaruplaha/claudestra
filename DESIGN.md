@@ -38,6 +38,8 @@ It consists of a command-line tool, `claudestra` (also installed as `clost`), an
 - The login unit can only start the machine's autostart staffers at login.
 - A specialist cannot run other sessions. It reports to its manager.
 
+Reading a session's conversation through claudestra, with `summary` or `peek`, follows the same chain: you, the session itself, anyone above it, and its peers can read it. A specialist's peers are the other specialists under the same manager, a manager's are the other managers on its machine, and a device scope's are the other machines' device scopes. Only you and the device scope can read a session that is not on the staff. This limits what claudestra itself hands out; a session can still open a transcript file directly.
+
 When a session starts a new session, claudestra adds the new one to the staff along with its brief, so the starting session can manage it. Only you can start a session that is not on the staff. New sessions always start in your default permission mode, not in the mode of the session that started them, so a session running with permissions bypassed cannot pass that on.
 
 ## 4. Permissions
@@ -103,7 +105,7 @@ Relations, where D stands for a device scope:
 | :--- | :--- |
 | restore | the user, or a device scope |
 | attach, fetch, install, preferences, purge, purge moved copies, remote-control, uninstall | the user |
-| trust protect, trust machine, trust permissions | the user |
+| trust tag, trust machine, trust permissions, trust migrate | the user |
 
 Restricted mode (§2) refuses all actions reserved for you.
 
@@ -134,11 +136,11 @@ The config has limits, so that no session can extend its own reach or act on the
 | trust revoke | D: manager |
 | trust autostart | D: manager, D: unmanaged, D: managed |
 | rotate a staffer in trust.yaml | D: manager, D: unmanaged, D: managed |
-| trust protect | a device scope (protecting only) |
+| trust tag | a device scope (adding only) |
 | purge moved copies | a device scope |
 | restore a specialist | Manager |
 
-- **Fixed:** the config cannot change restricted mode, the rule that sessions cannot act on themselves, the `permissions` section itself, granting device scope, `trust machine`, unprotecting a folder, or `attach`, `fetch`, `send`, `install`, `remote-control`, `uninstall`, and `preferences`.
+- **Fixed:** the config cannot change restricted mode, the rule that sessions cannot act on themselves, the `permissions` section itself, granting device scope, `trust machine`, `trust migrate`, removing a tag, or `attach`, `fetch`, `send`, `install`, `remote-control`, `uninstall`, and `preferences`.
 
 ## 5. Files and settings
 
@@ -161,7 +163,16 @@ claudestra's checks apply only to sessions that go through claudestra, so its co
 
 **Remote Control must be on for every session on the machine,** not only for sessions claudestra starts, because sessions coordinate by messaging each other and a session without Remote Control cannot receive messages. It also makes every session reachable through your Claude account, so claudestra leaves turning it on to you, through `claudestra setup` or `claudestra install remote-control`.
 
-You can mark folders as protected, for work that must stay on one machine. claudestra never moves, sends, or fetches a session out of a protected folder. Everything else works as usual inside one.
+**Tags** limit what can be done to particular sessions. You can tag a folder, which covers every session filed in it or below it, or a single session. A session's tags are its own plus those of every folder above it, and a tag cannot be removed from below.
+
+| Tag | Effect |
+| :--- | :--- |
+| `machine-bound` | The session is never sent or fetched to another machine. |
+| `folder-bound` | The session is never moved out of the folder, and never to another machine. |
+| `no-trash` | Only you can trash the session, including through `staff rotate`, which trashes a staffer's old session. |
+| `no-purge` | The session's trash entry is deleted only when named, never by a bulk purge. |
+
+`machine-bound` and `folder-bound` bind you too, since they exist to catch a mistake; remove the tag first if you mean to move the session. The other tags bind everyone except you. Only you can add or remove tags by default, and you can let a device scope add them on its machine (§4).
 
 ## 6. Out of scope
 

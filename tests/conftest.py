@@ -22,7 +22,7 @@ from claudestra.context import Context
 from claudestra.model import Machine, Model, build
 from claudestra.ops import common, transfer, unit, updates
 from claudestra.portable import slug
-from claudestra.trust import MachineConf, Trust, load
+from claudestra.trust import VERSION, MachineConf, Trust, load
 
 A = "aaaaaaaa-1111-4111-8111-111111111111"
 B = "bbbbbbbb-2222-4222-8222-222222222222"
@@ -85,7 +85,8 @@ class Home:
         return f
 
     def trust(self, text: str) -> None:
-        (self.config / "trust.yaml").write_text(text)
+        """trust.yaml as given, in the current layout unless the text names its version."""
+        (self.config / "trust.yaml").write_text(text if text.startswith("version:") else f"version: {VERSION}\n{text}")
 
     def fake_proc(self, chain: list[tuple[int, int, str, str]]) -> Path:
         """A /proc holding (pid, ppid, comm, exe) for each process, from the caller upwards."""

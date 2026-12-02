@@ -145,9 +145,11 @@ def test_move_refusals(home: Home):
     lab, out = home.folder("lab/proj"), home.folder("out")
     home.transcript(A, lab)
     home.staff_file(A, "a", {HOST: "~/lab/proj"})
-    home.trust(f"machines:\n  {HOST}:\n    home: /h\n    machine_id: x\n    protected:\n      - ~/lab\n")
+    home.trust(
+        f"machines:\n  {HOST}:\n    home: /h\n    machine_id: x\n    protected:\n      - folder: ~/lab\n        tags: [folder-bound]\n"
+    )
     fs, t, m = home.setup()
-    with pytest.raises(Refused, match="protected"):
+    with pytest.raises(Refused, match="folder-bound"):
         move_ops.plan(fs, HOST, t, m.sessions[A], out, None)
     move_ops.plan(fs, HOST, t, m.sessions[A], home.folder("lab/other"), None)  # inside: fine
 

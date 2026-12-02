@@ -13,20 +13,21 @@ import typer
 from ..actions.trust_autostart import TrustAutostart
 from ..actions.trust_grant import TrustGrant
 from ..actions.trust_machine import TrustMachine
+from ..actions.trust_migrate import TrustMigrate
 from ..actions.trust_permissions import TrustPermissions
-from ..actions.trust_protect import TrustProtect
 from ..actions.trust_revoke import TrustRevoke
 from ..actions.trust_show import TrustShow
+from ..actions.trust_tag import TrustTag
 from ..context import Context
-from ..trust import SCOPES
-from . import select
+from ..trust import SCOPES, TAGS, tilde
+from . import listing, select
 from .base import app, refusing
-from .ui import Dry, Yes, go_ahead
+from .ui import AsJson, Dry, Yes, go_ahead
 
 trust_app = typer.Typer(
     no_args_is_help=True,
     context_settings={"help_option_names": ["-h", "--help"]},
-    help="trust.yaml: scopes, autostart, protected folders and machines (the user's alone to change).",
+    help="trust.yaml: scopes, autostart, tags, machines and permissions (the user's alone to change).",
 )
 app.add_typer(trust_app, name="trust")
 
@@ -34,7 +35,14 @@ STAFFER = select.Staffers()
 SCOPED = select.Staffers(scoped=True, help="A staffer with a scope; picked at a terminal.")
 SCOPE = select.OneOf({s: "" for s in SCOPES}, "a scope", "Which scope?")
 CHANGE = select.OneOf({"add": "", "remove": ""}, "add or remove", "Add or remove?")
-PROTECT = select.Folder(help="The folder; on another machine, as a path there. Browsed to at a terminal.")
+FOLDER = select.Folder(help="The folder; browsed to at a terminal.")
+SESSION = select.Sessions()
+TAGGED = select.Tagged()
+TARGET = select.OneOf(
+    {"folder": "every session under a folder", "session": "one session"},
+    "folder or session",
+    "Tag a folder or a session?",
+)
 Session = STAFFER.arg
 Machine = Annotated[
     str | None, typer.Option("--machine", help="The machine, as trust.yaml names it; default: this one.")
@@ -97,26 +105,98 @@ def autostart(
     _do(TrustAutostart(pick.get(session), add, machine), yes, dry)
 
 
-@trust_app.command("protect")
-def protect(
-    change: ChangeArg = None,
-    folder: Annotated[
-        Path | None,
-        typer.Argument(
-            help="The folder; on another machine, as a path there. Asked at a terminal.", show_default=False
-        ),
-    ] = None,
+tag_app = typer.Typer(
+    no_args_is_help=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+    help="Tags on folders and sessions, which limit what may be done to the sessions they cover.",
+)
+trust_app.add_typer(tag_app, name="tag")
+TagsArg = Annotated[
+    list[str] | None, typer.Argument(help=f"Tags: {', '.join(TAGS)}; picked at a terminal.", show_default=False)
+]
+FolderOpt = Annotated[
+    Path | None,
+    typer.Option("--folder", help="A folder; on another machine (--machine), as a path there.", file_okay=False),
+]
+SessionOpt = Annotated[str | None, typer.Option("--session", help="A session.", autocompletion=SESSION.complete)]
+
+
+def _tags(given: list[str] | None, offered: dict[str, str]) -> list[str]:
+    """The tags given, or ticked at a terminal from those offered."""
+    return select.OneOf(offered, "a tag", "Which tags?", many=True).get(given)
+
+
+def _target(folder: Path | None, session: str | None, machine: str | None) -> Path | str:
+    """The folder or session given, or, at a terminal, which one picked."""
+    if folder is not None and session is not None:
+        raise typer.BadParameter("give --folder or --session, not both")
+    kind = "folder" if folder is not None else "session" if session is not None else TARGET.get()
+    if kind == "session":
+        return SESSION.get(session).id
+    if machine is None:
+        return FOLDER.get(folder)
+    return folder or Path(select.Text(f"The folder on {machine}:", "the folder").get())
+
+
+@tag_app.command("add")
+def tag_add(
+    tags: TagsArg = None,
+    folder: FolderOpt = None,
+    session: SessionOpt = None,
     machine: Machine = None,
     dry: Dry = False,
     yes: Yes = False,
 ) -> None:
-    """Protect a folder on a machine, so its sessions may not leave it, or stop protecting it."""
-    add = _change(change)
-    if machine is None:
-        path = PROTECT.get(folder)
+    """Tag a folder, for every session under it, or one session."""
+    target = _target(folder, session, machine)
+    _do(TrustTag(target, True, _tags(tags, TAGS), machine), yes, dry)
+
+
+@tag_app.command("remove")
+def tag_remove(
+    tags: TagsArg = None,
+    folder: FolderOpt = None,
+    session: SessionOpt = None,
+    machine: Machine = None,
+    dry: Dry = False,
+    yes: Yes = False,
+) -> None:
+    """Take tags off a folder or a session, picked at a terminal from what is tagged."""
+    if folder is None and session is None:
+        target = TAGGED.where(host=machine).get()
     else:
-        path = folder or Path(select.Text(f"The folder on {machine}:", "the folder").get())
-    _do(TrustProtect(path, add, machine), yes, dry)
+        target = _target(folder, session, machine)
+    t = Context.current().trust
+    if isinstance(target, str):
+        now = t.session_tags.get(target, frozenset())
+    else:
+        mc = t.machines.get((machine or Context.current().machine.hostname).lower())
+        written = tilde(target, mc.home) if mc else str(target)
+        now = next((g for f, g in t.protected_raw.get(mc.hostname if mc else "", []) if f == written), frozenset())
+    _do(TrustTag(target, False, _tags(tags, {k: v for k, v in TAGS.items() if k in now}), machine), yes, dry)
+
+
+@tag_app.command("list")
+def tag_list(as_json: AsJson = False) -> None:
+    """Every tagged folder, on every machine, and every tagged session."""
+    c = Context.current()
+    rows = [("folder", f, h, tags) for h, entries in c.trust.protected_raw.items() for f, tags in entries]
+    rows += [("session", sid, c.name_of(sid) or "-", tags) for sid, tags in c.trust.session_tags.items()]
+    listing.Listing(
+        [
+            listing.Column("folder or session", lambda r: listing.name(r[1])),
+            listing.Column("machine or name", lambda r: r[2]),
+            listing.Column("tags", lambda r: " ".join(sorted(r[3])), style="yellow"),
+        ],
+        lambda r: {"kind": r[0], r[0]: r[1], "machine" if r[0] == "folder" else "name": r[2], "tags": sorted(r[3])},
+        empty="nothing is tagged",
+    ).print(rows, as_json)
+
+
+@trust_app.command("migrate")
+def migrate(dry: Dry = False, yes: Yes = False) -> None:
+    """Write trust.yaml in this claudestra's layout (the user, at a terminal)."""
+    _do(TrustMigrate(), yes, dry)
 
 
 @trust_app.command("machine")

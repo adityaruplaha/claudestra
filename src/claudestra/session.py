@@ -107,9 +107,10 @@ class Session:
         return tmux(socket).window(self.id)
 
     @property
-    def protected(self) -> bool:
+    def tags(self) -> frozenset[str]:
+        """Its tags (ARCHITECTURE.md §6.3): its own in trust.yaml, and those of every tagged folder it is under."""
         homes = self.homes
-        return Context.current().trust.is_protected(self.folder, homes[0] if homes else None)
+        return Context.current().trust.tags(self.folder, homes[0] if homes else None, self.id)
 
     # --- on the staff or not, and how it is run ------------------------------------------------
 

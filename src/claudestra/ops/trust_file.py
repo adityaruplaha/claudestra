@@ -1,8 +1,10 @@
 """Writing trust.yaml, for `claudestra trust` (ARCHITECTURE.md §6.1).
 
-The file is claudestra's to write, in its own layout: machines first, then sessions, each session ID
-followed by a comment with the session's current name, then the permissions that differ from the defaults. The comments are generated on every write, so
-they never go stale, and a comment written by hand does not survive the next change.
+The file is claudestra's to write, in its own layout: its version, machines, then sessions, each session ID
+followed by a comment with the session's current name, then the permissions that differ from the defaults. The
+comments are generated on every write, so they never go stale, and a comment written by hand does not survive
+the next change. A change is written only in the current layout, so a file in an older one is migrated first,
+at the user's terminal (`migrate`).
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import yaml
 
 from ..caller import Refused
 from ..portable import atomic_write_text
+from ..trust import V1_PROTECTED, VERSION
 
 HEADER = (
     "# Written by `claudestra trust`; change it with that command. The comment after each session ID\n"
@@ -28,7 +31,36 @@ def read(path: Path) -> dict:
         raise Refused(f"{path} is not a mapping; fix it by hand first")
     raw["machines"] = raw.get("machines") or {}
     raw["sessions"] = raw.get("sessions") or {}
+    raw["version"] = raw.get("version", 1 if path.is_file() else VERSION)
     return raw
+
+
+# --- migrations: each takes trust.yaml from one version to the next, and says what it changed ----------------
+
+
+def _v1_to_v2(raw: dict) -> list[str]:
+    out = []
+    for host, mc in raw["machines"].items():
+        folders = mc.get("protected") or []
+        mc["protected"] = [{"folder": f, "tags": sorted(V1_PROTECTED)} for f in folders]
+        out += [f"{f} on {host}: protected becomes tags {', '.join(sorted(V1_PROTECTED))}" for f in folders]
+    perms = raw.get("permissions") or {}
+    if "trust protect" in perms:
+        perms["trust tag"] = perms.pop("trust protect")
+        out.append("permissions: trust protect becomes trust tag")
+    return out
+
+
+MIGRATIONS = {1: _v1_to_v2}
+
+
+def migrate(raw: dict) -> list[str]:
+    """Bring `raw` up to the current version in place; what changed, a line each."""
+    out = []
+    while raw["version"] < VERSION:
+        out += MIGRATIONS[raw["version"]](raw)
+        raw["version"] += 1
+    return out
 
 
 def _q(v: object) -> str:
@@ -44,7 +76,7 @@ def _comment(sid: str, name_of: Callable[[str], str | None]) -> str:
 
 
 def emit(raw: dict, name_of: Callable[[str], str | None]) -> str:
-    out = [HEADER]
+    out = [HEADER, f"version: {raw['version']}", ""]
     if raw["machines"]:
         out.append("machines:")
         for host, mc in raw["machines"].items():
@@ -58,13 +90,18 @@ def emit(raw: dict, name_of: Callable[[str], str | None]) -> str:
                 out += [f"      - {sid}{_comment(sid, name_of)}" for sid in mc["autostart"]]
             if mc.get("protected"):
                 out.append("    protected:")
-                out += [f"      - {_q(f)}" for f in mc["protected"]]
+                for e in mc["protected"]:
+                    out.append(f"      - folder: {_q(e['folder'])}")
+                    out.append(f"        tags: [{', '.join(_q(t) for t in e['tags'])}]")
         out.append("")
     if raw["sessions"]:
         out.append("sessions:")
         for sid, entry in raw["sessions"].items():
             out.append(f"  {sid}:{_comment(sid, name_of)}")
-            out.append(f"    scope: {_q(entry['scope'])}")
+            if entry.get("scope"):
+                out.append(f"    scope: {_q(entry['scope'])}")
+            if entry.get("tags"):
+                out.append(f"    tags: [{', '.join(_q(t) for t in entry['tags'])}]")
         out.append("")
     if raw.get("permissions"):
         out.append("permissions:")
@@ -82,6 +119,13 @@ def _tidy(raw: dict) -> None:
         for k in ("ssh", "autostart", "protected"):
             if not mc.get(k):
                 mc.pop(k, None)
+    for sid in list(raw["sessions"]):
+        entry = raw["sessions"][sid]
+        for k in ("scope", "tags"):
+            if not entry.get(k):
+                entry.pop(k, None)
+        if not entry:
+            del raw["sessions"][sid]
     perms = raw.get("permissions") or {}
     for verb in list(perms):
         for k in ("allow", "deny"):
@@ -98,14 +142,34 @@ def change(path: Path, edit: Callable[[dict], None], name_of: Callable[[str], st
     did not exist). What is written must load again as it was emitted."""
     before = path.read_text() if path.is_file() else None
     raw = read(path)
+    if raw["version"] != VERSION:
+        raise Refused(
+            f"trust.yaml is version {raw['version']}; the user brings it to version {VERSION} with "
+            "`claudestra trust migrate` at a terminal before anything in it changes"
+        )
     edit(raw)
+    _write(path, raw, name_of)
+    return before
+
+
+def migrated(path: Path, name_of: Callable[[str], str | None]) -> tuple[str, list[str]]:
+    """Write trust.yaml in the current layout; (the text before, for an undo; what changed, a line each)."""
+    before = path.read_text()
+    raw = read(path)
+    if raw["version"] > VERSION:
+        raise Refused(f"trust.yaml is version {raw['version']}, newer than this claudestra; update claudestra")
+    changed = migrate(raw)
+    _write(path, raw, name_of)
+    return before, changed
+
+
+def _write(path: Path, raw: dict, name_of: Callable[[str], str | None]) -> None:
     _tidy(raw)
     text = emit(raw, name_of)
     if (yaml.safe_load(text) or {}) != {k: v for k, v in raw.items() if v}:  # only the header loads as None
         raise Refused("claudestra would write a trust.yaml that does not read back as intended; nothing changed")
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, text)
-    return before
 
 
 def restore(path: Path, before: str | None) -> None:

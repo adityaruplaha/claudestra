@@ -23,7 +23,7 @@ from .. import portable
 from ..caller import Caller, Refused
 from ..claude_fs import KEYED_STORES, UUID, ClaudeFS
 from ..model import SessionRecord
-from ..trust import MachineConf, Trust, expand, machine_problem, set_staff_folder
+from ..trust import LEAVES_MACHINE, MachineConf, Trust, expand, machine_problem, set_staff_folder
 from . import memory as memory_ops
 from . import rewrite
 from . import trash as trash_ops
@@ -222,10 +222,8 @@ def send(
     src = src_folder or s.folder
     if src is None or fs.filed_slug(src) != s.homes[0]:
         raise Refused(f"the folder {s.homes[0]} stands for is not known; give it with --from")
-    if trust.is_protected(src, s.homes[0]):
-        raise Refused(
-            f"{s.session_id} is in a protected folder on {host}, and protection stops it moving out (ARCHITECTURE.md §6.3)"
-        )
+    if bound := sorted(trust.tags(src, s.homes[0], s.session_id) & LEAVES_MACHINE):
+        raise Refused(f"{s.session_id} is tagged {bound[0]} on {host}, so it stays there (ARCHITECTURE.md §6.3)")
     dest_raw = dest_folder or (
         next((v for h, v in s.staff_file.folders.items() if h.lower() == t.hostname.lower()), None)
         if s.staff_file
@@ -388,10 +386,8 @@ def fetch(
         raise Refused(f"{sid} has {len(homes)} transcripts on {t.hostname}")
     if not src or probe["filed"].get(src) != homes[0]:
         raise Refused(f"the folder {homes[0]} stands for on {t.hostname} is not known; give it with --from")
-    if trust.is_protected(Path(src), homes[0], trust.protected_for(t.hostname, t.home)):
-        raise Refused(
-            f"{sid} is in a protected folder on {t.hostname}, and protection stops it moving out (ARCHITECTURE.md §6.3)"
-        )
+    if bound := sorted(trust.tags(Path(src), homes[0], sid, trust.protected_for(t.hostname, t.home)) & LEAVES_MACHINE):
+        raise Refused(f"{sid} is tagged {bound[0]} on {t.hostname}, so it stays there (ARCHITECTURE.md §6.3)")
     dest = dest_folder or (expand(folder_for[host.lower()], fs.home) if host.lower() in folder_for else None)
     if dest is None or not dest.is_dir():
         raise Refused(f"no folder on {host} for it: give an existing one with --to")

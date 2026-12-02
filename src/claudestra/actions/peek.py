@@ -1,11 +1,12 @@
 """`claudestra session peek`: the screen of a session running in claudestra's tmux, without attaching, so a
-manager can see a staffer held at a question or a permission prompt. It reads and changes nothing, so it is
-anyone's, like reading a transcript."""
+manager can see a staffer held at a question or a permission prompt. Like `summary`, it is for those above the
+session in the chain of command and its peers (DESIGN.md §3)."""
 
 from __future__ import annotations
 
 from ..caller import Refused
 from .base import ReadOnlyAction, tmux
+from .permissions import require_may_read
 
 
 class Peek(ReadOnlyAction):
@@ -14,6 +15,10 @@ class Peek(ReadOnlyAction):
     def __init__(self, session, lines: int = 40, socket: str | None = None):
         super().__init__(session)
         self.lines, self.socket = lines, socket
+
+    def authorize(self) -> None:
+        super().authorize()
+        require_may_read("the screen", self, self.object)
 
     def run(self) -> list[str]:
         t = tmux(self.socket)

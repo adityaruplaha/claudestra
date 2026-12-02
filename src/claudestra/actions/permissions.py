@@ -146,6 +146,42 @@ def require_kind(verb: str, subject: Caller, kinds: frozenset[str]) -> None:
         raise Refused(f"{verb} is the user's alone, and Claude is in the process chain (restricted mode)")
 
 
+def require_user_if_tagged(what: str, action, session, tag: str) -> None:
+    """Refuse anyone but the user where the session carries `tag` (DESIGN.md §5)."""
+    if tag in session.tags:
+        require_kind(f"{what} of a session tagged {tag}", action.subject, frozenset({"human"}))
+
+
+def peers(subject: Caller, session) -> bool:
+    """Whether the session is the subject's peer on the staff: for a specialist, another specialist with the same
+    managers (none, for those the device scope runs); for a manager, another manager on its machine. Device
+    scopes are each other's peers through D_DEVICE."""
+    c = Context.current()
+    if not session.on_staff or not subject.session or c.trust.staff_file(subject.session) is None:
+        return False
+    st, me = c.staffer(session.id), c.staffer(subject.session)
+    if subject.kind == "unscoped" and st.scope is None:
+        return {m.id for m in st.managers} == {m.id for m in me.managers} and st.staff_file.folder is not None
+    return subject.kind == "folder" and st.scope == "folder" and st.staff_file.folder is not None
+
+
+# Who may read a session's conversation, through `summary` and `peek`: the user, the session itself, whoever is
+# above it in the chain of command, and its peers (DESIGN.md §3).
+READERS = frozenset({USER, SELF, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_OTHER})
+
+
+def require_may_read(what: str, action, session) -> None:
+    """Refuse a read of the session's conversation to anyone not above it in the chain of command or its peer."""
+    subject = action.subject
+    if relation(subject, session) in READERS or peers(subject, session):
+        return
+    name = Context.current().name_of(session.id) or session.id
+    raise Refused(
+        f"{subject.describe()} may not read {what} of {name!r}: that is for the user, whoever is above it in "
+        "the chain of command, and its peers"
+    )
+
+
 RELATIONS = [USER, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_OTHER, LOGIN_AUTOSTART]
 
 # How trust.yaml's `permissions` section names each relation, and each subject kind a Kinds rule names.

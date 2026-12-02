@@ -18,7 +18,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 | Command | Shows |
 | :--- | :--- |
 | `clost show SESSION` | One session in full: its names, staff file, scope, folder, state, runs, and jobs. |
-| `clost summary SESSION` | Whether a session is finished: the prompts you typed, a count of messages other sessions relayed, its subagents and compactions, and its last reply. |
+| `clost summary SESSION` | Whether a session is finished: the prompts you typed, a count of messages other sessions relayed, its subagents and compactions, and its last reply. A session can read only the sessions below it and its peers (DESIGN.md §3). |
 | `clost whoami` | Who claudestra takes you to be, your scope, your manager, and what you may do. |
 | `clost permissions` | The rule for every action that changes something, with your `trust.yaml` changes marked `*`. |
 | `clost doctor` | Checks every fact about Claude Code's files that claudestra relies on, and its own setup. |
@@ -36,7 +36,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 
 **Watching a session.**
 
-- `peek SESSION` prints the end of a running session's screen without attaching, which is useful to see whether it is waiting on a question or a permission prompt.
+- `peek SESSION` prints the end of a running session's screen without attaching, which is useful to see whether it is waiting on a question or a permission prompt. Like `summary`, it is for those above the session and its peers.
 - `wait SESSIONS` waits until the sessions are idle or stopped, for example after briefing a staffer.
 - `attach [SESSION]` (you only) opens claudestra's tmux at that session's window, or the whole tmux session if none is given. Press Ctrl-b d to detach. Attaching does not move anyone else who is attached.
 
@@ -47,7 +47,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 
 **Starting a new session.** `spawn FOLDER` starts a new session in claudestra's tmux, in that folder, with Remote Control on. `--prompt` gives its first prompt, and `--name` its name. With `--staff`, which also needs `--description`, the new session is hired as a specialist before it starts, and the hire is undone if the session fails to start. When a session spawns another, the new session is always hired; only you can spawn a session that is not on the staff. A spawned session starts in your default permission mode.
 
-**Moving a session to another folder.** `move SESSION FOLDER` refiles a stopped session under another folder, as if it had always run there. Use it when you have moved or renamed a project folder. `--exact` rewrites only the launch folder, for a session that also worked in that folder's subfolders, and `--copy-memory` copies the project's auto-memory too, adding only files the destination lacks.
+**Moving a session to another folder.** `move SESSION FOLDER` refiles a stopped session under another folder, as if it had always run there. Use it when you have moved or renamed a project folder. A session tagged `folder-bound` can only move within the tagged folder. `--exact` rewrites only the launch folder, for a session that also worked in that folder's subfolders, and `--copy-memory` copies the project's auto-memory too, adding only files the destination lacks.
 
 ## Compaction
 
@@ -78,7 +78,7 @@ For staffers, the plugin also handles compaction on its own:
 
 **Describing.** `staff describe STAFFER TEXT` changes what a staffer works on. A staffer can describe itself.
 
-**Rotating.** `staff rotate STAFFER --reason "..." --prompt "..."` gives a staffer a new session and keeps its name, description, folders, scope, autostart, and open items. The old session goes to the trash if it still has a transcript here, and is recorded in the staffer's history. Use it mainly for a staffer whose conversation is gone, as when Claude Code deletes a transcript idle past its `cleanupPeriodDays`. The new session starts with only its staff file, so the `--prompt` brief should say where the work stands. Rotating a manager or an autostart staffer is reserved for you by default.
+**Rotating.** `staff rotate STAFFER --reason "..." --prompt "..."` gives a staffer a new session and keeps its name, description, folders, scope, autostart, and open items. The old session goes to the trash if it still has a transcript here, and is recorded in the staffer's history. Use it mainly for a staffer whose conversation is gone, as when Claude Code deletes a transcript idle past its `cleanupPeriodDays`. The new session starts with only its staff file, so the `--prompt` brief should say where the work stands. Rotating a manager, an autostart staffer, or a staffer with tags of its own is reserved for you by default, since it changes `trust.yaml`, and so is rotating a staffer tagged `no-trash`, since it trashes the old session.
 
 **History.** `staff history list STAFFER` shows the sessions a staffer had before, along with its hires, dismissals, renames, and descriptions on this machine. `staff history add` records a session the staffer gave up some other way. An old session ID still reaches the staffer.
 
@@ -102,16 +102,15 @@ Claude Code has no command to delete a single session. `clost trash add SESSION`
 
 - a running session, including one that is open but idle;
 - a session written to in the last few minutes, in case it crashed and is about to be resumed;
-- a session in a protected folder;
 - a staffer, which you dismiss first.
 
-With several sessions, `trash add` trashes all of them or none.
+A session tagged `no-trash` can only be trashed by you. With several sessions, `trash add` trashes all of them or none.
 
-`trash purge` deletes the entries you name, or every entry matching `--older-than DAYS`, `--moved` (copies left behind when `machine send` or `fetch` moved a session), or `--moved-to HOST`. With none of these, it lets you tick entries from a list.
+`trash purge` deletes the entries you name, or every entry matching `--older-than DAYS`, `--moved` (copies left behind when `machine send` or `fetch` moved a session), or `--moved-to HOST`. With none of these, it lets you tick entries from a list. A bulk purge skips entries tagged `no-purge`; name one to delete it.
 
 ## Other machines
 
-`clost machine list` shows the machines in `trust.yaml`. `machine send SESSION HOST` and `machine fetch SESSION HOST` (you only) move a stopped session to or from another machine over SSH. Only a machine with an `ssh` address in `trust.yaml` accepts connections, so run the transfer from the other machine. The destination folder comes from the staffer's staff file for that machine, or from `--to`. A session in a protected folder never leaves it, and `send` asks you to type the session's full ID. `--copy-memory` copies the project's auto-memory too.
+`clost machine list` shows the machines in `trust.yaml`. `machine send SESSION HOST` and `machine fetch SESSION HOST` (you only) move a stopped session to or from another machine over SSH. Only a machine with an `ssh` address in `trust.yaml` accepts connections, so run the transfer from the other machine. The destination folder comes from the staffer's staff file for that machine, or from `--to`. `send` asks you to type the session's full ID. A session tagged `machine-bound` or `folder-bound` never leaves its machine. `--copy-memory` copies the project's auto-memory too.
 
 ## Trust and permissions
 
@@ -119,9 +118,23 @@ With several sessions, `trash add` trashes all of them or none.
 
 - `trust grant SESSION device|folder` and `trust revoke SESSION` grant and take away a scope;
 - `trust autostart add|remove STAFFER` sets which staffers start at login on this machine;
-- `trust protect add|remove FOLDER` marks folders whose sessions must stay on this machine;
 - `trust machine add|remove` adds a machine, or takes one away;
-- `trust permissions allow ACTION WHO`, `deny ACTION WHO`, and `reset [ACTION [WHO]]` change the permission rules.
+- `trust permissions allow ACTION WHO`, `deny ACTION WHO`, and `reset [ACTION [WHO]]` change the permission rules;
+- `trust migrate` rewrites `trust.yaml` in the layout this version of claudestra writes (below).
+
+## Tags
+
+Tags limit what can be done to particular sessions; DESIGN.md §5 lists them and what each refuses. Tag a folder to cover every session in it, or tag a single session.
+
+- `clost trust tag add [TAGS] --folder FOLDER` or `--session SESSION` adds tags. Use `--machine HOST` to tag a folder on another machine, given as a path there. At a terminal, leave out the target or the tags to pick them.
+- `clost trust tag remove [TAGS]` takes tags off. At a terminal with no target given, it lists only what is tagged, and then only the tags it has.
+- `clost trust tag list` shows every tagged folder, on every machine, and every tagged session.
+
+`clost session list` shows each session's tags, including the ones it inherits from its folders.
+
+## Updating trust.yaml
+
+`trust.yaml` records the version of its layout. When an update to claudestra changes the layout, the first command you run at a terminal shows what a migration would change and asks whether to do it now. You can also run `clost trust migrate` yourself. Until `trust.yaml` is migrated, claudestra reads it as it is but refuses to change it, and an older claudestra on another machine refuses a newer `trust.yaml` and asks you to update it.
 
 ## Preferences
 

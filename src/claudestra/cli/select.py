@@ -398,6 +398,44 @@ class Folder(Selector):
         return Annotated[Path | None, typer.Argument(help=self.help, file_okay=False, show_default=False)]
 
 
+class Tagged(Selector):
+    """What carries tags: the tagged folders on machine `host` (this one by default), as trust.yaml writes them,
+    and the tagged sessions, by ID."""
+
+    what = "a tagged folder or session"
+    message = "Which?"
+    help = "A tagged folder or session; picked at a terminal."
+    columns = ("folder or session", "name", "tags")
+    host: str | None = None
+
+    def _host(self):
+        c = _context()
+        mc = c.trust.machines.get((self.host or c.machine.hostname).lower())
+        if mc is None:
+            raise fail(f"refused: {self.host} is not under machines in trust.yaml")
+        return c, mc
+
+    def choices(self) -> list[tuple[str, Row]]:
+        c, mc = self._host()
+        folders = [
+            (f, (listing.name(f), "", listing.dim(" ".join(sorted(t)))))
+            for f, t in c.trust.protected_raw.get(mc.hostname, [])
+        ]
+        sessions = [
+            (sid, (listing.short_id(sid), listing.name(c.name_of(sid)), listing.dim(" ".join(sorted(t)))))
+            for sid, t in c.trust.session_tags.items()
+        ]
+        return folders + sessions
+
+    def resolve(self, token: str) -> Path | str:
+        c, mc = self._host()
+        if UUID.match(token):
+            return token
+        from ..trust import expand
+
+        return expand(token, mc.home)
+
+
 class Text(Selector):
     """Free text, typed at a terminal, with a default to edit."""
 

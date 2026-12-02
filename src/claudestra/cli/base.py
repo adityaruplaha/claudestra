@@ -134,6 +134,8 @@ def main(
         ui.err.print(Text(c.caller_line(), style="yellow"))
     if ui.interactive() and not c.restricted and not c.overridden:
         _remind(c)
+    if ui.interactive() and not c.restricted and not _asks_for_help():
+        _offer_migration(c)
     if ctx.invoked_subcommand is None:
         if not ui.interactive():
             out.print(ctx.get_help())
@@ -147,6 +149,25 @@ def _asks_for_help() -> bool:
 
     args = sys.argv[1:]
     return any(a in ("-h", "--help") for a in args) or args[:1] == ["help"]
+
+
+def _offer_migration(c: Context) -> None:
+    """At the user's terminal, an older trust.yaml is offered its migration before the command runs; declined,
+    the command runs on, and anything that would change trust.yaml refuses until it is migrated."""
+    import sys
+
+    from ..actions.trust_migrate import TrustMigrate
+    from ..trust import VERSION
+
+    if c.trust.version >= VERSION or not c.trust.trust_file.is_file() or sys.argv[1:3] == ["trust", "migrate"]:
+        return
+    ui.err.print(
+        Text(f"trust.yaml is version {c.trust.version}, and this claudestra writes version {VERSION}.", style="yellow")
+    )
+    try:
+        TrustMigrate().perform(ui.go_ahead(False, False, prompt="Migrate trust.yaml now?"))
+    except (Refused, typer.Exit) as e:
+        ui.err.print(Text(f"trust.yaml not migrated{f': {e}' if isinstance(e, Refused) else ''}", style="dim"))
 
 
 def _remind(c: Context) -> None:

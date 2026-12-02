@@ -58,7 +58,7 @@ def test_the_delegations_match_what_each_rule_may_be_given():
     """The table of what the config may add to a rule otherwise the user's alone matches the code, and every
     other rule otherwise the user's alone can be given nothing."""
     rules = perm.matrix()
-    kinds = {"a device scope": {"device"}, "a device scope (protecting only)": {"device"}}
+    kinds = {"a device scope": {"device"}, "a device scope (adding only)": {"device"}}
     written = {}
     for row in _table(
         "- **Adding, to an action that is otherwise the user's alone:** only these, each of them by a device scope, for its own machine and the staffers on it:"

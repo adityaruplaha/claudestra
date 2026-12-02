@@ -74,10 +74,14 @@ def plan(
     dest = Path(os.path.normpath(dest))
     if not dest.is_dir():
         raise Refused(f"{dest} does not exist")
-    if trust.is_protected(src_folder, s.homes[0]) and not any(
-        dest.is_relative_to(p) and src_folder.is_relative_to(p) for p in trust.protected
-    ):
-        raise Refused(f"{s.session_id} is in a protected folder and {dest} is outside it (ARCHITECTURE.md §6.3)")
+    if outside := [
+        p
+        for p in trust.tagged_folders("folder-bound", src_folder, s.homes[0], s.session_id)
+        if not dest.is_relative_to(p)
+    ]:
+        raise Refused(
+            f"{s.session_id} is tagged folder-bound to {outside[0]}, and {dest} is outside it (ARCHITECTURE.md §6.3)"
+        )
     if why := portable.slug_problem(dest):
         raise Refused(why)
     dest_slug = fs.filed_slug(dest)  # where Claude Code files a session started there, redirects followed

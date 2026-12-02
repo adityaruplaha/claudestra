@@ -30,21 +30,22 @@ def test_drop_in_named_by_session(home: Home):
 
 
 def test_trust_scopes_and_protection(home: Home):
+    """A version 1 trust.yaml, read as it is: a protected folder there means folder-bound and no-trash."""
     home.trust(
-        f"machines:\n  {HOST}:\n    home: /h\n    machine_id: x\n    protected:\n      - ~/lab\nsessions:\n  {A}:\n    scope: folder\n  {B}:\n    scope: manager\n"
+        f"version: 1\nmachines:\n  {HOST}:\n    home: /h\n    machine_id: x\n    protected:\n      - ~/lab\nsessions:\n  {A}:\n    scope: folder\n  {B}:\n    scope: manager\n"
     )
     t = load(HOST, home.home, home.config)
     assert t.scopes == {A: "folder"}
     assert any(B in e for e in t.errors)
     lab = home.home / "lab"
-    assert t.is_protected(lab / "x")
-    assert not t.is_protected(home.home / "labx")
-    # By slug the test errs towards protecting: 'lab-x' and 'lab/x' share a slug.
-    assert t.is_protected(None, slug(lab) + "-x")
-    assert not t.is_protected(None, slug(home.home / "other"))
-    # A folder named to slip past (one that only shares the protected folder's slug) still fails
+    assert t.version == 1 and t.tags(lab / "x") == {"folder-bound", "no-trash"}
+    assert not t.tags(home.home / "labx")
+    # By slug the test errs towards holding: 'lab-x' and 'lab/x' share a slug.
+    assert t.tags(None, slug(lab) + "-x")
+    assert not t.tags(None, slug(home.home / "other"))
+    # A folder named to slip past (one that only shares the tagged folder's slug) still fails
     # the slug test (the review's H2).
-    assert t.is_protected(home.home / "lab.d", slug(lab))
+    assert t.tags(home.home / "lab.d", slug(lab))
 
 
 def test_model_names_folders_and_resolve(home: Home):

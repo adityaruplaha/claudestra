@@ -28,7 +28,16 @@ from ..ops.common import log
 from ..runners import Launch
 from ..trust import tilde
 from .base import SessionAction, tmux
-from .permissions import D_MANAGED, D_MANAGER, D_UNMANAGED, MANAGER, USER, Relations, on_this_machine
+from .permissions import (
+    D_MANAGED,
+    D_MANAGER,
+    D_UNMANAGED,
+    MANAGER,
+    USER,
+    Relations,
+    on_this_machine,
+    require_user_if_tagged,
+)
 
 
 class Rotate(SessionAction):
@@ -68,9 +77,9 @@ class Rotate(SessionAction):
         return self.object
 
     def _in_trust(self) -> bool:
-        """Whether trust.yaml names the old session: a scope, or a place in any machine's autostart."""
+        """Whether trust.yaml names the old session: a scope, tags, or a place in any machine's autostart."""
         t, sid = self.context.trust, self.staffer.id
-        return sid in t.scopes or any(sid in m.autostart for m in t.machines.values())
+        return sid in t.scopes or sid in t.session_tags or any(sid in m.autostart for m in t.machines.values())
 
     def check(self) -> None:
         c, st = self.context, self.staffer
@@ -94,6 +103,8 @@ class Rotate(SessionAction):
             raise Refused("a session that rotates a staffer gives its brief, where the work stands; use --prompt")
 
     def authorize(self) -> None:
+        if self.staffer.record is not None:  # its old session goes to the trash
+            require_user_if_tagged("rotating, which trashes the old session,", self, self.staffer, "no-trash")
         if not self._in_trust():
             super().authorize()
             return
@@ -136,7 +147,7 @@ class Rotate(SessionAction):
             out.append(f"{st.id} has no transcript here: its conversation is gone")
         out.append(f"staff file of {sf.name!r}: {st.id}.yaml to {self.new}.yaml")
         if self._in_trust():
-            out.append(f"trust.yaml: {st.id}'s scope and autostart to {self.new}")
+            out.append(f"trust.yaml: {st.id}'s scope, tags and autostart to {self.new}")
         out.append(runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=True))
         return out
 
@@ -149,7 +160,7 @@ class Rotate(SessionAction):
         try:
             launch = self.launch  # its prompt is read from the staff file while it is still the old one's
             if self.plan:
-                self.entry = trash_ops.apply(c.fs, self.subject, self.plan, reason=f"rotated to {self.new}")
+                self.entry = trash_ops.apply(c.fs, self, self.plan, reason=f"rotated to {self.new}")
             self.rehomed = staff_ops.rehome(c.trust.config, old, self.new, portable.now_local(), self.reason)
             items_ops.follow(c.trust.config, old, self.new)
             self.items_moved = True
@@ -201,7 +212,7 @@ class Rotate(SessionAction):
             staff_ops.unrehome(c.trust.config, old, self.new, self.rehomed)
             self.rehomed = None
         if self.entry is not None:
-            trash_ops.restore(c.fs, self.subject, self.entry.name, dry=False)
+            trash_ops.restore(c.fs, self, self.entry.name, dry=False)
             self.entry = None
         c.refresh()
         if failed:

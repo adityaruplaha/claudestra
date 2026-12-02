@@ -7,7 +7,7 @@ from pathlib import Path
 from ..caller import Refused
 from ..ops import trash as trash_ops
 from .base import SessionAction
-from .permissions import D_OTHER, USER, Relations
+from .permissions import D_OTHER, USER, Relations, require_user_if_tagged
 
 
 class Trash(SessionAction):
@@ -29,6 +29,10 @@ class Trash(SessionAction):
             raise Refused(f"{self.context.name_of(self.session.id)!r} is on the staff; dismiss it first")
         self.plan = trash_ops.plan(c.fs, c.trust, r, self.recent_minutes)
 
+    def authorize(self) -> None:
+        super().authorize()
+        require_user_if_tagged("trashing", self, self.session, "no-trash")
+
     def describe(self) -> list[str]:
         p = self.plan
         return [
@@ -36,9 +40,9 @@ class Trash(SessionAction):
         ]
 
     def run(self) -> Path:
-        self.entry = trash_ops.apply(self.context.fs, self.subject, self.plan)
+        self.entry = trash_ops.apply(self.context.fs, self, self.plan)
         return self.entry
 
     def undo(self) -> None:
-        trash_ops.restore(self.context.fs, self.subject, self.entry.name, dry=False)
+        trash_ops.restore(self.context.fs, self, self.entry.name, dry=False)
         self.context.refresh()

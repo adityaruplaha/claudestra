@@ -96,13 +96,16 @@ def dim(text: str | None) -> Text:
 
 
 def tags(c, sid: str, s=None) -> Text:
-    """What else is true of a session: its scope, whether it starts at login, is protected, is on the staff."""
+    """What else is true of a session: its scope, whether it starts at login, its tags, is on the staff."""
     t = Text()
     sc = c.trust.scope(sid)
     for text, style in (
         (f"{sc} scope" if sc else None, "magenta"),
         ("autostart" if sid in c.trust.autostart(c.machine.hostname) else None, "blue"),
-        ("protected" if s and c.trust.is_protected(s.folder, s.homes[0]) else None, "yellow"),
+        (
+            " ".join(sorted(c.trust.tags(s.folder if s else None, s.homes[0] if s and s.homes else None, sid))) or None,
+            "yellow",
+        ),
         ("staff" if c.trust.staff_file(sid) else None, "cyan"),
     ):
         if text:

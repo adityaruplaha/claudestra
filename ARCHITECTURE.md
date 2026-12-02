@@ -117,6 +117,7 @@ The lock is not waited on: a second claudestra that wants to change something is
 `trust.yaml` is one file for all of the user's machines, since sessions move between them. Only `claudestra trust` writes it, in claudestra's own layout: machines first, then sessions, each session ID followed by a generated comment with its current name. A write must read back as intended, and every change can be undone.
 
 ```yaml
+version: 2                # the layout, below
 machines:
   <hostname>:
     home: <its home folder>
@@ -124,16 +125,20 @@ machines:
     ssh: <user@address>   # only on a machine that accepts connections (§8)
     autostart:            # staffers started at login on this machine (§7)
       - <session ID>
-    protected:            # folders whose sessions may not leave them (§6.3)
-      - <folder>
+    protected:            # tagged folders (§6.3)
+      - folder: <folder>
+        tags: [<tag>, ...]
 sessions:
   <session ID>: # <its name, generated>
-    scope: device          # or: folder
+    scope: device          # or: folder; only for a staffer
+    tags: [<tag>, ...]     # its own tags (§6.3)
 permissions:               # only what differs from the defaults (DESIGN.md §4)
   <action>:
     allow: [<relation or kind>]
     deny: [<relation or kind>]
 ```
+
+**Versions.** `version` is the layout's version, 2 at present; a file without one is version 1, where `protected` was a plain list of folders and `trust tag` was `trust protect`. `trust.yaml` reads every version it knows, but writes only the current one, so `ops/trust_file.change` refuses to change a file in an older layout. `trust migrate`, the user's at a terminal, rewrites it through `ops/trust_file.MIGRATIONS`, one function per version step, each saying what it changed, and the CLI offers it on the user's first terminal command after an update. A file newer than this claudestra is a config error, which refuses every change and asks the user to update. Dropping support for an old version, its reading and its migration, is the user's decision when a release does it.
 
 A scope belongs to a staffer: `trust grant` refuses a session that is not on the staff, and a scope whose session is neither on the staff nor dismissed is a config error. A dismissed staffer's scope stays in the file, but nobody holds it until the staffer is rehired.
 
@@ -170,9 +175,9 @@ history:  # the sessions it had before, oldest first; only after a rotate
 - A staffer's folder must be exactly the folder its session is filed under, with redirects followed, since resuming from any other folder forks the session (§3). Where the transcript records the folder the session started in, it must be that very folder, since folders can share a slug. Folders are compared by exact slug, `claudestra check` reports a mismatch as an error, and `start` refuses it.
 - `autostart` in `trust.yaml` decides whether a staffer starts at login, and an `autostart` key in a staff file is an error.
 
-### 6.3 Protection
+### 6.3 Tags
 
-A session is protected if its folder is inside a protected folder, or if its slug equals a protected folder's slug or begins with it followed by `-`. Both tests apply, so a folder that only shares a slug cannot slip past, and the slug test errs towards protecting more. `send` also requires the user to type the session's full ID, since what a transcript read is not visible from its folder.
+A tagged folder covers a session if the session's folder is inside it, or if the session's slug equals the folder's slug or begins with it followed by `-`. Both tests apply, so a folder that only shares a slug cannot slip past, and the slug test errs towards covering more. `Trust.tags` gives a session's tags: its own, from `sessions`, and those of every tagged folder covering it, on this machine or, for a fetch, on the other one. The checks sit where each operation is decided: `ops/move.plan` (`folder-bound`), `ops/transfer` (`machine-bound`, `folder-bound`), the `trash` and `rotate` actions (`no-trash`), `ops/trash.purgeable` (`no-purge`). A trash entry's manifest records the session's tags when it was trashed, so `no-purge` holds after its folder is gone; the copy a send or a fetch leaves behind carries none, since its conversation lives on at the destination. `send` also requires the user to type the session's full ID, since what a transcript read is not visible from its folder.
 
 ### 6.4 Identifying the caller
 
@@ -245,7 +250,7 @@ Claude Code reads `remoteControlAtStartup` as follows, tested against 2.1.300. `
 
 - Only a machine with an `ssh` address in `trust.yaml` accepts connections, so a transfer always runs on the other machine. The far side is checked by hostname and derived machine ID first. It runs `portable.py` and `remote_helper.py`, shipped as one script, and needs no claudestra installed.
 - A transfer moves a session's stores, with its subagents and file history, but not the project's `memory/`. The destination folder comes from the staffer's staff file for that machine, or from `--to`. Home folders differ between machines, so they are mapped too, and the destination slug is worked out on the destination.
-- The transfer refuses if the session is running on either side, is protected, or already exists at the destination. It then stages the files, rewrites the `cwd` fields, copies, verifies checksums on both sides, and only then moves the source's stores to its trash. A failure partway takes back whatever arrived, so the session keeps one home.
+- The transfer refuses if the session is running on either side, is tagged `machine-bound` or `folder-bound` there, or already exists at the destination. It then stages the files, rewrites the `cwd` fields, copies, verifies checksums on both sides, and only then moves the source's stores to its trash. A failure partway takes back whatever arrived, so the session keeps one home.
 - A background job's `state.json` is not carried, since it belongs to the machine's supervisor.
 - With `--copy-memory`, the project's memory is copied to the destination's project after the session arrives. Only files missing there are added, and a file there that differs refuses the whole move before anything changes. A memory copy that fails after the session has moved is reported, and the session stays where it arrived.
 
@@ -253,7 +258,7 @@ Claude Code reads `remoteControlAtStartup` as follows, tested against 2.1.300. `
 
 **Moving.** Claude Code labels a session by the folder it started in, so a session moved to another folder, or whose project folder was renamed, otherwise shows a wrong or missing folder. `move` takes every store with the session, merges a split session's folders, and changes only the `cwd` fields, since messages, tool calls, and tool results mention paths as they were at the time. `--exact` rewrites only the launch folder itself, for a session that also did real work in that folder's subfolders. `send` and `fetch` do the same between machines.
 
-**Trash.** `trash` moves every store of a session into claudestra's trash with a manifest, `restore` puts it back exactly, and only `purge` deletes. `trash` refuses a running session, including one that is open but idle, since such a session writes a stub back when it exits once its files are gone, and the stub then appears as a duplicate. A crash leaves no session file, so `trash` also refuses a session written in the last few minutes. It refuses a session in a protected folder, and a staffer, which must be dismissed first. When `machine send` or `fetch` moves a session, the copy left behind goes to that machine's trash with a manifest recording the destination (`moved_to`), so `purge --moved` or `--moved-to HOST` can remove only those copies.
+**Trash.** `trash` moves every store of a session into claudestra's trash with a manifest, `restore` puts it back exactly, and only `purge` deletes. `trash` refuses a running session, including one that is open but idle, since such a session writes a stub back when it exits once its files are gone, and the stub then appears as a duplicate. A crash leaves no session file, so `trash` also refuses a session written in the last few minutes. It refuses a staffer, which must be dismissed first, and refuses anyone but the user a session tagged `no-trash`. When `machine send` or `fetch` moves a session, the copy left behind goes to that machine's trash with a manifest recording the destination (`moved_to`), so `purge --moved` or `--moved-to HOST` can remove only those copies. A bulk purge skips entries tagged `no-purge`.
 
 **Forks.** A fork is a session whose transcript begins with a copy of another's: from `--fork-session`, a resume that branched, or the same session resumed in two places at once. The copied records keep their `uuid`, so two transcripts that share any `uuid` are copies of one history. `audit forks` groups them, and for each copy counts the records no other copy has and, among those, the prompts the user typed. A copy with no prompts of its own is contained in the others and is redundant. A copy with prompts of its own holds history the others lack, and the user decides which to keep. The check is per machine, since transcripts are not synced.
 

@@ -35,7 +35,9 @@ class TrustRevoke(Action):
 
     def run(self) -> None:
         c = self.context
-        self.before = trust_file.change(c.trust.trust_file, lambda raw: raw["sessions"].pop(self.object), c.name_of)
+        self.before = trust_file.change(
+            c.trust.trust_file, lambda raw: raw["sessions"][self.object].pop("scope"), c.name_of
+        )  # its tags, if any, stay
 
     def undo(self) -> None:
         trust_file.restore(self.context.trust.trust_file, self.before)

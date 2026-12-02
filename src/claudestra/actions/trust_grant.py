@@ -50,7 +50,9 @@ class TrustGrant(Action):
     def run(self) -> None:
         c = self.context
         self.before = trust_file.change(
-            c.trust.trust_file, lambda raw: raw["sessions"].__setitem__(self.object, {"scope": self.scope}), c.name_of
+            c.trust.trust_file,
+            lambda raw: raw["sessions"].setdefault(self.object, {}).update(scope=self.scope),
+            c.name_of,
         )
 
     def undo(self) -> None:

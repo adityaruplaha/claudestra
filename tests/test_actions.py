@@ -405,7 +405,7 @@ def test_every_changing_action_declares_who_may_take_it():
         "attach", "compact", "completion", "describe", "dismiss", "fetch", "fix the audit", "guard", "hire", "install", "move", "purge", "rename",
         "fix-name", "preferences", "rotate", "staff history add",
             "open-items add", "open-items update", "open-items delete", "open-items reassign", "remote-control", "restore", "send", "spawn", "uninstall", "start", "stop", "trash", "type",
-        "trust grant", "trust revoke", "trust autostart", "trust protect", "trust machine", "trust permissions",
+        "trust grant", "trust revoke", "trust autostart", "trust tag", "trust machine", "trust permissions", "trust migrate",
         "local-folder assign", "local-folder remove",
         "rotate a staffer in trust.yaml", "purge moved copies", "restore a specialist",
     }  # fmt: skip
@@ -461,9 +461,9 @@ def test_trust_commands_write_their_own_layout_and_undo(home: Home):
     from claudestra.actions.trust_autostart import TrustAutostart
     from claudestra.actions.trust_grant import TrustGrant
     from claudestra.actions.trust_machine import TrustMachine
-    from claudestra.actions.trust_protect import TrustProtect
     from claudestra.actions.trust_revoke import TrustRevoke
     from claudestra.actions.trust_show import TrustShow
+    from claudestra.actions.trust_tag import TrustTag
     from claudestra.context import Context
 
     home.transcript(A, home.folder("w"))
@@ -476,9 +476,10 @@ def test_trust_commands_write_their_own_layout_and_undo(home: Home):
     assert text.startswith("# Written by `claudestra trust`") and f"  {A}: # mgr\n    scope: folder" in text
     assert Context.current().trust.scope(A) == "folder"
     TrustAutostart(A, add=True).perform()
-    TrustProtect(home.folder("lab"), add=True).perform()
+    TrustTag(home.folder("lab"), True, ["machine-bound"]).perform()
     raw = yaml.safe_load(f.read_text())
-    assert raw["machines"][HERE]["autostart"] == [A] and raw["machines"][HERE]["protected"] == ["~/lab"]
+    assert raw["machines"][HERE]["autostart"] == [A]
+    assert raw["machines"][HERE]["protected"] == [{"folder": "~/lab", "tags": ["machine-bound"]}]
     assert f"      - {A} # mgr" in f.read_text() and TrustShow().perform() == f.read_text()
     with pytest.raises(Refused, match="already has folder scope"):
         TrustGrant(A, "folder").perform()

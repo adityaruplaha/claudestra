@@ -19,6 +19,18 @@ from .claude_fs import UUID
 from .portable import atomic_write_text, slug
 
 SCOPES = ("device", "folder")
+# trust.yaml's layout version (ARCHITECTURE.md §6.1). An older one is read, and `claudestra trust migrate` brings it
+# up to date at the user's terminal; a newer one is refused, since this claudestra cannot read it.
+VERSION = 2
+# What a tag on a folder or a session refuses (DESIGN.md §5). A session's tags are its own and its folders'.
+TAGS = {
+    "machine-bound": "never sent or fetched to another machine",
+    "folder-bound": "never moved out of its folder, nor to another machine",
+    "no-trash": "trashed only by the user",
+    "no-purge": "its trash entry is deleted only when named",
+}
+LEAVES_MACHINE = frozenset({"machine-bound", "folder-bound"})
+V1_PROTECTED = frozenset({"folder-bound", "no-trash"})  # what a protected folder meant in version 1
 STAFF = "staff.d"  # a staffer's staff file, <session ID>.yaml, written by claudestra
 DISMISSED = "staff-dismissed.d"  # a dismissed staffer's staff file, as it was; rehiring moves it back
 STAFF_HEADER = (
@@ -120,11 +132,28 @@ class MachineConf:
     autostart: list[str]  # session IDs of this machine's managers, which its login unit starts
 
 
+@dataclass(frozen=True)
+class Protection:
+    """A tagged folder: its tags hold for every session filed in it or below it."""
+
+    folder: Path  # with ~ read as its machine's home
+    written: str  # as trust.yaml writes it
+    tags: frozenset[str]
+
+    def holds(self, folder: Path | None, slug_name: str | None) -> bool:
+        """Whether a session filed at `folder`, or under `slug_name`, is under it. Both tests apply: a folder
+        could be named to slip past (one that maps to the same slug), and slugs are lossy, so by slug the test
+        errs towards holding."""
+        if folder is not None and folder.is_relative_to(self.folder):
+            return True
+        return slug_name is not None and (slug_name == (ps := slug(self.folder)) or slug_name.startswith(ps + "-"))
+
+
 @dataclass
 class Trust:
     scopes: dict[str, str]  # session ID -> scope
-    protected: list[Path]  # this host's protected folders
-    protected_raw: dict[str, list[str]]  # every host's, as written
+    protected: list[Protection]  # this host's tagged folders
+    protected_raw: dict[str, list[tuple[str, frozenset[str]]]]  # every host's, as written: (folder, tags)
     staff: list[StaffFile]
     machines: dict[str, MachineConf]  # by lower-case hostname
     trust_file: Path
@@ -133,6 +162,8 @@ class Trust:
     dismissed: set[str] = field(default_factory=set)  # session IDs with a file in staff-dismissed.d/
     # What differs from the built-in permission rules: verb -> {"allow": [...], "deny": [...]} (DESIGN.md §4)
     permissions: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    session_tags: dict[str, frozenset[str]] = field(default_factory=dict)  # session ID -> its own tags
+    version: int = VERSION  # the layout trust.yaml is written in
 
     @property
     def config(self) -> Path:
@@ -188,27 +219,41 @@ class Trust:
             and folder.is_relative_to(m.folder)
         ]
 
-    def protected_for(self, host: str, home: Path) -> list[Path]:
-        """Another machine's protected folders, with ~ read as that machine's home."""
+    def protected_for(self, host: str, home: Path) -> list[Protection]:
+        """Another machine's tagged folders, with ~ read as that machine's home."""
         return next(
-            ([expand(f, home) for f in v] for h, v in self.protected_raw.items() if h.lower() == host.lower()), []
+            (
+                [Protection(expand(f, home), f, tags) for f, tags in v]
+                for h, v in self.protected_raw.items()
+                if h.lower() == host.lower()
+            ),
+            [],
         )
 
-    def is_protected(
-        self, folder: Path | None = None, slug_name: str | None = None, protected: list[Path] | None = None
-    ) -> bool:
-        """Whether a session filed at `folder`, or under `slug_name`, is protected (ARCHITECTURE.md §6.3).
-
-        Both tests apply whenever both are given: a folder alone could be named to slip past (a
-        `--from` that maps to the same slug as a protected folder), and by slug the test errs towards
-        protecting more, since slugs are lossy.
-        """
+    def tags(
+        self,
+        folder: Path | None = None,
+        slug_name: str | None = None,
+        sid: str | None = None,
+        protected: list[Protection] | None = None,
+    ) -> frozenset[str]:
+        """A session's tags (ARCHITECTURE.md §6.3): its own, and those of every tagged folder it is filed under,
+        on this machine or, with `protected`, on another."""
+        out = set(self.session_tags.get(sid, ())) if sid else set()
         for p in self.protected if protected is None else protected:
-            if folder is not None and folder.is_relative_to(p):
-                return True
-            if slug_name is not None and (slug_name == (ps := slug(p)) or slug_name.startswith(ps + "-")):
-                return True
-        return False
+            if p.holds(folder, slug_name):
+                out |= p.tags
+        return frozenset(out)
+
+    def tagged_folders(
+        self, tag: str, folder: Path | None, slug_name: str | None, sid: str | None = None
+    ) -> list[Path]:
+        """The folders a tag holds a session to: each tagged folder it is under that carries the tag, and its
+        own folder where the session itself carries it."""
+        out = [p.folder for p in self.protected if tag in p.tags and p.holds(folder, slug_name)]
+        if sid and tag in self.session_tags.get(sid, ()) and folder is not None:
+            out.append(folder)
+        return out
 
 
 def _load_yaml(path: Path, label: str, errors: list[str]) -> dict:
@@ -231,20 +276,38 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
     warnings: list[str] = []
     trust_file = config / "trust.yaml"
     scopes: dict[str, str] = {}
-    protected: list[Path] = []
-    protected_raw: dict[str, list[str]] = {}
+    protected: list[Protection] = []
+    protected_raw: dict[str, list[tuple[str, frozenset[str]]]] = {}
     machines: dict[str, MachineConf] = {}
     permissions: dict[str, dict[str, list[str]]] = {}
+    session_tags: dict[str, frozenset[str]] = {}
+    version = VERSION
     if trust_file.is_file():
         raw = _load_yaml(trust_file, "trust.yaml", errors)
+        version = raw.get("version", 1)
+        if not isinstance(version, int) or not 1 <= version <= VERSION:
+            errors.append(
+                f"trust.yaml is version {version}, and this claudestra reads up to version {VERSION}; update claudestra"
+            )
+            raw = {}
         for sid, entry in (raw.get("sessions") or {}).items():
+            keys = {"scope"} if version == 1 else {"scope", "tags"}
             scope = entry.get("scope") if isinstance(entry, dict) else None
-            if not UUID.match(str(sid)) or scope not in SCOPES:
-                errors.append(f"trust.yaml: {sid}: must be a session ID with scope: {' or '.join(SCOPES)}")
+            tags = _tags(entry.get("tags") if isinstance(entry, dict) else None, f"trust.yaml: {sid}", errors)
+            if not UUID.match(str(sid)) or not isinstance(entry, dict) or scope not in (*SCOPES, None):
+                errors.append(f"trust.yaml: {sid}: must be a session ID, with scope: {' or '.join(SCOPES)}")
                 continue
-            if set(entry) - {"scope"}:
-                errors.append(f"trust.yaml: {sid}: only scope is read; folders come from the session's staff file")
-            scopes[str(sid)] = scope
+            if set(entry) - keys or not (scope or tags):
+                errors.append(
+                    f"trust.yaml: {sid}: give its scope"
+                    + (" or its tags" if version > 1 else "")
+                    + "; folders come from the session's staff file"
+                )
+                continue
+            if scope:
+                scopes[str(sid)] = scope
+            if tags:
+                session_tags[str(sid)] = tags
         for h, mc in (raw.get("machines") or {}).items():
             if (
                 not isinstance(mc, dict)
@@ -260,10 +323,7 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
             if not isinstance(autostart, list) or not all(isinstance(x, str) and UUID.match(x) for x in autostart):
                 errors.append(f"trust.yaml: machines: {h}: autostart must be a list of session IDs")
                 autostart = []
-            folders = mc.get("protected") or []
-            if not isinstance(folders, list) or not all(isinstance(f, str) for f in folders):
-                errors.append(f"trust.yaml: machines: {h}: protected must be a list of folders")
-                folders = []
+            folders = _protected(mc.get("protected"), version, f"trust.yaml: machines: {h}", errors)
             machines[str(h).lower()] = MachineConf(
                 str(h),
                 Path(mc["home"]),
@@ -271,12 +331,15 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
                 mc["machine_id"],
                 list(autostart),
             )
-            protected_raw[str(h)] = list(folders)
+            protected_raw[str(h)] = folders
             if str(h).lower() == host.lower():
-                protected = [expand(f, home) for f in folders]
+                protected = [Protection(expand(f, home), f, tags) for f, tags in folders]
         permissions = _permissions(raw.get("permissions"), errors)
-        if set(raw) - {"sessions", "machines", "permissions"}:
-            errors.append(f"trust.yaml: unknown keys {sorted(set(raw) - {'sessions', 'machines', 'permissions'})}")
+        if version == 1 and "trust protect" in permissions:  # renamed in version 2
+            permissions["trust tag"] = permissions.pop("trust protect")
+        known = {"version", "sessions", "machines", "permissions"}
+        if set(raw) - known:
+            errors.append(f"trust.yaml: unknown keys {sorted(set(raw) - known)}")
     else:
         warnings.append(f"no {trust_file}: no session may act on another; the user can, from a terminal")
 
@@ -337,8 +400,51 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
         if sid not in on_staff and sid not in dismissed:
             errors.append(f"trust.yaml: {sid} has {scope} scope but no staff file; hire it, or revoke the scope")
     return Trust(
-        scopes, protected, protected_raw, staff, machines, trust_file, errors, warnings, dismissed, permissions
+        scopes,
+        protected,
+        protected_raw,
+        staff,
+        machines,
+        trust_file,
+        errors,
+        warnings,
+        dismissed,
+        permissions,
+        session_tags,
+        version,
     )
+
+
+def _tags(raw, where: str, errors: list[str]) -> frozenset[str]:
+    """A list of tags as written, each one claudestra knows."""
+    if raw is None:
+        return frozenset()
+    if not isinstance(raw, list) or not raw or not all(isinstance(t, str) and t in TAGS for t in raw):
+        errors.append(f"{where}: tags must be a list of one or more of {', '.join(TAGS)}")
+        return frozenset()
+    return frozenset(raw)
+
+
+def _protected(raw, version: int, where: str, errors: list[str]) -> list[tuple[str, frozenset[str]]]:
+    """A machine's tagged folders, as (folder, tags): in version 1 a list of folders, each meaning what
+    protection meant then; from version 2, a list of `folder` and `tags`."""
+    if raw is None:
+        return []
+    if version == 1:
+        if not isinstance(raw, list) or not all(isinstance(f, str) for f in raw):
+            errors.append(f"{where}: protected must be a list of folders")
+            return []
+        return [(f, V1_PROTECTED) for f in raw]
+    out = []
+    if not isinstance(raw, list):
+        raw = [None]
+    for e in raw:
+        if not isinstance(e, dict) or set(e) != {"folder", "tags"} or not isinstance(e["folder"], str):
+            errors.append(f"{where}: protected must be a list of entries, each with a folder and its tags")
+            continue
+        if tags := _tags(e["tags"], f"{where}: {e['folder']}", errors):
+            out.append((e["folder"], tags))
+    return out
 
 
 def _permissions(raw, errors: list[str]) -> dict[str, dict[str, list[str]]]:

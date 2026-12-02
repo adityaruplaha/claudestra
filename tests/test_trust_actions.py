@@ -47,13 +47,13 @@ def test_trust_machine_remove_and_undo(home: Home):
 
 def test_trust_machine_add_describes_this_machine_with_its_own_id(home: Home):
     home.acting(HUMAN)
-    TrustMachine(add=False).perform()  # the last machine: what is left is the header alone
-    assert yaml.safe_load((home.config / "trust.yaml").read_text()) is None
+    TrustMachine(add=False).perform()  # the last machine: what is left is the header and the version
+    assert yaml.safe_load((home.config / "trust.yaml").read_text()) == {"version": 2}
     add = TrustMachine(add=True, ssh="u@here")
     add.perform()
     assert machines(home)[HERE]["ssh"] == "u@here" and machines(home)[HERE]["home"] == str(home.home)
     add.undo()
-    assert yaml.safe_load((home.config / "trust.yaml").read_text()) is None
+    assert yaml.safe_load((home.config / "trust.yaml").read_text()) == {"version": 2}
 
 
 def test_trust_autostart_refusals_and_undo(home: Home):

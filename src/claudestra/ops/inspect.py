@@ -7,7 +7,7 @@ from dataclasses import asdict
 from ..caller import transcript_problem
 from ..claude_fs import ClaudeFS
 from ..model import Model, SessionRecord
-from ..trust import STAFF_HEADER, Trust, tilde
+from ..trust import STAFF_HEADER, VERSION, Trust, tilde
 
 
 def session_info(fs: ClaudeFS, trust: Trust, m: Model, s: SessionRecord, host: str, state: str) -> dict:
@@ -22,7 +22,7 @@ def session_info(fs: ClaudeFS, trust: Trust, m: Model, s: SessionRecord, host: s
         "scope": trust.scope(s.session_id),
         "homes": s.homes,
         "folder": tilde(s.folder, home) if s.folder else None,
-        "protected": trust.is_protected(s.folder, s.homes[0]),
+        "tags": sorted(trust.tags(s.folder, s.homes[0], s.session_id)),
         "state": state,
         "runs": [asdict(r) for r in s.runs],
         "jobs": [{"short": j.short, "state": j.state, "cwd": j.cwd} for j in s.jobs],
@@ -72,7 +72,13 @@ def config_report(fs: ClaudeFS, trust: Trust, host: str) -> tuple[list[str], lis
             warnings.append(
                 f"staff.d/{sf.file.name} ({sf.name}): not written by claudestra; dismiss it and hire it again to have claudestra write it"
             )
+    if trust.version < VERSION:
+        warnings.append(
+            f"trust.yaml is version {trust.version}; the user brings it up to date with `claudestra trust migrate`"
+        )
     warnings += [
-        f"trust.yaml: protected folder {p} does not exist on {host}" for p in trust.protected if not p.is_dir()
+        f"trust.yaml: tagged folder {p.folder} does not exist on {host}"
+        for p in trust.protected
+        if not p.folder.is_dir()
     ]
     return problems, warnings

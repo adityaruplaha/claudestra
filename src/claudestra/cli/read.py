@@ -68,7 +68,7 @@ def ls_cmd(ctx: typer.Context, as_json: AsJson = False) -> None:
             "folder": str(s.folder) if s.folder else None,
             "state": s.state,
             "scope": c.trust.scope(s.session_id),
-            "protected": c.trust.is_protected(s.folder, s.homes[0]),
+            "tags": sorted(c.trust.tags(s.folder, s.homes[0] if s.homes else None, s.session_id)),
             "last_active": when(s.mtime),
         },
         title=f"{c.machine.hostname}: {found.total} sessions, {found.running} running",

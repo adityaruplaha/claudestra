@@ -226,3 +226,28 @@ def portable_id() -> str:
     from claudestra import portable
 
     return portable.machine_id()
+
+
+def test_tag_remove_offers_only_what_is_tagged(home: Home, as_him, at_terminal, monkeypatch):
+    from claudestra.cli import select
+
+    home.transcript(A, home.folder("w"))
+    home.trust(
+        f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable_id()}\n"
+        "    protected:\n      - folder: ~/lab\n        tags: [machine-bound]\n"
+        f"sessions:\n  {A}:\n    tags: [no-trash, no-purge]\n"
+    )
+    seen = []
+
+    def get(self, token=None):
+        seen.append([v for v, _ in self.choices()])
+        raise typer.Exit(0)
+
+    monkeypatch.setattr(select.Tagged, "get", get)
+    run(app, [*home.cli_args(), "trust", "tag", "remove"])
+    assert seen == [["~/lab", A]]
+    monkeypatch.setattr(select.OneOf, "get", get)
+    run(app, [*home.cli_args(), "trust", "tag", "remove", "--session", A])
+    assert seen[-1] == ["no-trash", "no-purge"]
+    r = run(app, [*home.cli_args(), "trust", "tag", "list", "--json"])
+    assert {"kind": "folder", "folder": "~/lab", "machine": HERE, "tags": ["machine-bound"]} in json.loads(r.output)

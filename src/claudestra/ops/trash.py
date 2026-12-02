@@ -39,13 +39,12 @@ class Plan:
     session: SessionRecord
     items: list[tuple[str, Path]]  # (label, path)
     bytes: int
+    tags: frozenset[str] = frozenset()  # the session's, recorded in the manifest
 
 
 def plan(fs: ClaudeFS, trust: Trust, s: SessionRecord, recent_minutes: float) -> Plan:
     """What trashing the session takes, refusing what cannot be done. Who may is the action's to decide."""
     refuse_if_running(fs, s)
-    if trust.is_protected(s.folder, s.homes[0]):
-        raise Refused(f"{s.session_id} is filed in a protected folder; trash it by hand if the user says so")
     # A crash leaves no pid file, so a session written very recently may still be open somewhere.
     if (age := (time.time() - s.mtime) / 60) < recent_minutes:
         raise Refused(
@@ -55,14 +54,26 @@ def plan(fs: ClaudeFS, trust: Trust, s: SessionRecord, recent_minutes: float) ->
     refuse_link_conflicts(fs, st.paths())
     for p in st.paths():
         guard(fs, p)
-    return Plan(s, st.items, sum(size(p) for p in st.paths()))
+    return Plan(
+        s,
+        st.items,
+        sum(size(p) for p in st.paths()),
+        trust.tags(s.folder, s.homes[0] if s.homes else None, s.session_id),
+    )
 
 
 def apply(fs: ClaudeFS, caller: Caller, plan: Plan, reason: str | None = None, moved_to: str | None = None) -> Path:
     refuse_if_running(fs, plan.session)  # again: the user may have resumed it while the plan was shown
     try:
         entry = portable.trash_into(
-            fs.root, plan.session.session_id, plan.items, plan.session.homes[0], plan.session.name, reason, moved_to
+            fs.root,
+            plan.session.session_id,
+            plan.items,
+            plan.session.homes[0],
+            plan.session.name,
+            reason,
+            moved_to,
+            plan.tags,
         )
     except FileExistsError as e:
         raise Refused(str(e)) from None
@@ -189,7 +200,8 @@ def purgeable(fs: ClaudeFS, choice: Choice) -> list[Path]:
     return [
         e
         for e, mf in entries(fs)
-        if (choice.older_than_days is None or e.stat().st_mtime < cutoff)
+        if "no-purge" not in (mf or {}).get("tags", ())  # deleted only when named
+        and (choice.older_than_days is None or e.stat().st_mtime < cutoff)
         and (not (choice.moved or to) or (host := moved_to(mf)) is not None and (not to or host.lower() in to))
     ]
 
