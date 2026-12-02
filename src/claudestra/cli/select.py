@@ -424,7 +424,7 @@ class Taggable(Selector):
     what = "a folder or a session"
     message = "Tag which folder or session?"
     help = "A folder (with a /, or starting ~ or .) or a session; picked at a terminal."
-    columns = ("", "folder or session", "name", "tags")
+    columns = ("", "folder or name", "session", "tags")
     host: str | None = None
 
     def choices(self) -> list[tuple[str, Row]]:
@@ -446,8 +446,8 @@ class Taggable(Selector):
                     s.session_id,
                     (
                         listing.dim("session"),
-                        listing.short_id(s.session_id),
                         listing.name(label(s)),
+                        listing.short_id(s.session_id),
                         listing.tag_set(c.trust.session_tags.get(s.session_id, ())),
                     ),
                 )
