@@ -30,9 +30,15 @@ from .base import Ctx, app, refusing
 from .ui import AsJson, Dry, Yes, err, fail, go_ahead, interactive, lines, out
 
 
-def _value(key: str) -> select.OneOf:
+def _value(key: str, token: str | None = None):
+    """A preference's value: given, or at a terminal picked from its choices or typed; as its preference takes it."""
     pref = prefs.PREFERENCES[key]
-    return select.OneOf(pref.choices, "a value", pref.question)
+    if isinstance(pref, prefs.Choice):
+        return select.OneOf(pref.choices, "a value", pref.question).get(token)
+    default = str(pref.default) if isinstance(pref, prefs.Number) else ""
+    return refusing(
+        lambda: prefs.parse(key, select.Text(f"{pref.question} ({pref.takes})", "a value", default).get(token))
+    )
 
 
 @app.command()
@@ -48,24 +54,20 @@ def preferences(
         shown = refusing(ShowPreferences().perform)
         print(
             json.dumps(
-                {
-                    k: {"value": v, "means": prefs.PREFERENCES[k].choices[v] if v else prefs.PREFERENCES[k].unset}
-                    for k, v in shown.items()
-                },
+                {k: {"value": v, "means": prefs.PREFERENCES[k].means(v)} for k, v in shown.items()},
                 indent=2,
             )
         )
         return
     if key is None:
         for k, v in refusing(ShowPreferences().perform).items():
-            pref = prefs.PREFERENCES[k]
-            meaning = pref.choices[v] if v else f"not chosen, so {pref.unset}"
-            out.print(Text.assemble((f"{k}: ", "bold"), (v or "-", ""), (f"  ({meaning})", "dim")))
+            meaning = prefs.PREFERENCES[k].means(v)
+            out.print(Text.assemble((f"{k}: ", "bold"), ("-" if v is None else str(v), ""), (f"  ({meaning})", "dim")))
         return
     if key not in prefs.PREFERENCES:
         raise fail(f"refused: no preference {key!r}; there are {', '.join(prefs.PREFERENCES)}")
-    value = _value(key).get(value)
-    refusing(lambda: SetPreference(key, value).perform(go_ahead(yes, dry)))
+    chosen = _value(key, value)
+    refusing(lambda: SetPreference(key, chosen).perform(go_ahead(yes, dry)))
 
 
 # --- install ---------------------------------------------------------------------------------------------
@@ -147,9 +149,10 @@ def setup(ctx: typer.Context, dry: Dry = False) -> None:
         _do(c.install_completion(shell), dry)
 
     for key, value in prefs.load(c.trust.config).items():
-        pref = prefs.PREFERENCES[key]
-        if _step(f"preference: {key}", f"{value} ({pref.choices[value]})" if value else None):
-            _do(SetPreference(key, _value(key).get()), dry)
+        if _step(
+            f"preference: {key}", f"{value} ({prefs.PREFERENCES[key].means(value)})" if value is not None else None
+        ):
+            _do(SetPreference(key, _value(key)), dry)
 
     out.print(Text("\nsetup has done what it can; `claudestra doctor` checks the rest.", style="bold"))
 

@@ -10,7 +10,7 @@ from .permissions import Kinds
 class ShowPreferences(ReadOnlyAction):
     verb = "preferences"
 
-    def run(self) -> dict[str, str | None]:
+    def run(self) -> dict[str, str | int | None]:
         return prefs.load(self.context.trust.config)
 
 
@@ -20,7 +20,7 @@ class SetPreference(Action):
     needs: list[str] = []
     reversible = True
 
-    def __init__(self, key: str, value: str):
+    def __init__(self, key: str, value: str | int):
         super().__init__(key)
         self.value = value
         self.before: str | None = None
@@ -29,7 +29,7 @@ class SetPreference(Action):
         prefs.check(self.object, self.value)
 
     def describe(self) -> list[str]:
-        meaning = prefs.PREFERENCES[self.object].choices[self.value]
+        meaning = prefs.PREFERENCES[self.object].means(self.value)
         return [f"{prefs.path(self.context.trust.config)}: {self.object} = {self.value} ({meaning})"]
 
     def run(self) -> None:

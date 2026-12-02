@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 
+from . import schema
 from .claude_fs import UUID
 from .portable import atomic_write_text, slug
 
@@ -285,105 +286,58 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
     if trust_file.is_file():
         raw = _load_yaml(trust_file, "trust.yaml", errors)
         version = raw.get("version", 1)
-        if not isinstance(version, int) or not 1 <= version <= VERSION:
+        if (model := schema.TRUST.get(version) if isinstance(version, int) else None) is None:
             errors.append(
                 f"trust.yaml is version {version}, and this claudestra reads up to version {VERSION}; update claudestra"
             )
-            raw = {}
-        for sid, entry in (raw.get("sessions") or {}).items():
-            keys = {"scope"} if version == 1 else {"scope", "tags"}
-            scope = entry.get("scope") if isinstance(entry, dict) else None
-            tags = _tags(entry.get("tags") if isinstance(entry, dict) else None, f"trust.yaml: {sid}", errors)
-            if not UUID.match(str(sid)) or not isinstance(entry, dict) or scope not in (*SCOPES, None):
-                errors.append(f"trust.yaml: {sid}: must be a session ID, with scope: {' or '.join(SCOPES)}")
-                continue
-            if set(entry) - keys or not (scope or tags):
-                errors.append(
-                    f"trust.yaml: {sid}: give its scope"
-                    + (" or its tags" if version > 1 else "")
-                    + "; folders come from the session's staff file"
+        elif read := schema.read(
+            model, {**raw, "version": version}, "trust.yaml", errors, schema.TRUST_WORDING, schema.in_section
+        ):
+            for sid, entry in read.sessions.items():
+                if entry.scope:
+                    scopes[sid] = entry.scope
+                if tags := getattr(entry, "tags", None):
+                    session_tags[sid] = frozenset(tags)
+            for h, mc in read.machines.items():
+                folders = (
+                    [(f, V1_PROTECTED) for f in mc.protected]
+                    if version == 1
+                    else [(p.folder, frozenset(p.tags)) for p in mc.protected]
                 )
-                continue
-            if scope:
-                scopes[str(sid)] = scope
-            if tags:
-                session_tags[str(sid)] = tags
-        for h, mc in (raw.get("machines") or {}).items():
-            if (
-                not isinstance(mc, dict)
-                or not isinstance(mc.get("home"), str)
-                or not isinstance(mc.get("machine_id"), str)
-                or set(mc) - {"home", "machine_id", "ssh", "autostart", "protected"}
-            ):
-                errors.append(
-                    f"trust.yaml: machines: {h}: must have home and machine_id, ssh only if it accepts connections, autostart as a list of session IDs, and protected as a list of folders"
-                )
-                continue
-            autostart = mc.get("autostart") or []
-            if not isinstance(autostart, list) or not all(isinstance(x, str) and UUID.match(x) for x in autostart):
-                errors.append(f"trust.yaml: machines: {h}: autostart must be a list of session IDs")
-                autostart = []
-            folders = _protected(mc.get("protected"), version, f"trust.yaml: machines: {h}", errors)
-            machines[str(h).lower()] = MachineConf(
-                str(h),
-                Path(mc["home"]),
-                mc.get("ssh") if isinstance(mc.get("ssh"), str) else None,
-                mc["machine_id"],
-                list(autostart),
-            )
-            protected_raw[str(h)] = folders
-            if str(h).lower() == host.lower():
-                protected = [Protection(expand(f, home), f, tags) for f, tags in folders]
-        permissions = _permissions(raw.get("permissions"), errors)
-        if version == 1 and "trust protect" in permissions:  # renamed in version 2
-            permissions["trust tag"] = permissions.pop("trust protect")
-        known = {"version", "sessions", "machines", "permissions"}
-        if set(raw) - known:
-            errors.append(f"trust.yaml: unknown keys {sorted(set(raw) - known)}")
+                machines[h.lower()] = MachineConf(h, Path(mc.home), mc.ssh, mc.machine_id, list(mc.autostart))
+                protected_raw[h] = folders
+                if h.lower() == host.lower():
+                    protected = [Protection(expand(f, home), f, tags) for f, tags in folders]
+            permissions = {verb: {k: v for k, v in p.model_dump().items() if v} for verb, p in read.permissions.items()}
+            if version == 1 and "trust protect" in permissions:  # renamed in version 2
+                permissions["trust tag"] = permissions.pop("trust protect")
     else:
         warnings.append(f"no {trust_file}: no session may act on another; the user can, from a terminal")
 
     staff = []
-    for f in sorted((config / "staff.d").glob("*.yaml")):
-        where = f"staff.d/{f.name}"
+    for f in sorted((config / STAFF).glob("*.yaml")):
+        where = f"{STAFF}/{f.name}"
         raw = _load_yaml(f, where, errors)
-        name = raw.get("name")
-        if not isinstance(name, str) or not name.strip():
-            errors.append(f"{where}: name must be a non-empty string")
-            continue
         # A staff file is named by its session's full ID, which is the only place the ID is given.
         if not UUID.match(f.stem):
             errors.append(f"{where}: a staff file is named by its session's full ID, <session ID>.yaml")
             continue
-        sid = f.stem
-        if "session" in raw:
-            errors.append(f"{where}: the session is the file name; drop the session key")
-        folders = raw.get("folder") or {}
-        if not isinstance(folders, dict) or not all(isinstance(v, str) for v in folders.values()):
-            errors.append(f"{where}: folder must map hostnames to paths")
-            folders = {}
-        folder = next((v for h, v in folders.items() if str(h).lower() == host.lower()), None)
-        if "autostart" in raw:
-            errors.append(f"{where}: autostart is not a staffer's to set; it is under each machine in trust.yaml")
-        history = raw.get("history") or []
-        if not isinstance(history, list) or not all(
-            isinstance(h, dict) and UUID.match(str(h.get("session", ""))) for h in history
-        ):
-            errors.append(f"{where}: history must be a list of the sessions it had, each with its session ID")
-            history = []
-        desc = raw.get("description")
-        if not isinstance(desc, str) or not desc.strip():
-            errors.append(f"{where}: description must say what the staffer works on")
-            desc = ""
+        for key, why in schema.NOT_A_STAFFERS.items():
+            if key in raw:
+                errors.append(f"{where}: {why}")
+        own = {k: v for k, v in raw.items() if k not in schema.NOT_A_STAFFERS}
+        if (sf := schema.read(schema.StaffFile, own, where, errors, schema.STAFF_WORDING, lambda loc: ())) is None:
+            continue
+        folder = next((v for h, v in sf.folder.items() if h.lower() == host.lower()), None)
         staff.append(
             StaffFile(
                 f,
-                name.strip(),
-                sid,
+                sf.name,
+                f.stem,
                 expand(folder, home) if folder else None,
-                {str(h): v for h, v in folders.items()},
-                desc.strip(),
-                [{k: str(v) for k, v in h.items() if k in ("session", "rotated", "reason")} for h in history],
+                dict(sf.folder),
+                sf.description,
+                [h.model_dump() for h in sf.history],
             )
         )
 
@@ -413,60 +367,6 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
         session_tags,
         version,
     )
-
-
-def _tags(raw, where: str, errors: list[str]) -> frozenset[str]:
-    """A list of tags as written, each one claudestra knows."""
-    if raw is None:
-        return frozenset()
-    if not isinstance(raw, list) or not raw or not all(isinstance(t, str) and t in TAGS for t in raw):
-        errors.append(f"{where}: tags must be a list of one or more of {', '.join(TAGS)}")
-        return frozenset()
-    return frozenset(raw)
-
-
-def _protected(raw, version: int, where: str, errors: list[str]) -> list[tuple[str, frozenset[str]]]:
-    """A machine's tagged folders, as (folder, tags): in version 1 a list of folders, each meaning what
-    protection meant then; from version 2, a list of `folder` and `tags`."""
-    if raw is None:
-        return []
-    if version == 1:
-        if not isinstance(raw, list) or not all(isinstance(f, str) for f in raw):
-            errors.append(f"{where}: protected must be a list of folders")
-            return []
-        return [(f, V1_PROTECTED) for f in raw]
-    out = []
-    if not isinstance(raw, list):
-        raw = [None]
-    for e in raw:
-        if not isinstance(e, dict) or set(e) != {"folder", "tags"} or not isinstance(e["folder"], str):
-            errors.append(f"{where}: protected must be a list of entries, each with a folder and its tags")
-            continue
-        if tags := _tags(e["tags"], f"{where}: {e['folder']}", errors):
-            out.append((e["folder"], tags))
-    return out
-
-
-def _permissions(raw, errors: list[str]) -> dict[str, dict[str, list[str]]]:
-    """trust.yaml's `permissions`, as written: each verb's `allow` and `deny`, lists of relations or kinds.
-    Whether each verb and relation is one claudestra knows is `claudestra check`'s to say."""
-    if raw is None:
-        return {}
-    shape = "trust.yaml: permissions: must map each action to allow and deny, each a list of relations"
-    if not isinstance(raw, dict):
-        errors.append(shape)
-        return {}
-    out: dict[str, dict[str, list[str]]] = {}
-    for verb, entry in raw.items():
-        if (
-            not isinstance(entry, dict)
-            or set(entry) - {"allow", "deny"}
-            or not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in entry.values())
-        ):
-            errors.append(f"{shape} ({verb})")
-            continue
-        out[str(verb)] = {k: list(v) for k, v in entry.items() if v}
-    return out
 
 
 def machine_problem(hostname: str, machine_id: str | None, machines: dict[str, MachineConf]) -> str | None:

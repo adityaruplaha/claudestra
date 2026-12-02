@@ -36,6 +36,8 @@ def terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
             v = v(message) if callable(v) else v
             if v is None and choices:  # the first choice
                 v = choices[0].value
+            if v == "" and k.get("default"):  # Enter, on the value offered
+                v = k["default"]
             return Answer(v)
 
         return stand_in
@@ -126,7 +128,7 @@ def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_h
     (home.config / "trust.yaml").unlink()
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
-    terminal["text"] = "u@here"
+    terminal["text"] = lambda message: "u@here" if "ssh" in message else ""
     terminal["select"] = lambda message: A if message.startswith("Which session manages") else None
     r = run(app, [*home.cli_args(), "setup"])
     assert r.exit_code == 0, r.output
@@ -182,6 +184,6 @@ def test_a_broken_preferences_file_is_reported_and_written_afresh(home: Home, as
     assert broken.with_name(broken.name + ".unreadable").read_text() == "{not: [closed"
     broken.write_text(f"{key}: nonsense\nextra: 1\n")
     found = prefs.problems(home.config)
-    assert f"{broken.name}: 'extra' is not a preference" in found
+    assert f"{broken.name}: extra: is not a preference" in found
     assert any("'nonsense'" in p and "reads as not chosen" in p for p in found)
     assert prefs.load(home.config)[key] is None
