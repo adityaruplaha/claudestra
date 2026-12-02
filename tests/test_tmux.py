@@ -56,7 +56,7 @@ done
 
 def test_compact_a_stopped_session(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Resumed in tmux, compacted when idle, stopped again, and the plan warns against it."""
-    from claudestra.actions import wait
+    from claudestra.actions import session_wait as wait
     from claudestra.session import Session
 
     tr = home.transcript(A, home.folder("w"))
@@ -87,8 +87,8 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
     import json
     import threading
 
-    from claudestra.actions import compact as compact_action
-    from claudestra.actions import wait
+    from claudestra.actions import session_compact as compact_action
+    from claudestra.actions import session_wait as wait
     from claudestra.ops import compact as compact_ops
     from claudestra.session import Session
 

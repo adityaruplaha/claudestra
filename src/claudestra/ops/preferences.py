@@ -197,7 +197,7 @@ def load(config: Path) -> dict:
 
 def problems(config: Path) -> list[str]:
     """What is wrong in the file as written: what cannot be read, a value a preference does not take, a key that is
-    not a preference. `claudestra check` reports them; setting a preference writes the file afresh."""
+    not a preference. `claudestra config check` reports them; setting a preference writes the file afresh."""
     try:
         return _read(config)[1]
     except Refused as e:
@@ -232,7 +232,9 @@ def save(config: Path, key: str, value) -> None:
         p.replace(p.with_name(p.name + ".unreadable"))
         have = {}
     have[key] = value
-    header = "# The user's preferences for claudestra; written by `claudestra setup` and `claudestra preferences`.\n"
+    header = (
+        "# The user's preferences for claudestra; written by `claudestra setup` and `claudestra preferences set`.\n"
+    )
     atomic_write_text(path(config), header + yaml.safe_dump({"version": VERSION, **have}, sort_keys=False))
 
 
@@ -244,4 +246,4 @@ def device_scopes_bound(config: Path) -> bool:
         return True
 
 
-UNBIND = "`claudestra preferences device-scopes-machine-bound no` allows it, with a warning"
+UNBIND = "`claudestra preferences set device-scopes-machine-bound no` allows it, with a warning"

@@ -69,15 +69,17 @@ def test_relations_and_the_table(home: Home):
     assert perm.relation(dev, a) == perm.D_MANAGER
     assert perm.relation(dev, inner) == perm.D_MANAGED and perm.relation(dev, loose) == perm.D_UNMANAGED
     assert perm.relation(dev, plain) == perm.D_OTHER
-    perm.require_on_session("start", dev, loose, R["start"])  # no manager holds it: the device scope's
+    perm.require_on_session("session start", dev, loose, R["session start"])  # no manager holds it: the device scope's
     with pytest.raises(Refused, match="device over a managed specialist"):
-        perm.require_on_session("start", dev, inner, R["start"])  # its manager starts it
-    perm.require_on_session("rename", dev, inner, R["rename"])
-    perm.require_on_session("type", mgr, inner, R["type"])
-    with pytest.raises(Refused, match="may not trash itself"):
-        perm.require_on_session("trash", mgr, a, R["trash"])
+        perm.require_on_session("session start", dev, inner, R["session start"])  # its manager starts it
+    perm.require_on_session("session rename", dev, inner, R["session rename"])
+    perm.require_on_session("session type", mgr, inner, R["session type"])
+    with pytest.raises(Refused, match="may not run trash add on itself"):
+        perm.require_on_session("trash add", mgr, a, R["trash add"])
     with pytest.raises(Refused, match="needs one of"):
-        perm.require_on_session("rename", dev, plain, R["rename"])  # a session that is no staffer: the user's alone
+        perm.require_on_session(
+            "session rename", dev, plain, R["session rename"]
+        )  # a session that is no staffer: the user's alone
 
 
 def test_a_manager_has_its_specialist_before_claude_code_writes_the_transcript(home: Home):
@@ -93,8 +95,8 @@ def test_a_manager_has_its_specialist_before_claude_code_writes_the_transcript(h
     home.acting(HUMAN, {A: "folder"})
     mgr = Caller("folder", A, "mgr", 1, folder=top)
     assert perm.relation(mgr, Session(B)) == perm.MANAGER
-    perm.require_on_session("stop", mgr, Session(B), R["stop"])
-    perm.require_on_session("dismiss", mgr, Session(B), R["dismiss"])
+    perm.require_on_session("session stop", mgr, Session(B), R["session stop"])
+    perm.require_on_session("staff dismiss", mgr, Session(B), R["staff dismiss"])
     assert perm.relation(mgr, Session(C)) == perm.NONE
 
 
@@ -109,7 +111,7 @@ def test_him_under_claude_is_restricted(home: Home):
     with pytest.raises(Refused, match="restricted mode"):
         Session(A).rename("new").perform()
     with pytest.raises(Refused, match="restricted mode"):
-        perm.require_kind("purge", HUMAN, R["purge"])
+        perm.require_kind("trash purge", HUMAN, R["trash purge"])
 
 
 # --- rename ---------------------------------------------------------------------------------------
@@ -350,7 +352,7 @@ def test_undo_puts_a_move_and_a_trash_back(home: Home):
 
 def test_a_transaction_is_all_or_nothing(home: Home, monkeypatch: pytest.MonkeyPatch):
     from claudestra.actions.base import Transaction
-    from claudestra.actions.type import Type
+    from claudestra.actions.session_type import Type
 
     from conftest import aged
 
@@ -392,27 +394,32 @@ def test_the_login_unit_starts_only_this_machines_autostart_staffers(home: Home)
     Context.current().refresh()
     login = Caller("login")
     assert perm.relation(login, Session(A)) == perm.LOGIN_AUTOSTART
-    perm.require_on_session("start", login, Session(A), R["start"])
+    perm.require_on_session("session start", login, Session(A), R["session start"])
     with pytest.raises(Refused, match="needs one of"):
-        perm.require_on_session("start", login, Session(B), R["start"])
+        perm.require_on_session("session start", login, Session(B), R["session start"])
     with pytest.raises(Refused, match="needs one of"):
-        perm.require_on_session("stop", login, Session(A), R["stop"])
+        perm.require_on_session("session stop", login, Session(A), R["session stop"])
 
 
 def test_every_changing_action_declares_who_may_take_it():
     """Each action states its own rule; nothing changing is left without one."""
     assert set(R) == {
-        "attach", "compact", "completion", "describe", "dismiss", "fetch", "fix the audit", "guard", "hire", "install", "move", "purge", "rename",
-        "fix-name", "preferences", "rotate", "staff history add",
-            "open-items add", "open-items update", "open-items delete", "open-items reassign", "remote-control", "restore", "send", "spawn", "uninstall", "start", "stop", "trash", "type",
-        "trust grant", "trust revoke", "trust autostart", "trust tag", "trust machine", "trust permissions", "trust migrate",
-        "local-folder assign", "local-folder remove",
-        "rotate a staffer in trust.yaml", "purge moved copies", "restore a specialist",
+        "session start", "session stop", "session type", "session attach", "session compact", "session spawn",
+        "session move", "session rename", "session send", "session fetch",
+        "staff hire", "staff dismiss", "staff rotate", "staff describe", "staff scope", "staff autostart",
+        "staff history add", "staff local-folder assign", "staff local-folder remove", "fix-name",
+        "tags", "trash add", "trash restore", "trash purge",
+        "open-items add", "open-items update", "open-items delete", "open-items reassign",
+        "machine", "permissions", "preferences set", "config migrate",
+        "install guard", "install completion", "install login-unit", "install remote-control", "uninstall",
+        "fix the audit", "rotate a staffer in trust.yaml", "purge moved copies", "restore a specialist",
     }  # fmt: skip
     # the audit's fixes are each authorized as their own verb; the guard and completion only add; restoring a
     # specialist is no one's by default, only a manager's where trust.yaml allows it
-    assert all(R[v] for v in R if v not in ("fix the audit", "guard", "completion", "restore a specialist"))
-    assert R["send"] == {perm.USER} and R["restore"] == {"human", "device"}
+    assert all(
+        R[v] for v in R if v not in ("fix the audit", "install guard", "install completion", "restore a specialist")
+    )
+    assert R["session send"] == {perm.USER} and R["trash restore"] == {"human", "device"}
 
 
 # --- audit --fix --------------------------------------------------------------------------------
@@ -458,47 +465,46 @@ def test_audit_fix_brings_drop_in_names_into_step(home: Home):
 def test_trust_commands_write_their_own_layout_and_undo(home: Home):
     import yaml
 
-    from claudestra.actions.trust_autostart import TrustAutostart
-    from claudestra.actions.trust_grant import TrustGrant
-    from claudestra.actions.trust_machine import TrustMachine
-    from claudestra.actions.trust_revoke import TrustRevoke
-    from claudestra.actions.trust_show import TrustShow
-    from claudestra.actions.trust_tag import TrustTag
+    from claudestra.actions.config_show import ConfigShow
+    from claudestra.actions.machine import ChangeMachine
+    from claudestra.actions.staff_autostart import StaffAutostart
+    from claudestra.actions.staff_scope import StaffScope
+    from claudestra.actions.tags import Tags
     from claudestra.context import Context
 
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "mgr", {HERE: "~/w"})
     c = home.acting(HUMAN)
     f = home.config / "trust.yaml"
-    grant = TrustGrant(A, "folder")
+    grant = StaffScope(A, "folder")
     grant.perform()
     text = f.read_text()
-    assert text.startswith("# Written by `claudestra trust`") and f"  {A}: # mgr\n    scope: folder" in text
+    assert text.startswith("# Written by claudestra;") and f"  {A}: # mgr\n    scope: folder" in text
     assert Context.current().trust.scope(A) == "folder"
-    TrustAutostart(A, add=True).perform()
-    TrustTag(home.folder("lab"), True, ["machine-bound"]).perform()
+    StaffAutostart(A, add=True).perform()
+    Tags(home.folder("lab"), add=["machine-bound"]).perform()
     raw = yaml.safe_load(f.read_text())
     assert raw["machines"][HERE]["autostart"] == [A]
     assert raw["machines"][HERE]["protected"] == [{"folder": "~/lab", "tags": ["machine-bound"]}]
-    assert f"      - {A} # mgr" in f.read_text() and TrustShow().perform() == f.read_text()
-    with pytest.raises(Refused, match="already has folder scope"):
-        TrustGrant(A, "folder").perform()
+    assert f"      - {A} # mgr" in f.read_text() and ConfigShow().perform() == f.read_text()
+    with pytest.raises(Refused, match="has folder scope already"):
+        StaffScope(A, "folder").perform()
     with pytest.raises(Refused, match="give .* --home and --machine-id"):
-        TrustMachine(add=True, host="far").perform()
-    TrustMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc", ssh="u@far").perform()
+        ChangeMachine(add=True, host="far").perform()
+    ChangeMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc", ssh="u@far").perform()
     assert yaml.safe_load(f.read_text())["machines"]["far"] == {
         "home": "/home/far",
         "machine_id": "abc",
         "ssh": "u@far",
     }
-    revoke = TrustRevoke(A)
+    revoke = StaffScope(A, None)
     revoke.perform()
     assert Context.current().trust.scope(A) is None
     revoke.undo()
     assert Context.current().trust.scope(A) == "folder"
     c._subject = Caller("device", B, "d", 1)
-    with pytest.raises(Refused, match="trust revoke needs one of: user"):
-        TrustRevoke(A).perform()  # changing trust is the user's, unless the user allows it
+    with pytest.raises(Refused, match="staff scope needs one of: user"):
+        StaffScope(A, None).perform()  # changing trust is the user's, unless the user allows it
 
 
 def test_audit_errors_are_typed_and_say_whether_they_can_be_fixed(home: Home):
@@ -536,7 +542,9 @@ def test_a_failed_undo_does_not_hide_the_failure_or_stop_the_other_undos(home: H
 
     monkeypatch.setattr(third, "run", boom)
     monkeypatch.setattr(second, "undo", stuck)
-    with pytest.raises(Refused, match="the disk is full; and these could not be undone: rename: cannot put it back"):
+    with pytest.raises(
+        Refused, match="the disk is full; and these could not be undone: session rename: cannot put it back"
+    ):
         Transaction([first, second, third]).perform()
     assert Staffer(A).staff_file.name == "a"  # the first was still undone, after the second's undo failed
 
@@ -587,7 +595,7 @@ def test_who_may_hire_and_dismiss(home: Home):
     home.transcript(D, home.folder("loose/x"))
     home.staff_file(A, "mgr", {HERE: "~/top"})
     c = home.acting(HUMAN, {A: "folder"})
-    with pytest.raises(Refused, match="may not hire itself"):
+    with pytest.raises(Refused, match="may not run staff hire on itself"):
         c._subject = Caller("unscoped", C, "c", 1)
         Session(C).hire(description="me").perform()
     c._subject = Caller("folder", A, "mgr", 1, folder=top)
@@ -611,12 +619,12 @@ def test_who_may_hire_and_dismiss(home: Home):
 
 
 def test_trust_grant_needs_a_staffer(home: Home):
-    from claudestra.actions.trust_grant import TrustGrant
+    from claudestra.actions.staff_scope import StaffScope
 
     home.transcript(A, home.folder("w"))
     home.acting(HUMAN)
     with pytest.raises(Refused, match="not on the staff; a scope is a staffer's"):
-        TrustGrant(A, "folder").perform()
+        StaffScope(A, "folder").perform()
 
 
 def test_an_action_must_say_who_may_take_it_and_how_it_is_undone():
@@ -630,7 +638,7 @@ def test_an_action_must_say_who_may_take_it_and_how_it_is_undone():
 
 def test_attach_never_takes_the_lock(home: Home, monkeypatch: pytest.MonkeyPatch):
     from claudestra.actions import base
-    from claudestra.actions.attach import Attach
+    from claudestra.actions.session_attach import Attach
 
     home.acting(HUMAN)
     monkeypatch.setattr(base, "locked", lambda: pytest.fail("Attach took the lock"))
@@ -664,7 +672,7 @@ def test_a_staffer_keeps_its_own_description_current(home: Home):
 
 
 def test_move_requires_the_jobs_check_since_it_rewrites_job_state():
-    from claudestra.actions.move import Move
+    from claudestra.actions.session_move import Move
 
     assert "jobs" in Move.needs and "transcript-ids" in Move.needs
 
@@ -690,8 +698,8 @@ def test_move_copies_the_projects_memory_only_when_asked_and_never_overwrites(ho
 
 def test_a_dotdot_does_not_carry_a_managers_spawn_or_hire_out_of_its_folder(home: Home):
     """A folder given with `..` is normalised before permission is worked out: `~/w/../other` is not in ~/w."""
-    from claudestra.actions.hire import Hire
-    from claudestra.actions.spawn import Spawn
+    from claudestra.actions.session_spawn import Spawn
+    from claudestra.actions.staff_hire import Hire
 
     home.transcript(C, home.folder("w"))
     home.staff_file(C, "mgr", {HERE: "~/w"})
@@ -735,7 +743,7 @@ def test_a_local_folder_is_assigned_and_removed_only_for_a_staffer_that_lives_el
     with pytest.raises(Refused, match="already has"):
         Staffer(B).assign_local_folder(v).perform()
     c._subject = Caller("folder", A, "f", 1, home.folder("w"))
-    with pytest.raises(Refused, match="may not local-folder remove"):
+    with pytest.raises(Refused, match="may not run staff local-folder remove"):
         Staffer(B).remove_local_folder().perform()
     c._subject = Caller("device", C, "d", 1)
     Staffer(B).remove_local_folder().perform()

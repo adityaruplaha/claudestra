@@ -16,7 +16,7 @@ from conftest import HERE, A, Answer, B, Home, aged, run
 def test_no_terminal_never_prompts(home: Home, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(ui.questionary, "select", lambda *a, **k: pytest.fail("prompted without a terminal"))
     home.transcript(A, home.folder("w"))
-    r = run(app, [*home.cli_args(), "show"])
+    r = run(app, [*home.cli_args(), "session", "show"])
     assert r.exit_code == 1 and "only at a terminal" in r.output
 
 
@@ -30,7 +30,7 @@ def test_picker_fills_a_missing_session(home: Home, at_terminal, monkeypatch: py
         return Answer(B)
 
     monkeypatch.setattr(ui.questionary, "select", select)
-    r = run(app, [*home.cli_args(), "show", "--json"])
+    r = run(app, [*home.cli_args(), "session", "show", "--json"])
     assert r.exit_code == 0, r.output
     assert set(seen["values"]) == {A, B} and f'"session": "{B}"' in r.output
 
@@ -50,11 +50,10 @@ def test_menu_lists_commands_and_runs_the_chosen_one(home: Home, at_terminal, mo
         "staff list",
         "session move",
         "trash add",
-        "machine send",
+        "session send",
         "trash purge",
         "setup",
     } <= set(offered["names"])
-    assert "session ls" not in offered["names"]  # the hidden alias is not offered twice
     monkeypatch.setattr(app_mod.questionary, "select", lambda *a, **k: Answer("trash list"))
     assert run(app, home.cli_args()).exit_code == 0  # a group's command, reached through the menu
 
@@ -62,7 +61,7 @@ def test_menu_lists_commands_and_runs_the_chosen_one(home: Home, at_terminal, mo
 def test_cancelled_picker_changes_nothing(home: Home, at_terminal, monkeypatch: pytest.MonkeyPatch):
     home.transcript(A, home.folder("w"))
     monkeypatch.setattr(ui.questionary, "select", lambda *a, **k: Answer(None))
-    assert run(app, [*home.cli_args(), "show"]).exit_code == 130
+    assert run(app, [*home.cli_args(), "session", "show"]).exit_code == 130
 
 
 def test_confirmation(home: Home, as_him, at_terminal, monkeypatch: pytest.MonkeyPatch):
@@ -103,12 +102,15 @@ def test_names_print_as_written_and_lines_do_not_wrap(home: Home):
     assert any("a-very-long-folder-name/that-goes/on-and-on/and-on-and-on" in line for line in r.output.splitlines())
 
 
-def test_list_is_ls(home: Home):
+def test_the_global_options_go_before_or_after_the_command(home: Home):
+    """--json given to claudestra or to the command is the same; a command with no JSON form refuses it."""
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     for group in ("session", "staff"):
-        a = run(app, [*home.cli_args(), group, "ls", "--json"]).output
+        a = run(app, [*home.cli_args(), "--json", group, "list"]).output
         assert a == run(app, [*home.cli_args(), group, "list", "--json"]).output and A in a
+    r = run(app, [*home.cli_args(), "--json", "session", "attach"])
+    assert r.exit_code != 0 and "has no JSON form" in r.output
 
 
 def test_completion_prints_and_installs_nothing():

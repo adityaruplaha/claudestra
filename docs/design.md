@@ -25,6 +25,7 @@ It consists of a command-line tool, `claudestra` (also installed as `clost`), an
 - claudestra identifies the caller from the process chain, not from command-line arguments. A session cannot pass itself off as another session, and a session acting on another's behalf acts with its own permissions.
 - If any Claude process is in the calling chain, claudestra runs in restricted mode and refuses every action reserved for you, regardless of who the caller appears to be.
 - A session cannot act on itself, except to update its own name, description, and staff history, and, for a manager, its own open items.
+- One action on one thing happens in full or not at all. If any part of it is refused, such as a tag that `--set` would remove, the whole action is refused, and one that fails partway through is undone where it can be. The same action applied to several things, such as stopping several sessions, is a separate action on each: claudestra does the ones it may, and says which it refused and why.
 - Only `purge` deletes anything, and by default only you can run it. Removing a session moves it to claudestra's trash, and you can restore it exactly as it was.
 - Each session's conversation lives under one folder on one machine. A second copy is a fork, and no claudestra operation creates one.
 - claudestra has no database. It reads Claude Code's files on every command and reads them again just before making a change.
@@ -44,7 +45,7 @@ When a session starts a new session, claudestra adds the new one to the staff al
 
 ## 4. Permissions
 
-Each action has a single rule. Run `claudestra permissions` to see the current rules. A test checks the tables below against the code.
+Each action has a single rule, and is named as its command is typed. Run `claudestra permissions list` to see the current rules. A test checks the tables below against the code.
 
 Relations, where D stands for a device scope:
 
@@ -63,49 +64,49 @@ Relations, where D stands for a device scope:
 
 | Action | User | Manager | D: manager | D: unmanaged | D: managed | D: device | D: off staff | Login |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| start | ✅ | ✅ | ✅ | ✅ | | | | ✅ |
-| stop | ✅ | ✅ | ✅ | ✅ | | | | |
-| compact | ✅ | ✅ | ✅ | ✅ | | | | |
-| type | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | | |
-| rename | ✅ | ✅ | ✅ | ✅ | ✅ | | | |
+| session start | ✅ | ✅ | ✅ | ✅ | | | | ✅ |
+| session stop | ✅ | ✅ | ✅ | ✅ | | | | |
+| session compact | ✅ | ✅ | ✅ | ✅ | | | | |
+| session type | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | | |
+| session rename | ✅ | ✅ | ✅ | ✅ | ✅ | | | |
 | fix-name | ✅ | ✅ | ✅ | ✅ | ✅ | | | |
-| describe | ✅ | ✅ | | ✅ | | | | |
+| staff describe | ✅ | ✅ | | ✅ | | | | |
 | staff history add | ✅ | ✅ | | ✅ | | | | |
-| hire | ✅ | ✅ | | ✅ | | | | |
-| spawn | ✅ | ✅ | | ✅ | | | | |
-| dismiss | ✅ | ✅ | | ✅ | | | | |
-| rotate | ✅ | ⚠️ | | ⚠️ | | | | |
-| move | ✅ | | ✅ | | | | | |
-| trash | ✅ | | | | | | ✅ | |
-| send | ✅ | | | | | | | |
-| trust grant | ✅ | | | | | | | |
-| trust revoke | ✅ | | | | | | | |
-| trust autostart | ✅ | | | | | | | |
+| staff hire | ✅ | ✅ | | ✅ | | | | |
+| session spawn | ✅ | ✅ | | ✅ | | | | |
+| staff dismiss | ✅ | ✅ | | ✅ | | | | |
+| staff rotate | ✅ | ⚠️ | | ⚠️ | | | | |
+| session move | ✅ | | ✅ | | | | | |
+| trash add | ✅ | | | | | | ✅ | |
+| session send | ✅ | | | | | | | |
+| staff scope | ✅ | | | | | | | |
+| staff autostart | ✅ | | | | | | | |
 | rotate a staffer in trust.yaml | ✅ | | | | | | | |
 | restore a specialist | | | | | | | | |
 | open-items add | ✅ | | | | | | | |
 | open-items update | ✅ | | | | | | | |
 | open-items delete | ✅ | | | | | | | |
 | open-items reassign | ✅ | | | | | | | |
-| local-folder assign | ✅ | | ✅ | ✅ | ✅ | ✅ | | |
-| local-folder remove | ✅ | | ✅ | ✅ | ✅ | ✅ | | |
+| staff local-folder assign | ✅ | | ✅ | ✅ | ✅ | ✅ | | |
+| staff local-folder remove | ✅ | | ✅ | ✅ | ✅ | ✅ | | |
 
 ✅ allowed, ⚠️ allowed with the caveat noted below, blank refused.
 
-- `fix-name`, `describe`, and `staff history add` also allow the staffer itself.
+- `fix-name`, `staff describe`, and `staff history add` also allow the staffer itself.
 - The `open-items` actions apply to the manager that owns the item, and allow that manager and you. Managers cannot change each other's items, even when one reports to the other.
-- For `hire` and `spawn`, the columns give the relation the caller would have to the new staffer.
-- Rotating a staffer that has a scope or starts at login changes `trust.yaml`, so it follows the `rotate a staffer in trust.yaml` rule instead of the `rotate` rule.
-- `restore a specialist` is the rule `restore` applies to a manager, based on the folder the trashed session worked in. By default it allows no one.
+- For `staff hire` and `session spawn`, the columns give the relation the caller would have to the new staffer.
+- Rotating a staffer that has a scope or starts at login changes `trust.yaml`, so it follows the `rotate a staffer in trust.yaml` rule instead of the `staff rotate` rule.
+- `restore a specialist` is the rule `trash restore` applies to a manager, based on the folder the trashed session worked in. By default it allows no one.
 - Only you can start, stop, or rename a session that is not on the staff.
 
 **Actions on anything else:**
 
 | Action | Who |
 | :--- | :--- |
-| restore | the user, or a device scope |
-| attach, fetch, install, preferences, purge, purge moved copies, remote-control, uninstall | the user |
-| trust tag, trust machine, trust permissions, trust migrate | the user |
+| trash restore | the user, or a device scope |
+| session attach, session fetch, trash purge, purge moved copies, preferences set, uninstall | the user |
+| install login-unit, install remote-control | the user |
+| tags, machine, permissions, config migrate | the user |
 
 Restricted mode (§2) refuses all actions reserved for you.
 
@@ -115,32 +116,31 @@ The tables above are the defaults. To change them, add a `permissions` section t
 
 ```yaml
 permissions:
-  stop:
+  session stop:
     allow: [device-over-managed]
     deny: [manager]
-  trust grant:
+  staff scope:
     allow: [device-over-unmanaged, device-over-managed]
 ```
 
-The relation names are `user`, `manager`, `device-over-manager`, `device-over-unmanaged`, `device-over-managed`, `device-over-device`, `device-over-unstaffed`, and `login-over-autostart`. The kind names are `user` and `device`. Use `claudestra trust permissions allow`, `deny`, and `reset` to edit the section; only you can run them. `claudestra permissions` marks every rule your config has changed.
+The relation names are `user`, `manager`, `device-over-manager`, `device-over-unmanaged`, `device-over-managed`, `device-over-device`, `device-over-unstaffed`, and `login-over-autostart`. The kind names are `user` and `device`. Use `claudestra permissions allow`, `deny`, and `reset` to edit the section; only you can run them. `claudestra permissions list` marks every rule your config has changed.
 
 The config has limits, so that no session can extend its own reach or act on the machine with your authority:
 
 - **Taking away:** you can deny any relation or kind except your own.
-- **Adding, to an action on a session:** you can allow any relation except the login unit's. `send` cannot be delegated.
+- **Adding, to an action on a session:** you can allow any relation except the login unit's. `session send` cannot be delegated.
 - **Adding, to an action that is otherwise the user's alone:** only these, each of them by a device scope, for its own machine and the staffers on it:
 
 | Rule | The config may also allow |
 | :--- | :--- |
-| trust grant | D: unmanaged, D: managed (folder scope only) |
-| trust revoke | D: manager |
-| trust autostart | D: manager, D: unmanaged, D: managed |
+| staff scope | D: manager, D: unmanaged, D: managed (folder scope only) |
+| staff autostart | D: manager, D: unmanaged, D: managed |
 | rotate a staffer in trust.yaml | D: manager, D: unmanaged, D: managed |
-| trust tag | a device scope (adding only) |
+| tags | a device scope (adding only) |
 | purge moved copies | a device scope |
 | restore a specialist | Manager |
 
-- **Fixed:** the config cannot change restricted mode, the rule that sessions cannot act on themselves, the `permissions` section itself, granting device scope, `trust machine`, `trust migrate`, removing a tag, or `attach`, `fetch`, `send`, `install`, `remote-control`, `uninstall`, and `preferences`.
+- **Fixed:** the config cannot change restricted mode, the rule that sessions cannot act on themselves, the `permissions` section itself, giving or taking away device scope, `machine`, `config migrate`, removing a tag, or `session attach`, `session fetch`, `session send`, `install login-unit`, `install remote-control`, `uninstall`, and `preferences set`.
 
 ## 5. Files and settings
 

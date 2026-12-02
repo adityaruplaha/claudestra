@@ -1,4 +1,4 @@
-"""`claudestra machine send` and `claudestra machine fetch`: move a stopped session between the machines (docs/architecture.md §8).
+"""`claudestra session send` and `claudestra session fetch`: move a stopped session between the machines (docs/architecture.md §8).
 
 The session's stores are staged, their cwd fields rewritten for the destination, copied with
 checksums verified on both sides, and only then removed from the source into its trash, so the

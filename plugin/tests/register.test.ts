@@ -36,7 +36,7 @@ test('with auto_install, it installs a claudestra other than the one it pins, th
     `uv tool install --quiet --force ${RELEASE}`,
     '/b/claudestra install guard -y',
     '/b/claudestra install completion -y',
-    '/b/claudestra preferences',
+    '/b/claudestra preferences list',
   ])
   expect(s.toasts).toEqual([])
 })
@@ -61,7 +61,7 @@ test('until the user has chosen their preferences, it reminds them to run setup'
     '/b/claudestra --version': { exitCode: 0, stdout: `${VERSION}\n` },
     '/b/claudestra install guard -y': { exitCode: 0 },
     '/b/claudestra install completion -y': { exitCode: 0 },
-    '/b/claudestra preferences': { exitCode: 0, stdout: 'fan-out-model: -  (not chosen, so ask the user)\n' },
+    '/b/claudestra preferences list': { exitCode: 0, stdout: 'fan-out-model: -  (not chosen, so ask the user)\n' },
   })
   await ensure(s.io, RELEASE, false)
   expect(s.toasts.join()).toContain('claudestra setup')

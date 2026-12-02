@@ -11,7 +11,7 @@ from .permissions import Anyone
 
 
 class InstallCompletion(Action):
-    verb = "completion"
+    verb = "install completion"
     who = Anyone("it only adds completion to the user's shell")
     needs: list[str] = []
 

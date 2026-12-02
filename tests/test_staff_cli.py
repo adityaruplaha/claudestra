@@ -10,7 +10,7 @@ import uuid
 import pytest
 import typer
 
-from claudestra.cli import app, staff, ui
+from claudestra.cli import app, session, ui
 from claudestra.ops import summary
 
 from conftest import HERE, A, Answer, B, C, D, Home, aged, run
@@ -19,27 +19,27 @@ SOCKET = ["--socket", f"camtest-{uuid.uuid4().hex[:8]}"]  # never the real tmux 
 
 
 def test_which_claude_runs(monkeypatch: pytest.MonkeyPatch):
-    assert staff._claude("human", "/x/claude", None) == "/x/claude"
-    assert staff._claude("login", "/x/claude", None) == "/x/claude"
+    assert ui.claude_to_run("human", "/x/claude", None) == "/x/claude"
+    assert ui.claude_to_run("login", "/x/claude", None) == "/x/claude"
     with pytest.raises(typer.Exit):  # --claude is not a session's to give
-        staff._claude("folder", "/x/claude", None)
+        ui.claude_to_run("folder", "/x/claude", None)
     monkeypatch.setenv("CAM_CLAUDE", "/test/claude")
-    assert staff._claude("folder", None, "camtest-1") == "/test/claude"
+    assert ui.claude_to_run("folder", None, "camtest-1") == "/test/claude"
     with pytest.raises(typer.Exit):  # the test stand-in only on a test tmux server
-        staff._claude("folder", None, None)
+        ui.claude_to_run("folder", None, None)
     monkeypatch.delenv("CAM_CLAUDE")
-    monkeypatch.setattr(staff.shutil, "which", lambda name: "/usr/bin/claude")
-    assert staff._claude("folder", None, None) == "/usr/bin/claude"
-    monkeypatch.setattr(staff.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ui.shutil, "which", lambda name: "/usr/bin/claude")
+    assert ui.claude_to_run("folder", None, None) == "/usr/bin/claude"
+    monkeypatch.setattr(ui.shutil, "which", lambda name: None)
     with pytest.raises(typer.Exit):
-        staff._claude("human", None, None)
+        ui.claude_to_run("human", None, None)
 
 
 def test_autostart_with_nothing_to_start_or_with_names(home: Home, as_him):
     r = run(app, [*home.cli_args(), "autostart", "--claude", "/bin/false", "--dry-run", *SOCKET])
     assert r.exit_code == 1 and "autostarts nothing" in r.output
     with pytest.raises(typer.Exit):
-        staff._sessions(None, ["one"], True)
+        session._sessions(None, ["one"], True)
 
 
 def test_autostart_dry_run_plans_each_autostart_staffer(home: Home, as_him):
@@ -189,7 +189,7 @@ def test_staff_list_filters_and_local_folders(home: Home, as_him):
     assert [x["name"] for x in json.loads(r.output)] == ["far-only"]
     r = run(app, [*home.cli_args(), "staff", "local-folder", "assign", "far-device", str(home.folder("v")), "-y"])
     assert r.exit_code == 1 and "is a device scope" in r.output and "device-scopes-machine-bound no" in r.output
-    assert run(app, [*home.cli_args(), "preferences", "device-scopes-machine-bound", "no"]).exit_code == 0
+    assert run(app, [*home.cli_args(), "preferences", "set", "device-scopes-machine-bound", "no", "-y"]).exit_code == 0
     r = run(app, [*home.cli_args(), "staff", "local-folder", "list-missing", "--json"])
     assert [x["name"] for x in json.loads(r.output)] == ["far-device", "far-only"]  # no longer bound: listed
     r = run(app, [*home.cli_args(), "staff", "local-folder", "assign", "far-device", str(home.folder("v")), "-y"])
@@ -203,23 +203,14 @@ def test_staff_list_filters_and_local_folders(home: Home, as_him):
     assert r.exit_code == 0 and "removed" in r.output
 
 
-def test_autostart_offers_to_remove_only_those_listed(home: Home, as_him, at_terminal, monkeypatch):
-    from claudestra.cli import trust as trust_cli
-
+def test_staff_autostart_turns_it_on_and_off_and_refuses_no_change(home: Home, as_him):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
-    home.staff_file(B, "two", {HERE: "~/w"})
     home.trust(f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable_id()}\n    autostart: [{A}]\n")
-    seen = {}
-
-    def get(self, token=None):
-        seen[self] = [v for v, _ in self.choices()]
-        raise typer.Exit(0)
-
-    monkeypatch.setattr(trust_cli.STAFFER.__class__, "get", get)
-    run(app, [*home.cli_args(), "trust", "autostart", "remove"])
-    run(app, [*home.cli_args(), "trust", "autostart", "add"])
-    assert sorted(seen.values()) == sorted([[A], [B]])
+    r = run(app, [*home.cli_args(), "staff", "autostart", "one", "on", "-y"])
+    assert r.exit_code == 1 and "already starts at login" in r.output
+    assert run(app, [*home.cli_args(), "staff", "autostart", "one", "off", "-y"]).exit_code == 0
+    assert A not in (home.config / "trust.yaml").read_text().split("autostart")[-1]
 
 
 def portable_id() -> str:
@@ -228,26 +219,39 @@ def portable_id() -> str:
     return portable.machine_id()
 
 
-def test_tag_remove_offers_only_what_is_tagged(home: Home, as_him, at_terminal, monkeypatch):
-    from claudestra.cli import select
-
+def test_tags_are_ticked_set_added_and_removed(home: Home, as_him, at_terminal, monkeypatch):
+    """At a terminal the current tags start ticked and what is ticked is what the target gets; --set, --add and
+    --remove change them without asking which, --add and --remove for several targets each on its own."""
     home.transcript(A, home.folder("w"))
+    home.transcript(B, home.folder("w"))
     home.trust(
         f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable_id()}\n"
         "    protected:\n      - folder: ~/lab\n        tags: [machine-bound]\n"
         f"sessions:\n  {A}:\n    tags: [no-trash, no-purge]\n"
     )
-    seen = []
+    ticked = {}
 
-    def get(self, token=None):
-        seen.append([v for v, _ in self.choices()])
-        raise typer.Exit(0)
+    def checkbox(message, choices, **kw):
+        ticked.update({c.value: c.checked for c in choices})
+        return Answer(["no-trash", "folder-bound"])
 
-    monkeypatch.setattr(select.Tagged, "get", get)
-    run(app, [*home.cli_args(), "trust", "tag", "remove"])
-    assert seen == [["~/lab", A]]
-    monkeypatch.setattr(select.OneOf, "get", get)
-    run(app, [*home.cli_args(), "trust", "tag", "remove", "--session", A])
-    assert seen[-1] == ["no-trash", "no-purge"]
-    r = run(app, [*home.cli_args(), "trust", "tag", "list", "--json"])
+    monkeypatch.setattr(ui.questionary, "checkbox", checkbox)
+    assert run(app, [*home.cli_args(), "tags", A, "-y"]).exit_code == 0
+    assert {t for t, on in ticked.items() if on} == {"no-trash", "no-purge"}
+
+    def tags_of(sid):
+        return next(
+            e["tags"]
+            for e in json.loads(run(app, [*home.cli_args(), "tags", "--json"]).output)
+            if e.get("session") == sid
+        )
+
+    assert tags_of(A) == ["folder-bound", "no-trash"]
+    assert run(app, [*home.cli_args(), "tags", A, "--set", "no-purge", "-y"]).exit_code == 0
+    assert tags_of(A) == ["no-purge"]
+    r = run(app, [*home.cli_args(), "tags", A, B, "--add", "machine-bound", "-y"])
+    assert r.exit_code == 0 and tags_of(A) == ["machine-bound", "no-purge"] and tags_of(B) == ["machine-bound"]
+    r = run(app, [*home.cli_args(), "tags", A, B, "--remove", "no-purge", "-y"])  # B has none: it alone is refused
+    assert r.exit_code == 1 and "is not tagged no-purge" in r.output and tags_of(A) == ["machine-bound"]
+    r = run(app, [*home.cli_args(), "tags", "--json"])
     assert {"kind": "folder", "folder": "~/lab", "machine": HERE, "tags": ["machine-bound"]} in json.loads(r.output)

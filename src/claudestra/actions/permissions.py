@@ -4,7 +4,7 @@ hiring), `Kinds` (the subject kinds, for an action on anything else) or `Anyone`
 the relations are, works one out (`relation`, from the same code that says who a staffer answers to,
 `Trust.managers_over`), and refuses with the reason. Whatever is the user's alone is refused in restricted mode,
 whoever the subject is taken to be, since a Claude session may be driving the terminal. `matrix()`
-collects every action's rule, for `claudestra permissions`.
+collects every action's rule, for `claudestra permissions list`.
 
 A rule is the default. The user may change it in trust.yaml's `permissions` section (docs/design.md §4), which holds only
 what differs from the defaults: relations or kinds a verb allows besides its default, and ones it does not.
@@ -123,12 +123,12 @@ def require_on_session(verb: str, subject: Caller, session, allowed: frozenset[s
         return
     name = Context.current().name_of(session.id) or session.id
     if rel == SELF:
-        raise Refused(f"a session may not {verb} itself")
+        raise Refused(f"a session may not run {verb} on itself")
     if rel == NONE and subject.kind == "human":
         raise Refused(f"{verb} needs the user at a terminal, and Claude is in the process chain (restricted mode)")
     may = ", ".join(sorted(allowed))
     raise Refused(
-        f"{subject.describe()} may not {verb} {name!r}: its relation to it is {rel}; {verb} needs one of: {may}"
+        f"{subject.describe()} may not run {verb} on {name!r}: its relation to it is {rel}; {verb} needs one of: {may}"
     )
 
 
@@ -330,7 +330,7 @@ def permission_problems(permissions: dict[str, dict[str, list[str]]]) -> list[st
     for verb, entry in permissions.items():
         rule = rules.get(verb)
         if rule is None:
-            out.append(f"trust.yaml: permissions: {verb}: no such action; `claudestra permissions` lists them")
+            out.append(f"trust.yaml: permissions: {verb}: no such action; `claudestra permissions list` lists them")
             continue
         may_add, may_take = grantable_slugs(rule)
         for slug in entry.get("allow", []):

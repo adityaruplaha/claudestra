@@ -1,4 +1,4 @@
-"""`claudestra summary`: is a session finished? Read-only.
+"""`claudestra session summary`: is a session finished? Read-only.
 
 The prompts the user typed, how many messages arrived from elsewhere (peers, subagents' reports,
 notifications, schedules, compaction summaries) without showing them as the user's, and Claude's last

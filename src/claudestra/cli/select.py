@@ -51,13 +51,16 @@ class _Title(list):
 
 
 def _table(
-    columns: tuple[str, ...], choices: list[tuple[str, Row]], hint: str, indent: int
+    columns: tuple[str, ...], choices: list[tuple[str, Row]], hint: str, indent: int, checked: frozenset = frozenset()
 ) -> tuple[list[questionary.Choice], str]:
     """The choices as questionary shows them, in aligned, coloured columns, and the instruction, with the
     columns' header under it, indented past the pointer and any tick box. The header is not a row: questionary
     moves the pointer to the first row whenever one types, so a header row could be ticked or picked."""
     header, rows = listing.aligned(columns, [cells for _, cells in choices])
-    items = [questionary.Choice(_Title(toks), value=v) for (v, _), toks in zip(choices, rows, strict=True)]
+    items = [
+        questionary.Choice(_Title(toks), value=v, checked=v in checked)
+        for (v, _), toks in zip(choices, rows, strict=True)
+    ]
     return items, hint + ("\n" + " " * (3 + indent) + header if columns else "")
 
 
@@ -75,16 +78,26 @@ def pick(message: str, choices: list[tuple[str, Row]], what: str, columns: tuple
     return answer
 
 
-def pick_many(message: str, choices: list[tuple[str, Row]], what: str, columns: tuple[str, ...] = ()) -> list[str]:
-    """Any number of values, at least one, ticked at a terminal in a table that filters as one types."""
+def pick_many(
+    message: str,
+    choices: list[tuple[str, Row]],
+    what: str,
+    columns: tuple[str, ...] = (),
+    checked: frozenset = frozenset(),
+    none: bool = False,
+) -> list[str]:
+    """Any number of values ticked at a terminal in a table that filters as one types, those in `checked` ticked
+    to begin with; at least one unless `none`, where ticking none is an answer."""
     _need(what)
     if not choices:
         raise fail(f"there is no {what} to choose from")
-    items, instruction = _table(columns, choices, "(type to filter, space ticks, enter goes on)", indent=2)
+    items, instruction = _table(
+        columns, choices, "(type to filter, space ticks, enter goes on)", indent=2, checked=checked
+    )
     answer = questionary.checkbox(
         message, choices=items, use_search_filter=True, use_jk_keys=False, instruction=instruction
     ).ask()
-    if not answer:
+    if answer is None or (not answer and not none):
         raise typer.Exit(130)
     return answer
 
@@ -96,6 +109,8 @@ class Selector:
     message = "Which?"
     help = ""
     columns: tuple[str, ...] = ()  # the picker's column headers, as the matching list names them
+    checked: frozenset = frozenset()  # for a selector of many, what is ticked to begin with
+    none: bool = False  # for a selector of many, whether ticking nothing is an answer
 
     def __init__(self, *, many: bool = False, message: str | None = None, help: str | None = None):
         self.many = many
@@ -119,7 +134,11 @@ class Selector:
     def get(self, token: Any = None) -> Any:
         """The value a token names; left out, picked at a terminal. A list for a selector of many."""
         if self.many:
-            tokens = list(token or []) or pick_many(self.message, self.choices(), self.what, self.columns)
+            tokens = (
+                list(token)
+                if token
+                else pick_many(self.message, self.choices(), self.what, self.columns, self.checked, self.none)
+            )
             return [self.resolve(t) for t in tokens]
         if token is None:
             token = pick(self.message, self.choices(), self.what, self.columns)
@@ -398,42 +417,64 @@ class Folder(Selector):
         return Annotated[Path | None, typer.Argument(help=self.help, file_okay=False, show_default=False)]
 
 
-class Tagged(Selector):
-    """What carries tags: the tagged folders on machine `host` (this one by default), as trust.yaml writes them,
-    and the tagged sessions, by ID."""
+class Taggable(Selector):
+    """What tags may go on: folders, those tagged on machine `host` (this one by default) and those sessions here
+    are filed in, then this machine's sessions; each with its tags."""
 
-    what = "a tagged folder or session"
-    message = "Which?"
-    help = "A tagged folder or session; picked at a terminal."
-    columns = ("folder or session", "name", "tags")
+    what = "a folder or a session"
+    message = "Tag which folder or session?"
+    help = "A folder (with a /, or starting ~ or .) or a session; picked at a terminal."
+    columns = ("", "folder or session", "name", "tags")
     host: str | None = None
 
-    def _host(self):
-        c = _context()
-        mc = c.trust.machines.get((self.host or c.machine.hostname).lower())
-        if mc is None:
-            raise fail(f"refused: {self.host} is not under machines in trust.yaml")
-        return c, mc
-
     def choices(self) -> list[tuple[str, Row]]:
-        c, mc = self._host()
+        from ..trust import tilde
+
+        c = _context()
+        host = self.host or c.machine.hostname
+        mc = c.trust.machines.get(host.lower())
+        tagged = dict(c.trust.protected_raw.get(mc.hostname, [])) if mc else {}
+        here = host.lower() == c.machine.hostname.lower()
+        filed = {tilde(s.folder, c.fs.home) for s in c.model.sessions.values() if s.folder} if here else set()
         folders = [
-            (f, (listing.name(f), "", listing.dim(" ".join(sorted(t)))))
-            for f, t in c.trust.protected_raw.get(mc.hostname, [])
+            (f, (listing.dim("folder"), listing.name(f), "", listing.tag_set(tagged.get(f, ()))))
+            for f in sorted(set(tagged) | filed)
         ]
-        sessions = [
-            (sid, (listing.short_id(sid), listing.name(c.name_of(sid)), listing.dim(" ".join(sorted(t)))))
-            for sid, t in c.trust.session_tags.items()
-        ]
+        sessions = (
+            [
+                (
+                    s.session_id,
+                    (
+                        listing.dim("session"),
+                        listing.short_id(s.session_id),
+                        listing.name(label(s)),
+                        listing.tag_set(c.trust.session_tags.get(s.session_id, ())),
+                    ),
+                )
+                for s in sorted(c.model.sessions.values(), key=lambda s: (not s.staff_file, -s.mtime))
+            ]
+            if here
+            else []
+        )
         return folders + sessions
 
     def resolve(self, token: str) -> Path | str:
-        c, mc = self._host()
-        if UUID.match(token):
-            return token
-        from ..trust import expand
+        return target(token, self.host)
 
-        return expand(token, mc.home)
+
+def target(token: str, host: str | None = None, kind: str | None = None) -> Path | str:
+    """What a token names for tags: a folder (a Path; with a /, or starting with ~ or ., unless `kind` says), with
+    ~ read as machine `host`'s home, or a session (its ID)."""
+    from ..trust import expand
+
+    folder = kind == "folder" or (kind is None and ("/" in token or token.startswith(("~", "."))))
+    if not folder:
+        return _resolve_session(token).id
+    c = _context()
+    mc = c.trust.machines.get((host or c.machine.hostname).lower())
+    if host is None or mc is None:
+        return given_folder(Path(token))
+    return expand(token, mc.home)
 
 
 class Text(Selector):

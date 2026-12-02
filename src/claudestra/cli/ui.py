@@ -5,7 +5,11 @@ take."""
 from __future__ import annotations
 
 import datetime as dt
+import json
+import os
+import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
@@ -68,7 +72,11 @@ def interactive() -> bool:
 
 
 def fail(msg: str, code: int = 1) -> typer.Exit:
-    err.print(Text(msg, style="bold red"))
+    """Say why, on standard error, and the exit to raise; under --json, as {"error": …}."""
+    if OPTIONS.json:
+        print(json.dumps({"error": msg}), file=sys.stderr)
+    else:
+        err.print(Text(msg, style="bold red"))
     return typer.Exit(code)
 
 
@@ -145,10 +153,29 @@ def go_ahead(yes: bool, dry: bool, show=None, prompt: str = "Go ahead?"):
 
 # --- options several commands take -----------------------------------------------------------------------
 
-Dry = Annotated[bool, typer.Option("--dry-run", "-n", help="Say what would happen, and do nothing.")]
-Yes = Annotated[bool, typer.Option("--yes", "-y", help="Do not ask before changing anything.")]
+
+@dataclass
+class Options:
+    """The global options, as `claudestra` itself took them; a command may also take each after its name."""
+
+    json: bool = False
+    yes: bool = False
+    dry: bool = False
+
+
+OPTIONS = Options()
+
+
+def _global(name: str):
+    """A command's own copy of a global option: given after the command, or else as given before it."""
+    return lambda value: value or getattr(OPTIONS, name)
+
+
+# Each is hidden from a command's help, since `claudestra -h` lists them once.
+Dry = Annotated[bool, typer.Option("--dry-run", "-n", hidden=True, callback=_global("dry"))]
+Yes = Annotated[bool, typer.Option("--yes", "-y", hidden=True, callback=_global("yes"))]
+AsJson = Annotated[bool, typer.Option("--json", hidden=True, callback=_global("json"))]
 Socket = Annotated[str | None, typer.Option(hidden=True, help="A tmux socket other than the default (tests).")]
-AsJson = Annotated[bool, typer.Option("--json", help="Print JSON, for scripts.")]
 CopyMemory = Annotated[
     bool,
     typer.Option(
@@ -157,3 +184,27 @@ CopyMemory = Annotated[
     ),
 ]
 Force = Annotated[bool, typer.Option("--force", help="Stop a session even in the middle of a turn.")]
+
+
+ClaudePath = Annotated[
+    str | None,
+    typer.Option(
+        "--claude",
+        help="The claude to run, by exact path (the login unit records it); the user's or the login unit's only.",
+    ),
+]
+
+
+def claude_to_run(caller_kind: str, override: str | None, socket: str | None) -> str:
+    """The claude to run: --claude from the user or the login unit, a test stand-in on a test socket, or PATH's."""
+    if override:
+        if caller_kind not in ("human", "login"):
+            raise fail("refused: --claude is honoured for the user and the login unit only")
+        return override
+    if test := os.environ.get("CAM_CLAUDE"):
+        if not socket:
+            raise fail("refused: CAM_CLAUDE is honoured only with --socket (a test tmux server)")
+        return test
+    if exe := shutil.which("claude"):
+        return exe
+    raise fail("claude is not on PATH; give its path with --claude")

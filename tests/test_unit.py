@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from claudestra import checks
-from claudestra.actions.install_unit import InstallUnit
+from claudestra.actions.install_login_unit import InstallUnit
 from claudestra.caller import Caller, Refused
 from claudestra.cli import app
 from claudestra.model import Machine

@@ -1,4 +1,4 @@
-"""What `claudestra show` and `claudestra check` report, apart from how it is printed. Read-only."""
+"""What `claudestra session show` and `claudestra config check` report, apart from how it is printed. Read-only."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def config_report(fs: ClaudeFS, trust: Trust, host: str) -> tuple[list[str], lis
             )
     if trust.version < VERSION:
         warnings.append(
-            f"trust.yaml is version {trust.version}; the user brings it up to date with `claudestra trust migrate`"
+            f"trust.yaml is version {trust.version}; the user brings it up to date with `claudestra config migrate`"
         )
     warnings += [
         f"trust.yaml: tagged folder {p.folder} does not exist on {host}"

@@ -1,4 +1,4 @@
-"""Run on the other machine by `claudestra machine send` and `claudestra machine fetch`, as `python3 - <json>`.
+"""Run on the other machine by `claudestra session send` and `claudestra session fetch`, as `python3 - <json>`.
 
 The script is portable.py's source followed by this file's, so the far side runs the same code for
 every shared job; it needs neither claudestra nor the same ~/.claude checkout there. It reads and reports,

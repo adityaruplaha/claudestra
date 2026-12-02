@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from claudestra.actions.spawn import Spawn
+from claudestra.actions.session_spawn import Spawn
 from claudestra.caller import Caller, Refused
 from claudestra.runners import tmux as runner
 
@@ -89,7 +89,7 @@ def test_who_may_spawn_where(home: Home, server):
         s.authorize()
 
     spawn(mgr, home.folder("top/sub"), staff=True)  # inside its own folder
-    with pytest.raises(Refused, match="may not spawn"):
+    with pytest.raises(Refused, match="may not run session spawn"):
         spawn(mgr, loose)
     spawn(dev, loose, staff=True)  # anywhere; no manager holds it
     with pytest.raises(Refused, match="'mgr' manages .*ask it by message"):  # its manager spawns there
@@ -97,13 +97,13 @@ def test_who_may_spawn_where(home: Home, server):
     c._subject = dev
     with pytest.raises(Refused, match="always a staffer"):  # a session's spawn is always hired
         Spawn(loose, claude, "b", None, False, None, socket).check()
-    with pytest.raises(Refused, match="may not spawn"):
+    with pytest.raises(Refused, match="may not run session spawn"):
         spawn(spec, loose)
 
 
 def test_peek_shows_a_running_sessions_screen_and_wait_returns_once_it_is_done(home: Home, server):
-    from claudestra.actions.peek import Peek
-    from claudestra.actions.wait_idle import WaitIdle
+    from claudestra.actions.session_peek import Peek
+    from claudestra.actions.session_wait_idle import WaitIdle
     from claudestra.session import Session
 
     socket, _, claude = server

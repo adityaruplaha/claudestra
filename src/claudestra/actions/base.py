@@ -30,7 +30,7 @@ class Action:
     changes: ClassVar[bool] = True  # False: no preamble, no confirmation, no lock (ReadOnlyAction)
     locks: ClassVar[bool] = True  # False: all of perform but the lock (Attach, whose process becomes tmux)
     machine_known: ClassVar[bool] = (
-        True  # False: the preamble does not require this machine in trust.yaml (TrustMachine)
+        True  # False: the preamble does not require this machine in trust.yaml (ChangeMachine)
     )
 
     def __init_subclass__(cls, **kwargs):

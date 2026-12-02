@@ -18,7 +18,7 @@ from .permissions import Anyone
 
 
 class InstallGuard(Action):
-    verb = "guard"
+    verb = "install guard"
     who = Anyone("it only adds protection")
     needs: list[str] = []
 

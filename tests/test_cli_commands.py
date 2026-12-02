@@ -115,7 +115,7 @@ def test_trust_and_audit_fix_and_the_login_unit_dry_runs(home: Home, as_him):
     with tr.open("a") as fh:
         fh.write(json.dumps({"type": "custom-title", "customTitle": "one renamed", "sessionId": A}) + "\n")
     before = (home.config / "trust.yaml").read_text()
-    r = run(app, [*home.cli_args(), "trust", "grant", A, "folder", "--dry-run"])
+    r = run(app, [*home.cli_args(), "staff", "scope", A, "folder", "--dry-run"])
     assert r.exit_code == 0 and "gets folder scope" in r.output and (home.config / "trust.yaml").read_text() == before
     r = run(app, [*home.cli_args(), "audit", "names", "--fix", "--dry-run"])
     assert "'one' -> 'one renamed'" in r.output and "dry run" in r.output
@@ -135,7 +135,7 @@ def test_an_unscoped_session_is_refused(home: Home, as_unscoped):
         ["session", "move", A, str(home.folder("x")), "-y"],
         ["trash", "add", A, "--recent-minutes", "0", "-y"],
         ["trash", "purge", "--older-than", "1", "-y"],
-        ["trust", "grant", A, "folder", "-y"],
+        ["staff", "scope", A, "folder", "-y"],
         ["session", "attach"],
         ["session", "stop", "one", "-y", *SOCKET],
     ):
@@ -239,9 +239,9 @@ def test_send_on_the_command_line_needs_the_full_id_typed(
     monkeypatch.setattr(transfer, "SSHTransport", lambda conf: lt)
     (home.config / "trust.yaml").write_text((home.config / "trust.yaml").read_text() + "    ssh: stand-in\n")
     monkeypatch.setattr(ui.questionary, "text", lambda *a, **k: Answer(A[:8]))  # not the full ID
-    r = run(app, [*home.cli_args(), "machine", "send", A, HERE, "--to", str(far_home / "dest")])
+    r = run(app, [*home.cli_args(), "session", "send", A, HERE, "--to", str(far_home / "dest")])
     assert r.exit_code == 1 and "did not confirm" in r.output and tr.exists()
-    r = run(app, [*home.cli_args(), "machine", "send", A, HERE, "--to", str(far_home / "dest"), "--dry-run"])
+    r = run(app, [*home.cli_args(), "session", "send", A, HERE, "--to", str(far_home / "dest"), "--dry-run"])
     assert r.exit_code == 0 and tr.exists()
 
 
@@ -249,14 +249,14 @@ def test_every_reading_command_prints(home: Home, as_him):
     tr = home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     for args, expect in (
-        (["show", A], "one"),
-        (["summary", A], "typed prompts"),
+        (["session", "show", A], "one"),
+        (["session", "summary", A], "typed prompts"),
         (["whoami"], "the user, at a terminal"),
-        (["check"], ""),
+        (["config", "check"], ""),
         (["doctor", "slug-rule"], "slug-rule"),
         (["audit", "names"], "names"),
-        (["permissions"], "start"),
-        (["trust", "show"], "machines:"),
+        (["permissions", "list"], "session start"),
+        (["config", "show"], "machines:"),
         (["session", "list"], "one"),
     ):
         r = run(app, [*home.cli_args(), *args])
@@ -278,7 +278,7 @@ def test_the_login_unit_runs_autostart_and_nothing_else(home: Home, capsys):
     import typer
 
     from claudestra.cli.base import Ctx
-    from claudestra.cli.staff import _lifecycle
+    from claudestra.cli.session import lifecycle as _lifecycle
     from claudestra.ops import unit
 
     assert "ExecStart=/x/claudestra autostart --claude /x/claude" in unit.unit_text(["/x/claudestra"], "/x/claude")
@@ -294,8 +294,9 @@ def test_every_reading_command_prints_json(home: Home, as_him):
     aged(home.transcript(A, home.folder("w")))
     home.staff_file(A, "one", {HERE: "~/w"})
     for args in (
-        ["session", "list"], ["show", A], ["summary", A], ["whoami"], ["check"], ["audit"], ["doctor", "versions"],
-        ["permissions"], ["preferences"], ["log"], ["staff", "list"], ["trash", "list"], ["machine", "list"],
+        ["session", "list"], ["session", "show", A], ["session", "summary", A], ["whoami"], ["config", "check"],
+        ["audit"], ["doctor", "versions"], ["permissions", "list"], ["preferences", "list"], ["log"], ["staff", "list"],
+        ["trash", "list"], ["machine", "list"], ["tags"],
     ):  # fmt: skip
         r = run(app, [*home.cli_args(), *args, "--json"])
         json.loads(r.stdout), args
@@ -306,7 +307,7 @@ def test_a_fresh_machine_can_be_described(home: Home, monkeypatch: pytest.Monkey
     monkeypatch.setattr(context_mod, "identify", lambda *a, **k: HUMAN)
     monkeypatch.setattr(context_mod, "claude_chain", lambda *a, **k: [])  # the user at a terminal
     assert not (home.config / "trust.yaml").exists()
-    r = run(app, [*home.cli_args(), "trust", "machine", "add", "-y"])
+    r = run(app, [*home.cli_args(), "machine", "add", "-y"])
     assert r.exit_code == 0, r.output
     assert HERE.lower() in (home.config / "trust.yaml").read_text().lower()
     r = run(app, [*home.cli_args(), "session", "rename", "x", "y", "-y"])  # others still need it described first

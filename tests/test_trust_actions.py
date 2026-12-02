@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from claudestra.actions.trust_autostart import TrustAutostart
-from claudestra.actions.trust_machine import TrustMachine
+from claudestra.actions.machine import ChangeMachine
+from claudestra.actions.staff_autostart import StaffAutostart
 from claudestra.caller import Refused
 from claudestra.context import Context
 from claudestra.ops import staff as staff_ops
@@ -24,19 +24,19 @@ def machines(home: Home) -> dict:
 def test_trust_machine_refusals(home: Home):
     home.acting(HUMAN)
     with pytest.raises(Refused, match="already under machines"):
-        TrustMachine(add=True).perform()
+        ChangeMachine(add=True).perform()
     with pytest.raises(Refused, match="is not under machines"):
-        TrustMachine(add=False, host="nowhere").perform()
-    TrustMachine(add=False).perform()
+        ChangeMachine(add=False, host="nowhere").perform()
+    ChangeMachine(add=False).perform()
     with pytest.raises(Refused, match="leave --machine-id out"):
-        TrustMachine(add=True, machine_id="wrong").perform()
+        ChangeMachine(add=True, machine_id="wrong").perform()
 
 
 def test_trust_machine_remove_and_undo(home: Home):
     home.acting(HUMAN)
-    TrustMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc").perform()
+    ChangeMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc").perform()
     assert "ssh" not in machines(home)["far"]
-    remove = TrustMachine(add=False, host="FAR")  # hostnames match in any case
+    remove = ChangeMachine(add=False, host="FAR")  # hostnames match in any case
     assert remove.describe() == ["trust.yaml: FAR is no longer described"]
     remove.perform()
     assert "far" not in machines(home)
@@ -47,9 +47,9 @@ def test_trust_machine_remove_and_undo(home: Home):
 
 def test_trust_machine_add_describes_this_machine_with_its_own_id(home: Home):
     home.acting(HUMAN)
-    TrustMachine(add=False).perform()  # the last machine: what is left is the header and the version
+    ChangeMachine(add=False).perform()  # the last machine: what is left is the header and the version
     assert yaml.safe_load((home.config / "trust.yaml").read_text()) == {"version": 2}
-    add = TrustMachine(add=True, ssh="u@here")
+    add = ChangeMachine(add=True, ssh="u@here")
     add.perform()
     assert machines(home)[HERE]["ssh"] == "u@here" and machines(home)[HERE]["home"] == str(home.home)
     add.undo()
@@ -62,17 +62,17 @@ def test_trust_autostart_refusals_and_undo(home: Home):
     home.staff_file(B, "far", {"elsewhere": "~/w"})
     home.acting(HUMAN)
     with pytest.raises(Refused, match="is not under machines"):
-        TrustAutostart(A, True, host="nowhere").perform()
+        StaffAutostart(A, True, host="nowhere").perform()
     with pytest.raises(Refused, match="not a staffer with a folder on"):
-        TrustAutostart(B, True).perform()
+        StaffAutostart(B, True).perform()
     with pytest.raises(Refused, match="does not start at login"):
-        TrustAutostart(A, False).perform()
-    add = TrustAutostart(A, True)
+        StaffAutostart(A, False).perform()
+    add = StaffAutostart(A, True)
     assert add.describe() == [f"trust.yaml: {A} (one) starts at login on {HERE}"]
     add.perform()
     with pytest.raises(Refused, match="already starts at login"):
-        TrustAutostart(A, True).perform()
-    remove = TrustAutostart(A, False)
+        StaffAutostart(A, True).perform()
+    remove = StaffAutostart(A, False)
     remove.perform()
     assert "autostart" not in machines(home)[HERE]  # an empty list is left out
     remove.undo()

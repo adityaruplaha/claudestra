@@ -3,7 +3,7 @@ repository it was installed from for the newest release tag, and says so when it
 running. It asks the remote uv recorded at install (`uv-receipt.toml` in its own environment), over
 whatever that remote uses, ssh included, and never prompts for a password; an install from a checkout
 has no remote to ask, and is a developer's, updated by pulling, so it is never reminded. The user turns
-it off with `claudestra preferences update-reminders no`. The remote is asked in a process of its own, so
+it off with `claudestra preferences set update-reminders no`. The remote is asked in a process of its own, so
 no command waits on the network; a check that fails says nothing and is not tried again that day.
 """
 
@@ -105,7 +105,7 @@ def reminder(home: Path, running: str, now: float | None = None, ask=None) -> st
         return (
             f"claudestra {new} is out; this is {running}. Update the claudestra plugin, or run "
             f"`uv tool install --force git+{source() or REPO}@v{new}`. "
-            "(`claudestra preferences update-reminders no` stops these.)"
+            "(`claudestra preferences set update-reminders no` stops these.)"
         )
     return None
 

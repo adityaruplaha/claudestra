@@ -1,6 +1,6 @@
-"""The Typer app: the context every command gets, the preamble of every command that changes
-something, and bare `claudestra`'s menu. The commands are in read.py, staff.py, sessions.py,
-machines.py, setup.py and trust.py, which register themselves on `app` and the groups here."""
+"""The Typer app: the global options, the command groups, the context every command gets, and bare
+`claudestra`'s menu. The commands are in a module per group (session.py, staff.py, tags.py, …) and top.py for
+those about claudestra itself, each registering itself on `app` or its group here."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import questionary
 import typer
 from rich.text import Text
 from typer._completion_classes import completion_init
+from typer.core import TyperGroup
 
 from ..actions.base import FS_CHECKS  # noqa: F401 - the commands import it from here
 from ..caller import Caller, Refused
@@ -24,7 +25,25 @@ from .ui import fail, out
 # replaces with `install completion`; without them a shell asking for completions gets nothing.
 completion_init()
 
+
+class Group(TyperGroup):
+    """A command group that refuses the global --json for a command with no JSON form, rather than ignoring it."""
+
+    def resolve_command(self, ctx: typer.Context, args: list[str]):
+        name, cmd, rest = super().resolve_command(ctx, args)
+        as_json = ui.OPTIONS.json or ctx.find_root().params.get("as_json", False)
+        if (
+            as_json
+            and cmd is not None
+            and not hasattr(cmd, "list_commands")  # a group resolves its own commands
+            and not any(p.name == "as_json" for p in cmd.params)
+        ):
+            raise typer.BadParameter(f"{ctx.command_path} {name} has no JSON form; leave out --json")
+        return name, cmd, rest
+
+
 app = typer.Typer(
+    cls=Group,
     help="claudestra: orchestrate long-lived Claude Code sessions as a staff, with a chain of command (docs/design.md). Bare `claudestra` at a terminal opens a menu.",
     rich_markup_mode="rich",
     context_settings={"help_option_names": ["-h", "--help"]},
@@ -37,6 +56,7 @@ app = typer.Typer(
 # group shows its help, as `-h` does.
 def _group(name: str, help: str) -> typer.Typer:
     g = typer.Typer(
+        cls=Group,
         help=help,
         rich_markup_mode="rich",
         no_args_is_help=True,
@@ -46,13 +66,16 @@ def _group(name: str, help: str) -> typer.Typer:
     return g
 
 
-session_app = _group("session", "Run, begin, rename and move sessions; `ls` lists them.")
-staff_app = _group("staff", "List, hire, dismiss and describe staffers.")
-open_items_app = _group(
-    "open-items", "A manager's open items: what is left in its project, and who holds it; `list` reads them."
+session_app = _group("session", "Any session: list, read, run, begin, refile, rename and move it between machines.")
+staff_app = _group(
+    "staff", "The staff: hire, dismiss, rotate and describe staffers, and set their scope and autostart."
 )
-trash_app = _group("trash", "List the trash, move sessions to it, restore and purge them.")
-machine_app = _group("machine", "List the machines, and move sessions between them (moving is the user's alone).")
+open_items_app = _group("open-items", "A manager's open items: what is left in its project, and who holds it.")
+trash_app = _group("trash", "The trash: move sessions to it, restore and purge them.")
+machine_app = _group("machine", "The machines trust.yaml describes: list, add and remove them.")
+permissions_app = _group("permissions", "Who may take each action, and changing it where the defaults allow.")
+preferences_app = _group("preferences", "The user's preferences, which sessions follow.")
+config_app = _group("config", "trust.yaml and staff.d/ as files: show, check and migrate them.")
 install_app = _group(
     "install",
     "Install claudestra's parts on this machine one at a time; `setup` walks through them all.",
@@ -125,7 +148,12 @@ def main(
         bool,
         typer.Option("--version", "-v", is_eager=True, callback=_version, help="Print claudestra's version and exit."),
     ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON, for scripts; errors too.")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Do not ask before changing anything.")] = False,
+    dry: Annotated[bool, typer.Option("--dry-run", "-n", help="Say what would happen, and do nothing.")] = False,
 ) -> None:
+    """Each of --json, --yes and --dry-run may also follow the command it is for."""
+    ui.OPTIONS.json, ui.OPTIONS.yes, ui.OPTIONS.dry = as_json, yes, dry
     c = Context(home, config)
     ctx.obj = Ctx()
     if c.restricted and not _asks_for_help():
@@ -134,7 +162,7 @@ def main(
         ui.err.print(Text(c.caller_line(), style="yellow"))
     if ui.interactive() and not c.restricted and not c.overridden:
         _remind(c)
-    if ui.interactive() and not c.restricted and not _asks_for_help():
+    if ui.interactive() and not c.restricted and not _asks_for_help() and not ui.OPTIONS.json:
         _offer_migration(c)
     if ctx.invoked_subcommand is None:
         if not ui.interactive():
@@ -156,16 +184,16 @@ def _offer_migration(c: Context) -> None:
     the command runs on, and anything that would change trust.yaml refuses until it is migrated."""
     import sys
 
-    from ..actions.trust_migrate import TrustMigrate
+    from ..actions.config_migrate import ConfigMigrate
     from ..trust import VERSION
 
-    if c.trust.version >= VERSION or not c.trust.trust_file.is_file() or sys.argv[1:3] == ["trust", "migrate"]:
+    if c.trust.version >= VERSION or not c.trust.trust_file.is_file() or "migrate" in sys.argv[1:4]:
         return
     ui.err.print(
         Text(f"trust.yaml is version {c.trust.version}, and this claudestra writes version {VERSION}.", style="yellow")
     )
     try:
-        TrustMigrate().perform(ui.go_ahead(False, False, prompt="Migrate trust.yaml now?"))
+        ConfigMigrate().perform(ui.go_ahead(False, False, prompt="Migrate trust.yaml now?"))
     except (Refused, typer.Exit) as e:
         ui.err.print(Text(f"trust.yaml not migrated{f': {e}' if isinstance(e, Refused) else ''}", style="dim"))
 

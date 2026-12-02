@@ -8,7 +8,7 @@ import socket
 import pytest
 
 from claudestra.actions.audit import Audit
-from claudestra.actions.ls import List
+from claudestra.actions.session_list import List
 from claudestra.actions.whoami import Whoami
 from claudestra.caller import Refused
 from claudestra.context import Context

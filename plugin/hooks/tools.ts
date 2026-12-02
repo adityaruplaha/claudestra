@@ -48,7 +48,7 @@ export const TOOLS: Tool[] = [
     name: 'show',
     description: 'One session in full: its names, staff file, scope, folder, state, runs and jobs. JSON.',
     inputSchema: object({ session: SESSION }, ['session']),
-    argv: i => ['show', '--json', ...positional(i.session)],
+    argv: i => ['session', 'show', '--json', ...positional(i.session)],
   },
   {
     name: 'summary',
@@ -56,7 +56,7 @@ export const TOOLS: Tool[] = [
       'Whether a session is finished: the prompts the user typed, a count of what other sessions relayed, ' +
       'its subagents and compactions, and its last reply. JSON.',
     inputSchema: object({ session: SESSION }, ['session']),
-    argv: i => ['summary', '--json', ...positional(i.session)],
+    argv: i => ['session', 'summary', '--json', ...positional(i.session)],
   },
   {
     name: 'session_list',
@@ -92,7 +92,7 @@ export const TOOLS: Tool[] = [
       'Who may take each action that changes something, as the rules stand: on a session, by the ' +
       "caller's relation to it; otherwise, by the caller's kind. JSON.",
     inputSchema: object({}),
-    argv: () => ['permissions', '--json'],
+    argv: () => ['permissions', 'list', '--json'],
   },
   {
     name: 'open_items_add',

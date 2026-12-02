@@ -10,7 +10,7 @@ from ..session import Session
 from .base import ReadOnlyAction
 from .permissions import matrix, require_on_session
 
-VERBS = ("start", "stop", "type", "rename", "move", "dismiss")
+VERBS = ("session start", "session stop", "session type", "session rename", "session move", "staff dismiss")
 
 
 @dataclass

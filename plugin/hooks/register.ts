@@ -85,7 +85,7 @@ export async function ensure(io: Io, source: string, autoInstall: boolean): Prom
   const guard = await io.run([cli, 'install', 'guard', '-y'])
   if (guard?.exitCode !== 0) io.toast(`claudestra's guard could not be put in place: ${said(guard)}`)
   await io.run([cli, 'install', 'completion', '-y']) // a convenience; a failure is not worth a toast
-  const prefs = await io.run([cli, 'preferences'])
+  const prefs = await io.run([cli, 'preferences', 'list'])
   if (prefs?.exitCode === 0 && prefs.stdout.includes('not chosen'))
     io.toast('claudestra is not set up yet: run `claudestra setup` in a terminal')
   return cli
@@ -114,7 +114,7 @@ export const deps = ($: EngineInterface, cli: () => string | undefined, sid: () 
       if (staffer !== undefined && now - staffer.at < STAFFER_TTL_MS) return staffer.is
       const path = cli()
       if (path === undefined) return false
-      const shown = await io($).run([path, 'show', await sid(), '--json'])
+      const shown = await io($).run([path, 'session', 'show', await sid(), '--json'])
       let is = false
       try {
         is = shown?.exitCode === 0 && typeof JSON.parse(shown.stdout).staffer === 'string'

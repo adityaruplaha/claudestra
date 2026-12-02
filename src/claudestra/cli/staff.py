@@ -1,60 +1,46 @@
-"""The commands that run sessions in claudestra's tmux session (start, stop, restart, type, attach, compact),
-and that hire and dismiss staffers.
-Staffers are named by their names on the staff; any other session by its ID, and only the user runs one."""
+"""`claudestra staff`: the staff, the sessions with a staff file: hire, dismiss, rotate and describe them, their
+scope and autostart, a folder here for one that lives elsewhere, and their history."""
 
 from __future__ import annotations
 
-import os
-import shutil
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from rich.text import Text
 
+from ..actions.staff_autostart import StaffAutostart
+from ..actions.staff_scope import StaffScope
 from ..caller import Refused
 from ..context import Context
 from ..ops import preferences as prefs
-from ..session import Session
 from . import listing, select
-from .base import Ctx, app, refusing, session_app, staff_app
+from .base import Ctx, refusing, staff_app
 from .ui import (
     AsJson,
+    ClaudePath,
     Dry,
-    Force,
     Socket,
     Yes,
-    confirmed,
-    err,
+    claude_to_run,
     fail,
     go_ahead,
     out,
     outcome,
 )
 
-ClaudePath = Annotated[
-    str | None,
-    typer.Option(
-        "--claude",
-        help="The claude to run, by exact path (the login unit records it); the user's or the login unit's only.",
-    ),
-]
-
-
-STARTABLE = select.Sessions(
-    running=False, here=True, many=True, help="Staffers' names, or any session's ID; picked at a terminal."
-)
-STOPPABLE = select.Sessions(running=True, many=True, help="Running sessions, by name or ID; picked at a terminal.")
-RESTARTABLE = select.Sessions(here=True, many=True, help="Sessions, by name or ID; picked at a terminal.")
-RUNNING = select.Sessions(running=True)
-BUSY = select.Sessions(running=True, many=True, help="Running sessions, by name or ID; picked at a terminal.")
-COMPACTABLE = select.Sessions(here=True)
 HIRABLE = select.Sessions(staff=False, here=True)
+
+
 STAFFER = select.Staffers()
-SPAWN_IN = select.Folder(message="Spawn it in which folder?", help="The folder it works in; browsed to at a terminal.")
-LINE = select.Text("Text:", "the line to type")
+
+
 DESCRIPTION = select.Text("Description:", "what it works on")
+
+
 REASON = select.Text("Reason:", "the reason, with --reason")
+
+
 OLD_SESSION = select.Text("Old session ID:", "the old session's full ID")
 
 
@@ -68,260 +54,21 @@ ELSEWHERE = select.Staffers(  # local-folder assign: a staffer that lives on ano
     keep=lambda sid: sid not in Context.current().model.sessions and not _bound_device(sid),
     help="A staffer whose session lives on another machine; picked at a terminal.",
 )
+
+
 ELSEWHERE_WITH_FOLDER = select.Staffers(
     here=True,
     keep=lambda sid: sid not in Context.current().model.sessions,
     help="A staffer whose session lives on another machine and has a folder here; picked at a terminal.",
 )
+
+
 LOCAL_FOLDER = select.Folder(
     message="Its folder on this machine?", help="Its folder on this machine; browsed to at a terminal."
 )
 
 
-def _sessions(c: Ctx, refs: list[str], autostart: bool, chooser: select.Sessions | None = None) -> list[Session]:
-    """The sessions named, or this machine's autostart staffers, or those picked at a terminal."""
-    if autostart:
-        if refs:
-            raise fail("autostart takes no names")
-        found = [c.staffer(sid) for sid in c.trust.autostart(c.machine.hostname)]
-        if not found:
-            raise fail(f"trust.yaml autostarts nothing on {c.machine.hostname}")
-        return found
-    return (chooser or RESTARTABLE).get(refs or None)
-
-
-def _claude(caller_kind: str, override: str | None, socket: str | None) -> str:
-    """The claude to run: --claude from the user or the login unit, a test stand-in on a test socket, or PATH's."""
-    if override:
-        if caller_kind not in ("human", "login"):
-            raise fail("refused: --claude is honoured for the user and the login unit only")
-        return override
-    if test := os.environ.get("CAM_CLAUDE"):
-        if not socket:
-            raise fail("refused: CAM_CLAUDE is honoured only with --socket (a test tmux server)")
-        return test
-    if exe := shutil.which("claude"):
-        return exe
-    raise fail("claude is not on PATH; give its path with --claude")
-
-
-def _lifecycle(
-    c: Ctx,
-    names: list[str],
-    dry: bool,
-    force: bool,
-    socket: str | None,
-    do_stop: bool,
-    do_start: bool,
-    yes: bool,
-    autostart: bool = False,
-    claude: str | None = None,
-) -> None:
-    caller = c.act(["pid-files", "proc-start", "slug-rule"])
-    if caller.kind == "login" and not (autostart and do_start and not do_stop):
-        raise fail("refused: the login unit only runs `claudestra autostart`")
-    chooser = RESTARTABLE if do_stop and do_start else STOPPABLE if do_stop else STARTABLE
-    sessions = _sessions(c, names, autostart, chooser)
-    exe = _claude(caller.kind, claude, socket) if do_start else ""
-    verb = "restart" if do_stop and do_start else "stop" if do_stop else "start"
-
-    def steps(s: Session) -> list:
-        return ([s.stop(force, socket)] if do_stop else []) + ([s.start(exe, socket)] if do_start else [])
-
-    def show(plan: list[str]) -> bool:  # print the plan, and do not run it
-        for line in plan:
-            out.print(outcome(line))
-        return False
-
-    # Every session's plan first, as every changing command shows it; a restart's start is planned once
-    # its stop has run, so only the stop is shown for it.
-    failed, ready = False, []
-    for s in sessions:
-        try:
-            steps(s)[0].perform(show)
-            ready.append(s)
-        except Refused as e:
-            err.print(Text(f"refused   {c.name_of(s.id) or s.id}: {e}", style="bold red"))
-            failed = True
-    if dry or not ready:
-        if dry:
-            out.print(Text("dry run; nothing changed", style="dim"))
-        raise typer.Exit(1 if failed else 0)
-    confirmed(yes, dry, f"{verb.capitalize()} {', '.join(c.name_of(s.id) or s.id for s in ready)}?")
-    for s in ready:
-        for action in steps(s):
-            try:
-                if (line := action.perform()) is not None:
-                    out.print(outcome(line))
-            except Refused as e:
-                err.print(Text(f"refused   {c.name_of(s.id) or s.id}: {e}", style="bold red"))
-                failed = True
-                break
-    raise typer.Exit(1 if failed else 0)
-
-
-@session_app.command()
-def start(
-    ctx: typer.Context,
-    sessions: STARTABLE.arg = None,
-    claude: ClaudePath = None,
-    dry: Dry = False,
-    yes: Yes = False,
-    socket: Socket = None,
-) -> None:
-    """Start sessions in claudestra's tmux session: staffers by name, any other session (the user only) by ID."""
-    _lifecycle(ctx.obj, sessions or [], dry, False, socket, False, True, yes, False, claude)
-
-
-@app.command()
-def autostart(
-    ctx: typer.Context, claude: ClaudePath = None, dry: Dry = False, yes: Yes = False, socket: Socket = None
-) -> None:
-    """Start this machine's autostart staffers, as trust.yaml lists them; the login unit runs this at login."""
-    _lifecycle(ctx.obj, [], dry, False, socket, False, True, yes, True, claude)
-
-
-@session_app.command()
-def stop(
-    ctx: typer.Context,
-    sessions: STOPPABLE.arg = None,
-    dry: Dry = False,
-    force: Force = False,
-    yes: Yes = False,
-    socket: Socket = None,
-) -> None:
-    """Stop sessions running in claudestra's tmux; their conversations are kept."""
-    _lifecycle(ctx.obj, sessions or [], dry, force, socket, True, False, yes)
-
-
-@session_app.command()
-def restart(
-    ctx: typer.Context,
-    sessions: RESTARTABLE.arg = None,
-    claude: ClaudePath = None,
-    dry: Dry = False,
-    force: Force = False,
-    yes: Yes = False,
-    socket: Socket = None,
-) -> None:
-    """Stop, then start."""
-    _lifecycle(ctx.obj, sessions or [], dry, force, socket, True, True, yes, claude=claude)
-
-
-@session_app.command("type")
-def type_(
-    ctx: typer.Context,
-    session: RUNNING.arg = None,
-    text: Annotated[
-        str | None, typer.Argument(help="One line to type; Enter is pressed after it.", show_default=False)
-    ] = None,
-    dry: Dry = False,
-    yes: Yes = False,
-    socket: Socket = None,
-) -> None:
-    """Type a line into a session running in claudestra's tmux and press Enter (the user's, a device scope's, or its manager's)."""
-    s = RUNNING.get(session)
-    text = LINE.get(text)
-    refusing(lambda: s.type(text, socket).perform(go_ahead(yes, dry)))
-    if not dry:
-        out.print(Text("typed", style="green"))
-
-
-@session_app.command()
-def peek(
-    ctx: typer.Context,
-    session: RUNNING.arg = None,
-    lines: Annotated[int, typer.Option("--lines", "-l", help="How many lines of its screen to show.")] = 40,
-    socket: Socket = None,
-) -> None:
-    """Show the screen of a session running in claudestra's tmux, without attaching (anyone)."""
-    from ..actions.peek import Peek
-
-    s = RUNNING.get(session)
-    for line in refusing(Peek(s, lines, socket).perform):
-        print(line)
-
-
-@session_app.command("wait")
-def wait_(
-    ctx: typer.Context,
-    sessions: BUSY.arg = None,
-    timeout: Annotated[float, typer.Option("--timeout", "-t", help="Seconds to wait before giving up.")] = 3600.0,
-) -> None:
-    """Wait until sessions are idle, or have stopped; exits 1 if any is still busy at the timeout (anyone)."""
-    from ..actions.wait_idle import WaitIdle
-
-    picked = BUSY.get(sessions)
-    c: Ctx = ctx.obj
-    for sid, how in refusing(WaitIdle(picked, timeout).perform).items():
-        out.print(Text(f"{how:<9} {c.name_of(sid) or sid}", style="green"))
-
-
-@session_app.command()
-def attach(
-    ctx: typer.Context,
-    session: select.Windows().arg = None,
-    socket: Socket = None,
-) -> None:
-    """Attach to claudestra's tmux session, at one session's window (the user only). Ctrl-b d detaches."""
-    c: Ctx = ctx.obj
-    refusing(lambda: c.attach(socket).authorize())  # before any question: it is the user's alone
-    sid = select.Windows(socket=socket).get(session)
-    refusing(lambda: c.attach(socket, sid, c.name_of(sid) if sid else None).perform())
-
-
-@session_app.command()
-def compact(
-    ctx: typer.Context,
-    session: COMPACTABLE.arg = None,
-    instructions: Annotated[
-        str, typer.Argument(help="What the summary should keep, as /compact takes it.", show_default=False)
-    ] = "",
-    timeout: Annotated[float, typer.Option(help="Seconds to wait for the compaction.")] = 600.0,
-    claude: ClaudePath = None,
-    force: Annotated[
-        bool, typer.Option("--force", help="Compact a running session however little its context holds.")
-    ] = False,
-    dry: Dry = False,
-    yes: Yes = False,
-    socket: Socket = None,
-) -> None:
-    """Compact a session. A running one is asked through claudestra's plugin, which has it bring its records up
-    to date first, or has /compact typed into it; a stopped one is resumed in claudestra's tmux to compact and
-    stopped again, which the plan warns against."""
-    c: Ctx = ctx.obj
-    caller = c.act(["pid-files", "proc-start", "slug-rule"])
-    s = COMPACTABLE.get(session)
-    exe = _claude(caller.kind, claude, socket) if s.running_pid is None else ""
-    action = s.compact(exe, instructions, timeout, socket, force)
-    for line in refusing(lambda: action.perform(go_ahead(yes, dry))) or []:
-        out.print(outcome(line))
-
-
-@session_app.command()
-def spawn(
-    ctx: typer.Context,
-    folder: SPAWN_IN.arg = None,
-    prompt: Annotated[str | None, typer.Option("--prompt", help="Its first prompt: the brief.")] = None,
-    name: Annotated[str | None, typer.Option("--name", help="Its name, shown and used to reach it.")] = None,
-    staff: Annotated[bool, typer.Option("--staff", help="Hire it into the folder, as a specialist.")] = False,
-    description: Annotated[str | None, typer.Option("--description", help="What it works on, with --staff.")] = None,
-    claude: ClaudePath = None,
-    dry: Dry = False,
-    yes: Yes = False,
-    socket: Socket = None,
-) -> None:
-    """Begin a new session in a folder, in claudestra's tmux (the user's, anywhere; a device scope's, anywhere on its machine; a manager's, inside its folder)."""
-    c: Ctx = ctx.obj
-    caller = c.act(["pid-files", "proc-start", "remote-control"])
-    folder = SPAWN_IN.get(folder)
-    action = c.spawn(folder, _claude(caller.kind, claude, socket), prompt, name, staff, description, socket)
-    for line in (refusing(lambda: action.perform(go_ahead(yes, dry))) or "").splitlines():
-        out.print(outcome(line) if not line.startswith("session ") else Text(line, style="bold"))
-
-
 @staff_app.command("list")
-@staff_app.command("ls", hidden=True)
 def staff_list(
     ctx: typer.Context,
     scope: Annotated[
@@ -339,7 +86,7 @@ def staff_list(
     as_json: AsJson = False,
 ) -> None:
     """The staff, on every machine: each staffer's name, session, scope, the machine it lives on and its folder;
-    --tree for who manages whom here. Also `claudestra staff ls`. The residency filters add to each other."""
+    --tree for who manages whom here. The residency filters add to each other."""
 
     from rich.tree import Tree
 
@@ -484,7 +231,7 @@ def rotate(
     c: Ctx = ctx.obj
     caller = c.act(["pid-files", "proc-start", "remote-control"])
     st = c.staffer(STAFFER.get(staffer))
-    action = st.rotate(_claude(caller.kind, claude, socket), prompt, recent_minutes, socket, REASON.get(reason))
+    action = st.rotate(claude_to_run(caller.kind, claude, socket), prompt, recent_minutes, socket, REASON.get(reason))
     for line in (refusing(lambda: action.perform(go_ahead(yes, dry))) or "").splitlines():
         out.print(outcome(line) if not line.startswith("session ") else Text(line, style="bold"))
 
@@ -514,6 +261,8 @@ local_folder_app = typer.Typer(
     context_settings={"help_option_names": ["-h", "--help"]},
     help="A folder on this machine for a staffer that lives on another (the user's, and a device scope's).",
 )
+
+
 staff_app.add_typer(local_folder_app, name="local-folder")
 
 
@@ -549,7 +298,7 @@ def local_folder_remove(
 @local_folder_app.command("list-missing")
 def local_folder_list_missing(ctx: typer.Context, as_json: AsJson = False) -> None:
     """The staffers that live on another machine and have no folder on this one; device scopes are left out while
-    they are bound to their own machines (`claudestra preferences device-scopes-machine-bound`)."""
+    they are bound to their own machines (`claudestra preferences list`)."""
     c: Ctx = ctx.obj
     missing = sorted(
         (
@@ -577,6 +326,8 @@ history_app = typer.Typer(
     no_args_is_help=True,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
+
+
 staff_app.add_typer(history_app, name="history")
 
 
@@ -616,3 +367,54 @@ def history_add(
     st = c.staffer(STAFFER.get(staffer))
     old = OLD_SESSION.get(session)
     refusing(lambda: st.add_history(old, at, REASON.get(reason)).perform(go_ahead(yes, dry)))
+
+
+SCOPE = select.OneOf(
+    {"device": "the machine's top manager", "folder": "a manager of its folder", "none": "a specialist"},
+    "a scope",
+    "Which scope?",
+)
+
+
+@staff_app.command()
+def scope(
+    ctx: typer.Context,
+    staffer: STAFFER.arg = None,
+    value: Annotated[
+        str | None, typer.Argument(help="device, folder or none; picked at a terminal.", show_default=False)
+    ] = None,
+    dry: Dry = False,
+    yes: Yes = False,
+) -> None:
+    """Give a staffer device or folder scope, or `none` to clear it (the user's; folder scope, on its own machine,
+    a device scope's where the user allows it)."""
+    c: Ctx = ctx.obj
+    sid = STAFFER.get(staffer)
+    now = c.trust.scopes.get(sid) or "none"
+    chosen = value if value is not None else SCOPE.where(message=f"Which scope? It has {now}.").get()
+    chosen = SCOPE.resolve(chosen)
+    refusing(lambda: StaffScope(sid, None if chosen == "none" else chosen).perform(go_ahead(yes, dry)))
+
+
+ON_OFF = select.OneOf({"on": "its login unit starts it", "off": "it is started by hand"}, "on or off", "Autostart?")
+
+
+@staff_app.command()
+def autostart(
+    ctx: typer.Context,
+    staffer: STAFFER.arg = None,
+    value: Annotated[str | None, typer.Argument(help="on or off; picked at a terminal.", show_default=False)] = None,
+    machine: Annotated[
+        str | None, typer.Option("--machine", help="The machine, as trust.yaml names it; default: this one.")
+    ] = None,
+    dry: Dry = False,
+    yes: Yes = False,
+) -> None:
+    """Whether a machine's login unit starts a staffer (the user's; on its own machine, a device scope's where the
+    user allows it)."""
+    c: Ctx = ctx.obj
+    host = machine or c.machine.hostname
+    sid = STAFFER.where(on=host).get(staffer)
+    now = "on" if sid in c.trust.autostart(host) else "off"
+    chosen = ON_OFF.resolve(value) if value is not None else ON_OFF.where(message=f"Autostart? It is {now}.").get()
+    refusing(lambda: StaffAutostart(sid, chosen == "on", machine).perform(go_ahead(yes, dry)))

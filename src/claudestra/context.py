@@ -158,7 +158,7 @@ class Context:
         ):
             raise Refused(f"this machine does not match trust.yaml: {why}")
         if self.trust.errors:
-            raise Refused("the config has errors; see claudestra check")
+            raise Refused("the config has errors; see `claudestra config check`")
         subject = self.subject
         if self.overridden and subject.kind != "human":
             raise Refused(f"--home, --config and ${CONFIG_ENV} are honoured for the user only")
@@ -225,30 +225,30 @@ class Context:
     # --- the actions whose object is not one session ----------------------------------------
 
     def restore(self, entry: str):
-        from .actions.restore import Restore
+        from .actions.trash_restore import Restore
 
         return Restore(entry)
 
     def purge(self, choice):
         """`choice` is an ops.trash.Choice: the entries named, or the filters."""
-        from .actions.purge import Purge
+        from .actions.trash_purge import Purge
 
         return Purge(choice)
 
     def fetch(
         self, session_id: str, host: str, src: str | None = None, dest: Path | None = None, copy_memory: bool = False
     ):
-        from .actions.fetch import Fetch
+        from .actions.session_fetch import Fetch
 
         return Fetch(session_id, host, src, dest, copy_memory)
 
     def attach(self, socket: str | None = None, session_id: str | None = None, name: str | None = None):
-        from .actions.attach import Attach
+        from .actions.session_attach import Attach
 
         return Attach(socket, session_id, name)
 
     def install_login_unit(self):
-        from .actions.install_unit import InstallUnit
+        from .actions.install_login_unit import InstallUnit
 
         return InstallUnit()
 
@@ -258,7 +258,7 @@ class Context:
         return InstallGuard()
 
     def spawn(self, folder, claude: str, prompt=None, name=None, staff: bool = False, description=None, socket=None):
-        from .actions.spawn import Spawn
+        from .actions.session_spawn import Spawn
 
         return Spawn(folder, claude, prompt, name, staff, description, socket)
 
@@ -268,6 +268,6 @@ class Context:
         return InstallCompletion(shell)
 
     def enable_remote_control(self):
-        from .actions.enable_remote_control import EnableRemoteControl
+        from .actions.install_remote_control import EnableRemoteControl
 
         return EnableRemoteControl()

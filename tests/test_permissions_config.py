@@ -9,14 +9,13 @@ import pytest
 import yaml
 
 from claudestra.actions import permissions as perm
-from claudestra.actions.purge import Purge
-from claudestra.actions.restore import Restore
-from claudestra.actions.trust_autostart import TrustAutostart
-from claudestra.actions.trust_grant import TrustGrant
-from claudestra.actions.trust_machine import TrustMachine
-from claudestra.actions.trust_permissions import TrustPermissions
-from claudestra.actions.trust_revoke import TrustRevoke
-from claudestra.actions.trust_tag import TrustTag
+from claudestra.actions.machine import ChangeMachine
+from claudestra.actions.permissions_change import ChangePermissions
+from claudestra.actions.staff_autostart import StaffAutostart
+from claudestra.actions.staff_scope import StaffScope
+from claudestra.actions.tags import Tags
+from claudestra.actions.trash_purge import Purge
+from claudestra.actions.trash_restore import Restore
 from claudestra.caller import Caller, Refused
 from claudestra.context import Context
 from claudestra.ops import trash as trash_ops
@@ -35,8 +34,8 @@ def _staff(home: Home):
     home.transcript(C, home.folder("w/sub"))
     home.staff_file(C, "spec", {HERE: "~/w/sub"})
     c = home.acting(HUMAN)
-    TrustGrant(A, "device").perform()
-    TrustGrant(B, "folder").perform()
+    StaffScope(A, "device").perform()
+    StaffScope(B, "folder").perform()
     return c, w
 
 
@@ -46,90 +45,95 @@ def _section(home: Home) -> dict:
 
 def test_the_section_holds_only_what_differs_from_the_defaults(home: Home):
     _staff(home)
-    TrustPermissions("allow", "stop", "device-over-managed").perform()
-    TrustPermissions("deny", "stop", "manager").perform()
-    assert _section(home) == {"stop": {"allow": ["device-over-managed"], "deny": ["manager"]}}
-    allow_back = TrustPermissions("allow", "stop", "manager")  # undoes the deny rather than adding an allow
+    ChangePermissions("allow", "session stop", "device-over-managed").perform()
+    ChangePermissions("deny", "session stop", "manager").perform()
+    assert _section(home) == {"session stop": {"allow": ["device-over-managed"], "deny": ["manager"]}}
+    allow_back = ChangePermissions("allow", "session stop", "manager")  # undoes the deny rather than adding an allow
     allow_back.perform()
-    assert _section(home) == {"stop": {"allow": ["device-over-managed"]}}
+    assert _section(home) == {"session stop": {"allow": ["device-over-managed"]}}
     allow_back.undo()
-    assert _section(home)["stop"]["deny"] == ["manager"]
-    TrustPermissions("reset", "stop", "manager").perform()
-    assert _section(home) == {"stop": {"allow": ["device-over-managed"]}}
-    TrustPermissions("reset").perform()
-    assert _section(home) == {} and "permissions" not in (home.config / "trust.yaml").read_text()
+    assert _section(home)["session stop"]["deny"] == ["manager"]
+    ChangePermissions("reset", "session stop", "manager").perform()
+    assert _section(home) == {"session stop": {"allow": ["device-over-managed"]}}
+    ChangePermissions("reset").perform()
+    assert _section(home) == {} and "\npermissions:" not in (home.config / "trust.yaml").read_text()
     with pytest.raises(Refused, match="no permissions that differ"):
-        TrustPermissions("reset").perform()
+        ChangePermissions("reset").perform()
 
 
 @pytest.mark.parametrize(
     ("mode", "key", "who", "why"),
     [
-        ("allow", "stop", "user", "allowed it already"),
-        ("deny", "stop", "user", "never denied anything"),
-        ("deny", "stop", "device-over-device", "is not allowed it"),
-        ("allow", "send", "device-over-manager", "can be given nothing"),
-        ("allow", "trust grant", "device-over-device", "cannot be allowed"),
-        ("allow", "trust machine", "device", "can be given nothing"),
-        ("allow", "fetch", "device", "can be given nothing"),
-        ("allow", "start", "login-over-autostart", "allowed it already"),
-        ("allow", "stop", "login-over-autostart", "cannot be allowed"),
-        ("allow", "trust permissions", "device", "fixed: the user"),
+        ("allow", "session stop", "user", "allowed it already"),
+        ("deny", "session stop", "user", "never denied anything"),
+        ("deny", "session stop", "device-over-device", "is not allowed it"),
+        ("allow", "session send", "device-over-manager", "can be given nothing"),
+        ("allow", "staff scope", "device-over-device", "cannot be allowed"),
+        ("allow", "machine", "device", "can be given nothing"),
+        ("allow", "session fetch", "device", "can be given nothing"),
+        ("allow", "session start", "login-over-autostart", "allowed it already"),
+        ("allow", "session stop", "login-over-autostart", "cannot be allowed"),
+        ("allow", "permissions", "device", "fixed: the user"),
         ("allow", "no such thing", "device", "no action"),
-        ("reset", "stop", None, "default rule already"),
+        ("reset", "session stop", None, "default rule already"),
     ],
 )
 def test_what_cannot_be_changed_is_refused(home: Home, mode, key, who, why):
     _staff(home)
     with pytest.raises(Refused, match=why):
-        TrustPermissions(mode, key, who).perform()
+        ChangePermissions(mode, key, who).perform()
 
 
 def test_changing_the_rules_is_the_users_alone(home: Home):
     c, _ = _staff(home)
     c._subject = Caller("device", A, "dev", 1)
-    with pytest.raises(Refused, match="trust permissions is for the user"):
-        TrustPermissions("allow", "stop", "device-over-managed").perform()
+    with pytest.raises(Refused, match="permissions is for the user"):
+        ChangePermissions("allow", "session stop", "device-over-managed").perform()
 
 
 def test_the_rules_follow_the_overrides(home: Home):
     c, w = _staff(home)
     rules = perm.matrix()
-    assert perm.MANAGER in rules["stop"].effective("stop")
-    TrustPermissions("deny", "stop", "manager").perform()
-    TrustPermissions("allow", "stop", "device-over-managed").perform()
-    assert rules["stop"].effective("stop") == {perm.USER, perm.D_MANAGER, perm.D_UNMANAGED, perm.D_MANAGED}
+    assert perm.MANAGER in rules["session stop"].effective("session stop")
+    ChangePermissions("deny", "session stop", "manager").perform()
+    ChangePermissions("allow", "session stop", "device-over-managed").perform()
+    assert rules["session stop"].effective("session stop") == {
+        perm.USER,
+        perm.D_MANAGER,
+        perm.D_UNMANAGED,
+        perm.D_MANAGED,
+    }
     c._subject = Caller("folder", B, "mgr", 1, folder=w)
-    with pytest.raises(Refused, match="relation to it is manager; stop needs one of"):
-        perm.require_on_session("stop", c.subject, Session(C), rules["stop"].effective("stop"))
+    with pytest.raises(Refused, match="relation to it is manager; session stop needs one of"):
+        perm.require_on_session("session stop", c.subject, Session(C), rules["session stop"].effective("session stop"))
     c._subject = Caller("device", A, "dev", 1)
-    perm.require_on_session("stop", c.subject, Session(C), rules["stop"].effective("stop"))
+    perm.require_on_session("session stop", c.subject, Session(C), rules["session stop"].effective("session stop"))
 
 
 def test_a_device_scope_takes_over_trust_changes_the_user_delegates(home: Home):
     c, _ = _staff(home)
-    TrustMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc").perform()
-    TrustPermissions("allow", "trust revoke", "device-over-manager").perform()
-    TrustPermissions("allow", "trust grant", "device-over-managed").perform()
-    TrustPermissions("allow", "trust grant", "device-over-unmanaged").perform()
-    TrustPermissions("allow", "trust autostart", "device-over-manager").perform()
-    TrustPermissions("allow", "trust tag", "device").perform()
+    ChangeMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc").perform()
+    ChangePermissions("allow", "staff scope", "device-over-manager").perform()
+    ChangePermissions("allow", "staff scope", "device-over-managed").perform()
+    ChangePermissions("allow", "staff scope", "device-over-unmanaged").perform()
+    ChangePermissions("allow", "staff autostart", "device-over-manager").perform()
+    ChangePermissions("allow", "tags", "device").perform()
     c._subject = Caller("device", A, "dev", 1)
-    TrustRevoke(B).perform()
+    StaffScope(B, None).perform()
     assert Context.current().trust.scope(B) is None
-    TrustGrant(B, "folder").perform()  # B is now a specialist no manager holds: device-over-unmanaged
-    TrustGrant(C, "folder").perform()  # under B's folder, a managed specialist
+    StaffScope(B, "folder").perform()  # B is now a specialist no manager holds: device-over-unmanaged
+    StaffScope(C, "folder").perform()  # under B's folder, a managed specialist
     assert Context.current().trust.scope(C) == "folder"
-    with pytest.raises(Refused, match="granting device scope is for the user"):
-        TrustGrant(B, "device").perform()
-    TrustAutostart(B, add=True).perform()
+    with pytest.raises(Refused, match="device scope is for the user"):
+        StaffScope(B, "device").perform()
+    StaffAutostart(B, add=True).perform()
     with pytest.raises(Refused, match="for its own machine"):
-        TrustTag(Path("/home/far/lab"), True, ["machine-bound"], host="far").perform()
-    TrustTag(home.folder("lab"), True, ["machine-bound"]).perform()
+        Tags(Path("/home/far/lab"), add=["machine-bound"], host="far").perform()
+    Tags(home.folder("lab"), add=["machine-bound"]).perform()
     with pytest.raises(Refused, match="removing a tag is for the user"):
-        TrustTag(home.folder("lab"), False, ["machine-bound"]).perform()
-    with pytest.raises(Refused, match="may not trust revoke itself|a session may not trust revoke itself"):
-        TrustRevoke(A).perform()
+        Tags(home.folder("lab"), remove=["machine-bound"]).perform()
+    with pytest.raises(Refused, match="device scope is for the user"):
+        StaffScope(A, None).perform()
 
 
 def test_purging_moved_copies_and_restoring_specialists_can_be_delegated(home: Home):
@@ -137,13 +141,13 @@ def test_purging_moved_copies_and_restoring_specialists_can_be_delegated(home: H
     c._subject = Caller("device", A, "dev", 1)
     with pytest.raises(Refused, match="purge moved copies is for the user"):
         Purge(trash_ops.Choice(moved=True)).authorize()
-    with pytest.raises(Refused, match="purge is for the user"):
+    with pytest.raises(Refused, match="trash purge is for the user"):
         Purge(trash_ops.Choice(older_than_days=1)).authorize()
     c._subject = HUMAN
-    TrustPermissions("allow", "purge moved copies", "device").perform()
+    ChangePermissions("allow", "purge moved copies", "device").perform()
     c._subject = Caller("device", A, "dev", 1)
     Purge(trash_ops.Choice(moved=True)).authorize()
-    with pytest.raises(Refused, match="purge is for the user"):
+    with pytest.raises(Refused, match="trash purge is for the user"):
         Purge(trash_ops.Choice(older_than_days=1)).authorize()  # any other purge stays the user's
 
     c._subject = HUMAN
@@ -154,14 +158,18 @@ def test_purging_moved_copies_and_restoring_specialists_can_be_delegated(home: H
     with pytest.raises(Refused, match="restore is for"):
         Restore(D[:8]).perform()
     c._subject = HUMAN
-    TrustPermissions("allow", "restore a specialist", "manager").perform()
+    ChangePermissions("allow", "restore a specialist", "manager").perform()
     c._subject = Caller("folder", B, "mgr", 1, folder=w)
     assert Restore(D[:8]).perform()
 
 
 def test_check_reports_entries_it_cannot_apply():
     problems = perm.permission_problems(
-        {"stop": {"allow": ["user-x"], "deny": ["user"]}, "nope": {"allow": ["device"]}, "send": {"allow": ["manager"]}}
+        {
+            "session stop": {"allow": ["user-x"], "deny": ["user"]},
+            "nope": {"allow": ["device"]},
+            "session send": {"allow": ["manager"]},
+        }
     )
     assert any("stop: user-x cannot be allowed" in p for p in problems)
     assert any("never denied anything" in p for p in problems)

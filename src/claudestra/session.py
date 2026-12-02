@@ -132,47 +132,47 @@ class Session:
     # --- the actions on it ------------------------------------------------------------------
 
     def show(self):
-        from .actions.show import Show
+        from .actions.session_show import Show
 
         return Show(self)
 
     def summary(self, reply_chars: int = 1500):
-        from .actions.summary import Summary
+        from .actions.session_summary import Summary
 
         return Summary(self, reply_chars)
 
     def rename(self, name: str, socket: str | None = None):
-        from .actions.rename import Rename
+        from .actions.session_rename import Rename
 
         return Rename(self, name, socket)
 
     def type(self, text: str, socket: str | None = None):
-        from .actions.type import Type
+        from .actions.session_type import Type
 
         return Type(self, text, socket)
 
     def start(self, claude: str, socket: str | None = None):
-        from .actions.start import Start
+        from .actions.session_start import Start
 
         return Start(self, claude, socket)
 
     def stop(self, force: bool = False, socket: str | None = None):
-        from .actions.stop import Stop
+        from .actions.session_stop import Stop
 
         return Stop(self, force, socket)
 
     def move(self, dest: Path, src: Path | None = None, exact: bool = False, copy_memory: bool = False):
-        from .actions.move import Move
+        from .actions.session_move import Move
 
         return Move(self, dest, src, exact, copy_memory)
 
     def trash(self, recent_minutes: float = 10.0):
-        from .actions.trash import Trash
+        from .actions.trash_add import Trash
 
         return Trash(self, recent_minutes)
 
     def send(self, host: str, dest: str | None = None, src: Path | None = None, copy_memory: bool = False):
-        from .actions.send import Send
+        from .actions.session_send import Send
 
         return Send(self, host, dest, src, copy_memory)
 
@@ -184,12 +184,12 @@ class Session:
         socket: str | None = None,
         force: bool = False,
     ):
-        from .actions.compact import Compact
+        from .actions.session_compact import Compact
 
         return Compact(self, claude, instructions, timeout, socket, force)
 
     def hire(self, name: str | None = None, folder: Path | None = None, description: str | None = None):
-        from .actions.hire import Hire
+        from .actions.staff_hire import Hire
 
         return Hire(self, name, folder, description)
 
@@ -250,7 +250,7 @@ class Staffer(Session):
         return SetStaffName(self)
 
     def dismiss(self, socket: str | None = None):
-        from .actions.dismiss import Dismiss
+        from .actions.staff_dismiss import Dismiss
 
         return Dismiss(self, socket)
 
@@ -262,7 +262,7 @@ class Staffer(Session):
         socket: str | None = None,
         reason: str | None = None,
     ):
-        from .actions.rotate import Rotate
+        from .actions.staff_rotate import Rotate
 
         return Rotate(self, claude, prompt, recent_minutes, socket, reason)
 
@@ -272,16 +272,16 @@ class Staffer(Session):
         return StaffHistoryAdd(self, session_id, at, reason)
 
     def set_description(self, description: str):
-        from .actions.describe import Describe
+        from .actions.staff_describe import Describe
 
         return Describe(self, description)
 
     def assign_local_folder(self, folder: Path):
-        from .actions.assign_local_folder import AssignLocalFolder
+        from .actions.staff_local_folder_assign import AssignLocalFolder
 
         return AssignLocalFolder(self, folder)
 
     def remove_local_folder(self):
-        from .actions.remove_local_folder import RemoveLocalFolder
+        from .actions.staff_local_folder_remove import RemoveLocalFolder
 
         return RemoveLocalFolder(self)

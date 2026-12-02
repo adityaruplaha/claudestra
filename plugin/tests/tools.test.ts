@@ -14,7 +14,7 @@ test('each tool has a short name and an object schema', () => {
 
 test('the reading tools ask for JSON, and a session follows --', () => {
   expect(tool('whoami').argv({})).toEqual(['whoami', '--json'])
-  expect(tool('show').argv({ session: '--all' })).toEqual(['show', '--json', '--', '--all'])
+  expect(tool('show').argv({ session: '--all' })).toEqual(['session', 'show', '--json', '--', '--all'])
   expect(tool('open_items_list').argv({ all: true, waiting_on: 'user' })).toEqual([
     'open-items',
     'list',

@@ -117,7 +117,7 @@ def test_rotating_a_manager_moves_its_scope_and_autostart_and_its_staffers_follo
     c = home.acting(HUMAN)
     trust_with(home, {A: "folder", dev: "device"}, [A])
     c._subject = Caller("device", dev, "dev", 1)
-    with pytest.raises(Refused, match="may not rotate"):  # a device scope, over a manager
+    with pytest.raises(Refused, match="may not run rotate a staffer"):  # a device scope, over a manager
         staffer(A).rotate(claude, "b", socket=socket, reason="r").perform()
     c._subject = Caller("folder", A, "mgr", 1, folder=top)
     with pytest.raises(Refused, match="itself"):

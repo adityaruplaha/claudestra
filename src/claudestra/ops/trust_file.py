@@ -1,4 +1,4 @@
-"""Writing trust.yaml, for `claudestra trust` (docs/architecture.md §6.1).
+"""Writing trust.yaml, for the commands that change it (docs/architecture.md §6.1).
 
 The file is claudestra's to write, in its own layout: its version, machines, then sessions, each session ID
 followed by a comment with the session's current name, then the permissions that differ from the defaults. The
@@ -16,11 +16,11 @@ import yaml
 
 from ..caller import Refused
 from ..portable import atomic_write_text
-from ..trust import V1_PROTECTED, VERSION
+from ..trust import V1_ACTIONS, V1_PROTECTED, VERSION, renamed_actions
 
 HEADER = (
-    "# Written by `claudestra trust`; change it with that command. The comment after each session ID\n"
-    "# is that session's name, regenerated on every change.\n"
+    "# Written by claudestra; change it with its commands (`staff scope`, `staff autostart`, `tags`, `machine`,\n"
+    "# `permissions`). The comment after each session ID is that session's name, regenerated on every change.\n"
 )
 
 
@@ -45,9 +45,9 @@ def _v1_to_v2(raw: dict) -> list[str]:
         mc["protected"] = [{"folder": f, "tags": sorted(V1_PROTECTED)} for f in folders]
         out += [f"{f} on {host}: protected becomes tags {', '.join(sorted(V1_PROTECTED))}" for f in folders]
     perms = raw.get("permissions") or {}
-    if "trust protect" in perms:
-        perms["trust tag"] = perms.pop("trust protect")
-        out.append("permissions: trust protect becomes trust tag")
+    out += [f"permissions: {v} becomes {V1_ACTIONS[v]}" for v in perms if v in V1_ACTIONS]
+    if perms:
+        raw["permissions"] = renamed_actions(perms)
     return out
 
 
@@ -145,7 +145,7 @@ def change(path: Path, edit: Callable[[dict], None], name_of: Callable[[str], st
     if raw["version"] != VERSION:
         raise Refused(
             f"trust.yaml is version {raw['version']}; the user brings it to version {VERSION} with "
-            "`claudestra trust migrate` at a terminal before anything in it changes"
+            "`claudestra config migrate` at a terminal before anything in it changes"
         )
     edit(raw)
     _write(path, raw, name_of)

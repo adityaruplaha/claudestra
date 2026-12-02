@@ -112,7 +112,7 @@ def test_setup_reports_a_machine_trust_describes_differently(home: Home, as_him,
     home.trust(f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: not-this-one\n")
     terminal["select"] = lambda message: "" if message.startswith("Which session manages") else None
     r = run(app, [*home.cli_args(), "setup"])
-    assert "fix it with `claudestra trust machine remove` and `add`" in r.output
+    assert "fix it with `claudestra machine remove` and `machine add`" in r.output
 
 
 def test_setup_spawning_a_manager_needs_claude(home: Home, as_him, terminal, monkeypatch: pytest.MonkeyPatch):
@@ -145,21 +145,22 @@ def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_h
 def test_preferences_show_set_and_refuse(home: Home, as_him):
     key = next(iter(prefs.PREFERENCES))
     value = next(iter(prefs.PREFERENCES[key].choices))
-    r = run(app, [*home.cli_args(), "preferences"])
+    r = run(app, [*home.cli_args(), "preferences", "list"])
     assert r.exit_code == 0 and f"{key}: -" in r.output and "not chosen" in r.output
-    r = run(app, [*home.cli_args(), "preferences", key, value, "-y"])
+    r = run(app, [*home.cli_args(), "preferences", "set", key, value, "-y"])
     assert r.exit_code == 0, r.output
     assert prefs.load(home.config)[key] == value
-    r = run(app, [*home.cli_args(), "preferences", "--json"])
+    r = run(app, [*home.cli_args(), "preferences", "list", "--json"])
     assert r.exit_code == 0 and f'"value": "{value}"' in r.output
-    r = run(app, [*home.cli_args(), "preferences", "no-such", value])
-    assert r.exit_code == 1 and "no preference 'no-such'" in r.output
-    r = run(app, [*home.cli_args(), "preferences", key, "no-such-value", "-y"])
+    r = run(app, [*home.cli_args(), "preferences", "set", "no-such", value])
+    assert r.exit_code == 1 and "a preference is one of" in r.output
+    r = run(app, [*home.cli_args(), "preferences", "set", key, "no-such-value", "-y"])
     assert r.exit_code == 1 and "not 'no-such-value'" in r.output
 
 
 def test_preferences_are_set_by_the_user_alone(home: Home):
-    from claudestra.actions.preferences import SetPreference, ShowPreferences
+    from claudestra.actions.preferences_list import ShowPreferences
+    from claudestra.actions.preferences_set import SetPreference
     from claudestra.caller import Refused
 
     key = next(iter(prefs.PREFERENCES))
@@ -176,9 +177,9 @@ def test_a_broken_preferences_file_is_reported_and_written_afresh(home: Home, as
     value = next(iter(prefs.PREFERENCES[key].choices))
     broken = prefs.path(home.config)
     broken.write_text("{not: [closed")
-    r = run(app, [*home.cli_args(), "check"])
+    r = run(app, [*home.cli_args(), "config", "check"])
     assert "cannot be read" in r.output
-    r = run(app, [*home.cli_args(), "preferences", key, value, "-y"])
+    r = run(app, [*home.cli_args(), "preferences", "set", key, value, "-y"])
     assert r.exit_code == 0, r.output
     assert prefs.load(home.config)[key] == value
     assert broken.with_name(broken.name + ".unreadable").read_text() == "{not: [closed"

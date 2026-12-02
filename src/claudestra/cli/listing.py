@@ -95,6 +95,11 @@ def dim(text: str | None) -> Text:
     return Text(text or "-", style="dim")
 
 
+def tag_set(tags) -> Text:
+    """Tags a folder or a session carries itself, as the tag lists and pickers show them."""
+    return Text(" ".join(sorted(tags)), style="yellow") if tags else dim(None)
+
+
 def tags(c, sid: str, s=None) -> Text:
     """What else is true of a session: its scope, whether it starts at login, its tags, is on the staff."""
     t = Text()

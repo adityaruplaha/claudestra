@@ -1,0 +1,71 @@
+"""`claudestra machine`: the machines trust.yaml describes. Listing them is anyone's; adding and removing
+one is the user's alone."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.text import Text
+
+from ..actions.machine import ChangeMachine
+from . import listing, select
+from .base import Ctx, machine_app, refusing
+from .ui import AsJson, Dry, Yes, go_ahead
+
+OTHER_OR_THIS = select.Machines(other=False, help="The machine, as trust.yaml names it; picked at a terminal.")
+
+
+@machine_app.command("list")
+def machine_list(ctx: typer.Context, as_json: AsJson = False) -> None:
+    """The machines trust.yaml describes: home, ssh address, and how many staffers start at login."""
+    c: Ctx = ctx.obj
+    here = c.machine.hostname
+    listing.Listing(
+        [
+            listing.Column(
+                "machine",
+                lambda m: (
+                    listing.machine(m.hostname, here)
+                    + (Text(" (this one)", style="dim") if m.hostname.lower() == here.lower() else Text(""))
+                ),
+            ),
+            listing.Column("home", lambda m: str(m.home)),
+            listing.Column("ssh", lambda m: listing.dim(m.ssh) if not m.ssh else m.ssh),
+            listing.Column("autostart", lambda m: str(len(m.autostart))),
+        ],
+        lambda m: {
+            "machine": m.hostname,
+            "this_one": m.hostname.lower() == here.lower(),
+            "home": str(m.home),
+            "ssh": m.ssh,
+            "autostart": m.autostart,
+        },
+    ).print(c.machines.values(), as_json)
+
+
+Host = Annotated[str | None, typer.Argument(help="The machine's hostname; default: this one.", show_default=False)]
+
+
+@machine_app.command()
+def add(
+    host: Host = None,
+    home: Annotated[Path | None, typer.Option("--home", help="Its home folder (another machine only).")] = None,
+    machine_id: Annotated[
+        str | None, typer.Option("--machine-id", help="Its derived ID, as `machine add` prints it there.")
+    ] = None,
+    ssh: Annotated[str | None, typer.Option("--ssh", help="user@address, if it accepts connections.")] = None,
+    dry: Dry = False,
+    yes: Yes = False,
+) -> None:
+    """Describe a machine in trust.yaml. This machine's home and derived ID are worked out here; another's are
+    given, as `machine add` run there prints them."""
+    refusing(lambda: ChangeMachine(True, host, home, machine_id, ssh).perform(go_ahead(yes, dry)))
+
+
+@machine_app.command()
+def remove(host: Host = None, dry: Dry = False, yes: Yes = False) -> None:
+    """Take a machine out of trust.yaml."""
+    host = OTHER_OR_THIS.get(host)
+    refusing(lambda: ChangeMachine(False, host).perform(go_ahead(yes, dry)))

@@ -1,6 +1,6 @@
 """trust.yaml and staff.d/ (docs/architecture.md §6): who may act on which session.
 
-trust.yaml is the user's, written through `claudestra trust`. The staff files in staff.d/ are claudestra's,
+trust.yaml is the user's, written through claudestra's commands. The staff files in staff.d/ are claudestra's,
 written by `claudestra staff hire` and changed by rename, move, fix-name and describe; a dismissed staffer's waits in
 staff-dismissed.d/. Trust never comes from a staff file except through the folder check in caller.py.
 Each is named by its session's full ID.
@@ -20,7 +20,7 @@ from .claude_fs import UUID
 from .portable import atomic_write_text, slug
 
 SCOPES = ("device", "folder")
-# trust.yaml's layout version (docs/architecture.md §6.1). An older one is read, and `claudestra trust migrate` brings it
+# trust.yaml's layout version (docs/architecture.md §6.1). An older one is read, and `claudestra config migrate` brings it
 # up to date at the user's terminal; a newer one is refused, since this claudestra cannot read it.
 VERSION = 2
 # What a tag on a folder or a session refuses (docs/design.md §5). A session's tags are its own and its folders'.
@@ -32,6 +32,54 @@ TAGS = {
 }
 LEAVES_MACHINE = frozenset({"machine-bound", "folder-bound"})
 V1_PROTECTED = frozenset({"folder-bound", "no-trash"})  # what a protected folder meant in version 1
+# Version 2 names each action as its command is typed (docs/design.md §4); version 1's names, as `permissions` wrote
+# them, and what each became. Two that became one share their allows and denies.
+V1_ACTIONS = {
+    "start": "session start",
+    "stop": "session stop",
+    "type": "session type",
+    "attach": "session attach",
+    "compact": "session compact",
+    "spawn": "session spawn",
+    "move": "session move",
+    "rename": "session rename",
+    "send": "session send",
+    "fetch": "session fetch",
+    "hire": "staff hire",
+    "dismiss": "staff dismiss",
+    "rotate": "staff rotate",
+    "describe": "staff describe",
+    "local-folder assign": "staff local-folder assign",
+    "local-folder remove": "staff local-folder remove",
+    "trust grant": "staff scope",
+    "trust revoke": "staff scope",
+    "trust autostart": "staff autostart",
+    "trust protect": "tags",
+    "trust tag": "tags",
+    "trash": "trash add",
+    "restore": "trash restore",
+    "purge": "trash purge",
+    "guard": "install guard",
+    "completion": "install completion",
+    "install": "install login-unit",
+    "remote-control": "install remote-control",
+    "trust machine": "machine",
+    "trust migrate": "config migrate",
+    "trust permissions": "permissions",
+    "preferences": "preferences set",
+}
+
+
+def renamed_actions(permissions: dict[str, dict[str, list[str]]]) -> dict[str, dict[str, list[str]]]:
+    """Version 1's `permissions` under version 2's names."""
+    out: dict[str, dict[str, list[str]]] = {}
+    for verb, entry in permissions.items():
+        into = out.setdefault(V1_ACTIONS.get(verb, verb), {})
+        for k, slugs in entry.items():
+            into[k] = list(dict.fromkeys([*into.get(k, []), *slugs]))
+    return out
+
+
 STAFF = "staff.d"  # a staffer's staff file, <session ID>.yaml, written by claudestra
 DISMISSED = "staff-dismissed.d"  # a dismissed staffer's staff file, as it was; rehiring moves it back
 STAFF_HEADER = (
@@ -309,8 +357,8 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
                 if h.lower() == host.lower():
                     protected = [Protection(expand(f, home), f, tags) for f, tags in folders]
             permissions = {verb: {k: v for k, v in p.model_dump().items() if v} for verb, p in read.permissions.items()}
-            if version == 1 and "trust protect" in permissions:  # renamed in version 2
-                permissions["trust tag"] = permissions.pop("trust protect")
+            if version == 1:
+                permissions = renamed_actions(permissions)
     else:
         warnings.append(f"no {trust_file}: no session may act on another; the user can, from a terminal")
 
