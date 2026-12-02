@@ -132,7 +132,44 @@ def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: 
     assert raw["machines"][HERE]["protected"] == [{"folder": "~/lab", "tags": ["folder-bound", "no-trash"]}]
     assert raw["permissions"] == {"tags": {"allow": ["device"]}}
     StaffScope(A, "folder").perform()
-    with pytest.raises(Refused, match="already version 2"):
+    with pytest.raises(Refused, match="nothing to migrate"):
+        ConfigMigrate().perform()
+
+
+def test_migrate_rewrites_the_staff_files_claudestra_did_not_write(home: Home):
+    """A staff file written by hand is rewritten in claudestra's layout from what it says, its comments dropped and
+    the plan saying so; undone, it is as it was; and once every one is claudestra's, there is nothing to migrate."""
+    from claudestra.ops.inspect import config_report
+    from claudestra.trust import STAFF_HEADER
+
+    home.transcript(A, home.folder("w"))
+    f = home.staff_file(A, "one", {HERE: "~/w"}, f"history:\n  - session: {B}\n    rotated: '2026-11-01'\n")
+    f.write_text("# my notes on this staffer\n" + f.read_text())
+    before = f.read_text()
+    home.acting(HUMAN)
+
+    def warned() -> list[str]:
+        c = Context.current()
+        return [w for w in config_report(c.fs, c.trust, HERE)[1] if "not written by claudestra" in w]
+
+    assert warned() and "config migrate" in warned()[0]
+    m = ConfigMigrate()
+    m.check()
+    assert m.describe() == [f"staff.d/{A}.yaml (one): rewritten in claudestra's layout; its comments go"]
+    m.perform()
+    assert f.read_text().startswith(STAFF_HEADER) and "my notes" not in f.read_text()
+    raw = yaml.safe_load(f.read_text())
+    assert raw == {
+        "name": "one",
+        "folder": {HERE: "~/w"},
+        "description": "test staffer",
+        "history": [{"session": B, "rotated": "2026-11-01"}],
+    }
+    m.undo()
+    assert f.read_text() == before
+    ConfigMigrate().perform()
+    assert not warned()
+    with pytest.raises(Refused, match="nothing to migrate"):
         ConfigMigrate().perform()
 
 

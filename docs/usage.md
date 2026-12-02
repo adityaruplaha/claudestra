@@ -138,7 +138,7 @@ Tags limit what can be done to particular sessions; design.md §5 lists them and
 
 ## Updating trust.yaml
 
-`trust.yaml` records the version of its layout. When an update to claudestra changes the layout, the first command you run at a terminal shows what a migration would change and asks whether to do it now. You can also run `clost config migrate` yourself. Until `trust.yaml` is migrated, claudestra reads it as it is but refuses to change it, and an older claudestra on another machine refuses a newer `trust.yaml` and asks you to update it.
+`trust.yaml` records the version of its layout. When an update to claudestra changes the layout, the first command you run at a terminal shows what a migration would change and asks whether to do it now. You can also run `clost config migrate` yourself. It also rewrites, in claudestra's layout, any staff file claudestra did not write, such as one written by hand or by an early claudestra; the comments in such a file are dropped, and the plan says which files have them. Until `trust.yaml` is migrated, claudestra reads it as it is but refuses to change it, and an older claudestra on another machine refuses a newer `trust.yaml` and asks you to update it.
 
 ## Preferences
 

@@ -41,6 +41,9 @@ class Group(TyperGroup):
         return cmd
 
     def resolve_command(self, ctx: typer.Context, args: list[str]):
+        if ctx.parent is None:  # claudestra itself, before its callback: --json after the command counts too
+            line = args[: args.index("--")] if "--" in args else args
+            ui.OPTIONS.json = bool(ctx.params.get("as_json")) or "--json" in line
         name, cmd, rest = super().resolve_command(ctx, args)
         if ui.OPTIONS.json and cmd is not None and getattr(cmd.callback, "text_only", False):
             raise typer.BadParameter(f"{ctx.command_path} {name} has no JSON form; leave out --json")
@@ -159,7 +162,9 @@ def main(
     dry: Annotated[bool, typer.Option("--dry-run", "-n", help="Say what would happen, and do nothing.")] = False,
 ) -> output.Result | None:
     """Each of --json, --yes and --dry-run may also follow the command it is for."""
-    ui.OPTIONS.json, ui.OPTIONS.yes, ui.OPTIONS.dry = as_json, yes, dry
+    # --json is known before the command runs, wherever it was given (Group.resolve_command)
+    ui.OPTIONS.json = as_json or (ctx.invoked_subcommand is not None and ui.OPTIONS.json)
+    ui.OPTIONS.yes, ui.OPTIONS.dry = yes, dry
     c = Context(home, config)
     ctx.obj = Ctx()
     if c.restricted and not _asks_for_help():
@@ -186,22 +191,20 @@ def _asks_for_help() -> bool:
 
 
 def _offer_migration(c: Context) -> None:
-    """At the user's terminal, an older trust.yaml is offered its migration before the command runs; declined,
-    the command runs on, and anything that would change trust.yaml refuses until it is migrated."""
+    """At the user's terminal, an older trust.yaml, or a staff file claudestra did not write, is offered its
+    migration before the command runs; declined, the command runs on, and anything that would change trust.yaml
+    refuses until it is migrated."""
     import sys
 
-    from ..actions.config_migrate import ConfigMigrate
-    from ..trust import VERSION
+    from ..actions.config_migrate import ConfigMigrate, needed
 
-    if c.trust.version >= VERSION or not c.trust.trust_file.is_file() or "migrate" in sys.argv[1:4]:
+    if not needed(c.trust) or "migrate" in sys.argv[1:4]:
         return
-    ui.err.print(
-        Text(f"trust.yaml is version {c.trust.version}, and this claudestra writes version {VERSION}.", style="yellow")
-    )
+    ui.err.print(Text("claudestra's config is not all in the layout this claudestra writes:", style="yellow"))
     try:
-        ConfigMigrate().perform(ui.go_ahead(False, False, prompt="Migrate trust.yaml now?"))
+        ConfigMigrate().perform(ui.go_ahead(False, False, prompt="Migrate it now?", console=ui.err))
     except (Refused, typer.Exit) as e:
-        ui.err.print(Text(f"trust.yaml not migrated{f': {e}' if isinstance(e, Refused) else ''}", style="dim"))
+        ui.err.print(Text(f"not migrated{f': {e}' if isinstance(e, Refused) else ''}", style="dim"))
 
 
 def _remind(c: Context) -> None:

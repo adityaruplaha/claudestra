@@ -124,16 +124,18 @@ def lines(items: list[str], style: str = "") -> None:
 # --- pickers and confirmation -------------------------------------------------------------------------
 
 
-def go_ahead(yes: bool, dry: bool, show=None, prompt: str = "Go ahead?"):
+def go_ahead(yes: bool, dry: bool, show=None, prompt: str = "Go ahead?", console: Console | None = None):
     """An action's go_ahead (actions/base.py) for what runs outside a command's own changes, such as setup's steps
     and the offers made at the user's terminal: print its plan, stop there for a dry run, and ask at a terminal.
-    `show` turns a plan line into what is printed. A command's own changes go through output.Changes."""
+    `show` turns a plan line into what is printed, on `console` (standard output unless given). A command's own
+    changes go through output.Changes."""
+    to = console or out
 
     def decide(plan: list[str]) -> bool:
         for line in plan:
-            out.print(show(line) if show else Text(line))
+            to.print(show(line) if show else Text(line))
         if dry:
-            out.print(Text("dry run; nothing changed", style="dim"))
+            to.print(Text("dry run; nothing changed", style="dim"))
             return False
         if not yes and interactive() and not questionary.confirm(prompt, default=False).ask():
             raise fail("nothing changed")

@@ -31,15 +31,28 @@ def dismissed(config: Path, sid: str) -> dict | None:
     return raw
 
 
-def emit(name: str, folders: dict[str, str], description: str) -> str:
-    """A staff file in claudestra's layout: the header, then name, folder per machine, description."""
-    body = yaml.safe_dump(
-        {"name": name, "folder": dict(folders), "description": description},
-        sort_keys=False,
-        allow_unicode=True,
-        width=100,
-    )
-    return STAFF_HEADER + body
+def emit(name: str, folders: dict[str, str], description: str, history: list[dict] | None = None) -> str:
+    """A staff file in claudestra's layout: the header, then name, folder per machine, description, and the
+    sessions it had before, each with only the fields it has."""
+    raw: dict = {"name": name, "folder": dict(folders), "description": description}
+    if history:
+        raw["history"] = [{k: v for k, v in h.items() if v} for h in history]
+    return STAFF_HEADER + yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=100)
+
+
+def unwritten(staff: list) -> list:
+    """The staff files claudestra did not write, by their missing header: `config migrate` rewrites them."""
+    return [sf for sf in staff if not sf.file.read_text().startswith(STAFF_HEADER)]
+
+
+def rewritten(sf) -> str:
+    """A staff file as claudestra would write it, from what it says; comments and keys no staff file holds go."""
+    return emit(sf.name, sf.folders, sf.description, sf.history)
+
+
+def hand_written(text: str) -> bool:
+    """Whether a staff file holds comment lines of its own, which rewriting it drops."""
+    return any(line.lstrip().startswith("#") for line in text.splitlines())
 
 
 def hire(config: Path, sid: str, name: str, folders: dict[str, str], description: str) -> None:

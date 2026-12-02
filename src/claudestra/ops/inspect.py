@@ -7,7 +7,8 @@ from dataclasses import asdict
 from ..caller import transcript_problem
 from ..claude_fs import ClaudeFS
 from ..model import Model, SessionRecord
-from ..trust import STAFF_HEADER, VERSION, Trust, tilde
+from ..trust import VERSION, Trust, tilde
+from . import staff as staff_ops
 
 
 def session_info(fs: ClaudeFS, trust: Trust, m: Model, s: SessionRecord, host: str, state: str) -> dict:
@@ -67,11 +68,11 @@ def config_report(fs: ClaudeFS, trust: Trust, host: str) -> tuple[list[str], lis
             (warnings if elsewhere else problems).append(
                 f"{where}: {why}" + (", so it lives on another machine or nowhere" if elsewhere else "")
             )
-    for sf in trust.staff:
-        if not sf.file.read_text().startswith(STAFF_HEADER):
-            warnings.append(
-                f"staff.d/{sf.file.name} ({sf.name}): not written by claudestra; dismiss it and hire it again to have claudestra write it"
-            )
+    for sf in staff_ops.unwritten(trust.staff):
+        warnings.append(
+            f"staff.d/{sf.file.name} ({sf.name}): not written by claudestra; the user has claudestra rewrite it with "
+            "`claudestra config migrate`"
+        )
     if trust.version < VERSION:
         warnings.append(
             f"trust.yaml is version {trust.version}; the user brings it up to date with `claudestra config migrate`"
