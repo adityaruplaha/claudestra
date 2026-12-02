@@ -12,7 +12,7 @@ import { type Answer, Compaction, type Deps, type Request } from './compact'
 import { answer, TOOLS } from './tools'
 
 // The claudestra this plugin pins; a test holds it to plugin.json's version.
-export const VERSION = '0.4.0'
+export const VERSION = '0.5.0'
 export const RELEASE = `git+https://github.com/adityaruplaha/claudestra@v${VERSION}`
 
 // A git source given without a version is pinned to this plugin's, so a machine that installs over SSH
