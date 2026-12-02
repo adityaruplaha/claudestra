@@ -1,6 +1,6 @@
 # claudestra: architecture
 
-This document describes how claudestra is built: the facts about Claude Code's files it relies on, its data model, how actions run, the files it keeps, and how the plugin and the CLI talk to each other. See [DESIGN.md](DESIGN.md) for the principles and permission rules this implements, and [USAGE.md](USAGE.md) for the commands. Code comments refer to the sections here by number.
+This document describes how claudestra is built: the facts about Claude Code's files it relies on, its data model, how actions run, the files it keeps, and how the plugin and the CLI talk to each other. See [design.md](design.md) for the principles and permission rules this implements, and [usage.md](usage.md) for the commands. Code comments refer to the sections here by number.
 
 ## 1. Overview
 
@@ -132,7 +132,7 @@ sessions:
   <session ID>: # <its name, generated>
     scope: device          # or: folder; only for a staffer
     tags: [<tag>, ...]     # its own tags (§6.3)
-permissions:               # only what differs from the defaults (DESIGN.md §4)
+permissions:               # only what differs from the defaults (design.md §4)
   <action>:
     allow: [<relation or kind>]
     deny: [<relation or kind>]
@@ -149,7 +149,7 @@ Each action declares its rule as `who`, using one of four classes from `actions/
 - `Kinds`: the kinds of subject allowed, for an action whose object is not a session;
 - `Anyone`: for reading actions, and for `audit --fix`, whose fixes are authorized as their own actions.
 
-A rule can also carry `also` rules under their own keys, such as `rotate a staffer in trust.yaml`, which the action applies in place of its base rule in the cases they cover. `matrix()` collects every rule, `claudestra permissions` prints it, and `tests/test_design.py` checks DESIGN.md's tables against it. Each rule lists what the config may add to it (`grantable`), and `effective()` applies the overrides from `trust.yaml`; `claudestra check` reports an override it cannot apply, which is ignored.
+A rule can also carry `also` rules under their own keys, such as `rotate a staffer in trust.yaml`, which the action applies in place of its base rule in the cases they cover. `matrix()` collects every rule, `claudestra permissions` prints it, and `tests/test_design.py` checks design.md's tables against it. Each rule lists what the config may add to it (`grantable`), and `effective()` applies the overrides from `trust.yaml`; `claudestra check` reports an override it cannot apply, which is ignored.
 
 A manager's folder is the one its staff file gives, counted only when its session is filed there and its process runs there. A specialist's folder counts when its session is filed there, or, for a spawned session whose transcript Claude Code has not written yet, when its staff file names a folder on this machine alone, so that a manager can stop and dismiss a spawn that never got going.
 
@@ -221,7 +221,7 @@ Tables show the last eight characters of a ULID, since the first ones encode the
 
 ### 6.8 Compaction
 
-The plugin handles compaction for staffers so that their records are up to date before the conversation is compacted (see USAGE.md for the behaviour). `plugin/hooks/compact.ts` holds the logic, separate from Claude Code's API so tests can stand in for it, and `plugin/hooks/register.ts` connects it to the `session.compact` and `turn.complete` hooks.
+The plugin handles compaction for staffers so that their records are up to date before the conversation is compacted (see usage.md for the behaviour). `plugin/hooks/compact.ts` holds the logic, separate from Claude Code's API so tests can stand in for it, and `plugin/hooks/register.ts` connects it to the `session.compact` and `turn.complete` hooks.
 
 The plugin cannot tell an automatic compaction that can wait from one that cannot, because Claude Code reports its threshold, idle compaction, and a prompt that is already too long as the same trigger. It therefore never holds an automatic compaction, and instead adds a note at 90% of the automatic point. Claude Code also does not report a compaction the plugin started back to the plugin, so the plugin resets its own state after one.
 
@@ -268,7 +268,8 @@ Claude Code reads `remoteControlAtStartup` as follows, tested against 2.1.300. `
 
 ```
 claudestra/
-  README.md, USAGE.md, DESIGN.md, ARCHITECTURE.md, AGENTS.md
+  README.md, AGENTS.md, SECURITY.md, LICENSE, NOTICE
+  docs/                 usage.md, design.md, architecture.md, privacy.md
   pyproject.toml, uv.lock
   src/claudestra/
     context.py          the one context per process: Claude Code's files, this machine, the config,

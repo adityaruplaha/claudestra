@@ -1,4 +1,4 @@
-"""DESIGN.md's permission tables (§4) say what the actions declare: a change to who may do what is
+"""docs/design.md's permission tables (§4) say what the actions declare: a change to who may do what is
 a change to both, or this fails."""
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from claudestra.actions import permissions as perm
 
-DESIGN = Path(__file__).resolve().parents[1] / "DESIGN.md"
+DESIGN = Path(__file__).resolve().parents[1] / "docs/design.md"
 COLUMNS = {
     "User": perm.USER,
     "Manager": perm.MANAGER,

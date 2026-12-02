@@ -1,4 +1,4 @@
-"""How permission is worked out (DESIGN.md §4, ARCHITECTURE.md §6.1). Each action declares who may take it, in its own file: its
+"""How permission is worked out (docs/design.md §4, docs/architecture.md §6.1). Each action declares who may take it, in its own file: its
 `who`, one rule: `Relations` (the subject's relations to the session it acts on), `ToFolder` (for
 hiring), `Kinds` (the subject kinds, for an action on anything else) or `Anyone`. This module says what
 the relations are, works one out (`relation`, from the same code that says who a staffer answers to,
@@ -6,7 +6,7 @@ the relations are, works one out (`relation`, from the same code that says who a
 whoever the subject is taken to be, since a Claude session may be driving the terminal. `matrix()`
 collects every action's rule, for `claudestra permissions`.
 
-A rule is the default. The user may change it in trust.yaml's `permissions` section (DESIGN.md §4), which holds only
+A rule is the default. The user may change it in trust.yaml's `permissions` section (docs/design.md §4), which holds only
 what differs from the defaults: relations or kinds a verb allows besides its default, and ones it does not.
 Each rule says what may be added to it (`grantable`); the user is never taken away, a session never acts on
 itself, and nothing grants what restricted mode refuses.
@@ -147,7 +147,7 @@ def require_kind(verb: str, subject: Caller, kinds: frozenset[str]) -> None:
 
 
 def require_user_if_tagged(what: str, action, session, tag: str) -> None:
-    """Refuse anyone but the user where the session carries `tag` (DESIGN.md §5)."""
+    """Refuse anyone but the user where the session carries `tag` (docs/design.md §5)."""
     if tag in session.tags:
         require_kind(f"{what} of a session tagged {tag}", action.subject, frozenset({"human"}))
 
@@ -166,7 +166,7 @@ def peers(subject: Caller, session) -> bool:
 
 
 # Who may read a session's conversation, through `summary` and `peek`: the user, the session itself, whoever is
-# above it in the chain of command, and its peers (DESIGN.md §3).
+# above it in the chain of command, and its peers (docs/design.md §3).
 READERS = frozenset({USER, SELF, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_OTHER})
 
 

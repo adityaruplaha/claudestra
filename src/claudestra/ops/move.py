@@ -1,6 +1,6 @@
 """`claudestra session move`: refile a stopped session under another folder on this machine.
 
-What moves and why is in ARCHITECTURE.md §9. The cwd fields are rewritten first, in place and backed up, and
+What moves and why is in docs/architecture.md §9. The cwd fields are rewritten first, in place and backed up, and
 the files are moved after; a failure anywhere puts every move back and restores the backups, so a move
 either happens whole or not at all.
 """
@@ -80,7 +80,7 @@ def plan(
         if not dest.is_relative_to(p)
     ]:
         raise Refused(
-            f"{s.session_id} is tagged folder-bound to {outside[0]}, and {dest} is outside it (ARCHITECTURE.md §6.3)"
+            f"{s.session_id} is tagged folder-bound to {outside[0]}, and {dest} is outside it (docs/architecture.md §6.3)"
         )
     if why := portable.slug_problem(dest):
         raise Refused(why)

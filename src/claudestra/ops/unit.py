@@ -1,4 +1,4 @@
-"""`claudestra install login-unit`: the login unit (ARCHITECTURE.md §7).
+"""`claudestra install login-unit`: the login unit (docs/architecture.md §7).
 
 The unit records the exact paths of claudestra and claude found when it is installed, since the systemd
 user manager's PATH need not hold either; when claude moves, the unit is reinstalled.
@@ -36,12 +36,12 @@ def claude_path() -> str:
 
 
 def unit_text(cmd: list[str], claude: str) -> str:
-    return f"""# Written by `claudestra install login-unit` (DESIGN.md §7). It records the exact paths of claudestra
+    return f"""# Written by `claudestra install login-unit` (docs/architecture.md §7). It records the exact paths of claudestra
 # and claude found when it was installed, since this manager's PATH need not hold them. If claude
 # moves, or the unit fails with "claude is not at …", reinstall the unit to record the new path.
 [Unit]
 Description=Start this machine's managing Claude Code sessions in claudestra's tmux session
-Documentation=file://{PACKAGE.parent / "DESIGN.md"}
+Documentation=https://github.com/adityaruplaha/claudestra/blob/main/docs/architecture.md
 After=graphical-session.target network-online.target
 Wants=network-online.target
 

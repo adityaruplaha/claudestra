@@ -40,7 +40,8 @@ class Home:
         (self.home / ".claude" / "projects").mkdir(parents=True)
         (self.config / "staff.d").mkdir(parents=True)
         self.settings = self.home / ".claude" / "settings.json"
-        self.settings.write_text('{"remoteControlAtStartup": true}\n')  # claudestra requires it (ARCHITECTURE.md §7.1)
+        # claudestra requires it (docs/architecture.md §7.1)
+        self.settings.write_text('{"remoteControlAtStartup": true}\n')
 
     @property
     def projects(self) -> Path:

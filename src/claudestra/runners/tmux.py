@@ -1,4 +1,4 @@
-"""The tmux runner (ARCHITECTURE.md §7): one tmux session, one window per staffer, named
+"""The tmux runner (docs/architecture.md §7): one tmux session, one window per staffer, named
 by its session ID.
 
 `remain-on-exit` is set before the staffer starts, so one that exits at once leaves its window and

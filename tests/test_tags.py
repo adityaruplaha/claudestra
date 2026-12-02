@@ -1,4 +1,4 @@
-"""Tags on folders and sessions (DESIGN.md §5), and trust.yaml's layout version (ARCHITECTURE.md §6.1): what each
+"""Tags on folders and sessions (docs/design.md §5), and trust.yaml's layout version (docs/architecture.md §6.1): what each
 tag refuses and to whom, how a session's tags combine, and the migration from version 1."""
 
 from __future__ import annotations

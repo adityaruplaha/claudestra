@@ -1,4 +1,4 @@
-"""Who is calling claudestra, and what it may do (DESIGN.md §4, ARCHITECTURE.md §6.4).
+"""Who is calling claudestra, and what it may do (docs/design.md §4, docs/architecture.md §6.4).
 
 A guard against a session acting by mistake, not security: every session runs as the same user.
 """
@@ -75,7 +75,7 @@ def transcript_problem(fs: ClaudeFS, host: str, sid: str, folder: Path | None) -
     file gives.
 
     It must be the folder its session is filed under, redirects followed, since resuming from any
-    other folder forks the session (ARCHITECTURE.md §6.2); and, where the transcript records the folder
+    other folder forks the session (docs/architecture.md §6.2); and, where the transcript records the folder
     the session started in, that very folder, since different folders can share a slug.
     """
     found = filed_under(fs, sid)

@@ -110,7 +110,7 @@ def subagents(fs: ClaudeFS, m: Model) -> list[AuditError]:
             out.append(
                 SubagentCopy(
                     f"{d.name}/subagents/{t.name}",
-                    f"its records end under {owner}, not this session{where}; see ARCHITECTURE.md §9 on forks",
+                    f"its records end under {owner}, not this session{where}; see docs/architecture.md §9 on forks",
                 )
             )
     return out

@@ -1,4 +1,4 @@
-"""A session, by its ID, and a staffer, a session on the staff (ARCHITECTURE.md §4).
+"""A session, by its ID, and a staffer, a session on the staff (docs/architecture.md §4).
 
 The ID is all either holds, since it is the only thing about a session that never changes. Everything
 else is read from the context's model when asked, so a session read before the lock is read afresh
@@ -108,7 +108,7 @@ class Session:
 
     @property
     def tags(self) -> frozenset[str]:
-        """Its tags (ARCHITECTURE.md §6.3): its own in trust.yaml, and those of every tagged folder it is under."""
+        """Its tags (docs/architecture.md §6.3): its own in trust.yaml, and those of every tagged folder it is under."""
         homes = self.homes
         return Context.current().trust.tags(self.folder, homes[0] if homes else None, self.id)
 

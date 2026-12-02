@@ -1,6 +1,6 @@
 # claudestra: design
 
-This document explains what claudestra does, the rules it enforces, and what it deliberately does not do, so you can decide whether it fits the way you work with Claude Code. See the [README](README.md) to get started, [USAGE.md](USAGE.md) for the full command reference, and [ARCHITECTURE.md](ARCHITECTURE.md) for implementation details.
+This document explains what claudestra does, the rules it enforces, and what it deliberately does not do, so you can decide whether it fits the way you work with Claude Code. See the [README](../README.md) to get started, [usage.md](usage.md) for the full command reference, and [architecture.md](architecture.md) for implementation details.
 
 ## 1. Overview
 
@@ -144,7 +144,7 @@ The config has limits, so that no session can extend its own reach or act on the
 
 ## 5. Files and settings
 
-claudestra reads Claude Code's files (transcripts, session and job files, and settings) on your machine, and only when you or a session run one of its commands. It never sends them to anyone else; the only time they leave the machine is when you move a session to another of your machines with `machine send` or `machine fetch`. [PRIVACY.md](PRIVACY.md) lists every case where claudestra uses the network.
+claudestra reads Claude Code's files (transcripts, session and job files, and settings) on your machine, and only when you or a session run one of its commands. It never sends them to anyone else; the only time they leave the machine is when you move a session to another of your machines with `machine send` or `machine fetch`. [privacy.md](privacy.md) lists every case where claudestra uses the network.
 
 claudestra logs every change it makes. It writes:
 

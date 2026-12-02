@@ -1,6 +1,6 @@
 # claudestra: usage
 
-This document covers claudestra's commands and how they behave. See the [README](README.md) to install and set up claudestra, and [DESIGN.md](DESIGN.md) for who may run what. Run any command with `-h` for its full list of options.
+This document covers claudestra's commands and how they behave. See the [README](../README.md) to install and set up claudestra, and [design.md](design.md) for who may run what. Run any command with `-h` for its full list of options.
 
 ## Basics
 
@@ -18,7 +18,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 | Command | Shows |
 | :--- | :--- |
 | `clost show SESSION` | One session in full: its names, staff file, scope, folder, state, runs, and jobs. |
-| `clost summary SESSION` | Whether a session is finished: the prompts you typed, a count of messages other sessions relayed, its subagents and compactions, and its last reply. A session can read only the sessions below it and its peers (DESIGN.md §3). |
+| `clost summary SESSION` | Whether a session is finished: the prompts you typed, a count of messages other sessions relayed, its subagents and compactions, and its last reply. A session can read only the sessions below it and its peers (design.md §3). |
 | `clost whoami` | Who claudestra takes you to be, your scope, your manager, and what you may do. |
 | `clost permissions` | The rule for every action that changes something, with your `trust.yaml` changes marked `*`. |
 | `clost doctor` | Checks every fact about Claude Code's files that claudestra relies on, and its own setup. |
@@ -114,7 +114,7 @@ A session tagged `no-trash` can only be trashed by you. With several sessions, `
 
 ## Trust and permissions
 
-`clost trust show` prints `trust.yaml`. Its other commands change it, and are reserved for you unless you delegate them (DESIGN.md §4):
+`clost trust show` prints `trust.yaml`. Its other commands change it, and are reserved for you unless you delegate them (design.md §4):
 
 - `trust grant SESSION device|folder` and `trust revoke SESSION` grant and take away a scope;
 - `trust autostart add|remove STAFFER` sets which staffers start at login on this machine;
@@ -124,7 +124,7 @@ A session tagged `no-trash` can only be trashed by you. With several sessions, `
 
 ## Tags
 
-Tags limit what can be done to particular sessions; DESIGN.md §5 lists them and what each refuses. Tag a folder to cover every session in it, or tag a single session.
+Tags limit what can be done to particular sessions; design.md §5 lists them and what each refuses. Tag a folder to cover every session in it, or tag a single session.
 
 - `clost trust tag add [TAGS] --folder FOLDER` or `--session SESSION` adds tags. Use `--machine HOST` to tag a folder on another machine, given as a path there. At a terminal, leave out the target or the tags to pick them.
 - `clost trust tag remove [TAGS]` takes tags off. At a terminal with no target given, it lists only what is tagged, and then only the tags it has.

@@ -1,7 +1,7 @@
 """The caller's process chain, the Claude Code processes in it, and the sessions they host.
 
 Who is calling claudestra is decided from this chain, never from the environment, which any process can
-set (ARCHITECTURE.md §6.4). A Claude process is recognised by its executable or command name being
+set (docs/architecture.md §6.4). A Claude process is recognised by its executable or command name being
 `claude` (the CLI, or the native binary inside VS Code's extension), and mapped to its session
 through ~/.claude/sessions/<pid>.json when that file's procStart matches the process.
 """

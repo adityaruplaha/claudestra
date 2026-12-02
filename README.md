@@ -4,9 +4,9 @@ claudestra runs long-lived Claude Code sessions as a staff, on one or more machi
 
 The command is `claudestra`, also installed as `clost`.
 
-- [USAGE.md](USAGE.md) covers every command.
-- [DESIGN.md](DESIGN.md) explains the rules claudestra enforces and what it deliberately does not do, so you can decide whether it suits you.
-- [ARCHITECTURE.md](ARCHITECTURE.md) describes how it is built.
+- [Usage](docs/usage.md) covers every command.
+- [Design](docs/design.md) explains the rules claudestra enforces and what it deliberately does not do, so you can decide whether it suits you.
+- [Architecture](docs/architecture.md) describes how it is built.
 
 ## Requirements
 
@@ -60,7 +60,7 @@ clost summary SESSION            # is a session finished?
 clost trash add SESSION          # remove a session, recoverably
 ```
 
-See [USAGE.md](USAGE.md) for the rest.
+See [Usage](docs/usage.md) for the rest.
 
 ## Developing
 
@@ -72,11 +72,11 @@ uv run ruff format
 claude plugin test plugin
 ```
 
-Install a checkout with `uv tool install --editable .`. Tests never touch real sessions. See [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout and how to release.
+Install a checkout with `uv tool install --editable .`. Tests never touch real sessions. See [Architecture](docs/architecture.md) for the code layout and how to release.
 
 ## Privacy and security
 
-claudestra collects nothing and sends nothing anywhere. [PRIVACY.md](PRIVACY.md) lists the few cases where it uses the network and how to turn each off. Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes.
+claudestra collects nothing and sends nothing anywhere. The [privacy note](docs/privacy.md) lists the few cases where it uses the network and how to turn each off. Report a vulnerability privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Licence
 

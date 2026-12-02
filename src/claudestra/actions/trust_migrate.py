@@ -1,4 +1,4 @@
-"""`claudestra trust migrate`: write trust.yaml in the layout this claudestra writes (ARCHITECTURE.md §6.1).
+"""`claudestra trust migrate`: write trust.yaml in the layout this claudestra writes (docs/architecture.md §6.1).
 
 An older trust.yaml is read as it is, but nothing in it changes until the user migrates it, at a terminal;
 claudestra offers to on the first command there after an update. Whether a release still reads an old layout

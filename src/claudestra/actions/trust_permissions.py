@@ -1,5 +1,5 @@
 """`claudestra trust permissions allow|deny|reset`: change who may do what, in trust.yaml's `permissions`
-(DESIGN.md §4). The section holds only what differs from the defaults the actions declare: allowing what a
+(docs/design.md §4). The section holds only what differs from the defaults the actions declare: allowing what a
 default already allows, or denying what it never did, is refused, and undoing an override removes it. The
 user's alone, and never itself changeable."""
 

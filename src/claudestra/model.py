@@ -1,4 +1,4 @@
-"""The model (ARCHITECTURE.md §4): sessions, their runs and homes, and the staffers that name them.
+"""The model (docs/architecture.md §4): sessions, their runs and homes, and the staffers that name them.
 
 Computed from the disk on each command, with nothing stored of its own: Claude Code owns those
 files and changes them underneath any copy.

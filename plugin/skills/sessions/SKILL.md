@@ -5,7 +5,7 @@ description: Use when judging whether a Claude Code session is finished, removin
 
 # Sessions on disk
 
-Whether a session is finished, removing it, settling forks, how Claude Code files sessions, and moving them. What claudestra reads on disk, and relies on, is its `ARCHITECTURE.md` §3, checked by `claudestra doctor`.
+Whether a session is finished, removing it, settling forks, how Claude Code files sessions, and moving them. What claudestra reads on disk, and relies on, is its `docs/architecture.md` §3, checked by `claudestra doctor`.
 
 ## Is a session finished?
 

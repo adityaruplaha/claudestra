@@ -162,7 +162,7 @@ def test_the_hook_refuses_what_names_the_config(home: Home, hook):
 
 def test_the_hook_lets_through_what_only_mentions_it(home: Home, hook):
     repo = home.home / "Documents" / "Tools" / "claudestra"
-    assert hook("Bash", {"command": "grep -rn '.config/claudestra' DESIGN.md"}, cwd=repo) == 0
+    assert hook("Bash", {"command": "grep -rn '.config/claudestra' docs/design.md"}, cwd=repo) == 0
     assert hook("Bash", {"command": "cat .config/claudestra/trust.yaml"}) == 2  # from the home folder, it is the config
     assert hook("Bash", {"command": "cd ~/Documents/Tools/claudestra && uv run pytest"}) == 0
     assert hook("Bash", {"command": "claudestra trust show"}) == 0

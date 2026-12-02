@@ -1,4 +1,4 @@
-"""`claudestra preferences`: the user's preferences, read by anyone and set by the user alone (ARCHITECTURE.md §6.6)."""
+"""`claudestra preferences`: the user's preferences, read by anyone and set by the user alone (docs/architecture.md §6.6)."""
 
 from __future__ import annotations
 

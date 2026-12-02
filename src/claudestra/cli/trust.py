@@ -1,6 +1,6 @@
 """`claudestra trust …`: trust.yaml, changed by command rather than by hand. Every change is the user's, and
 refused in restricted mode, but for those the user delegates to a device scope in trust.yaml's `permissions`
-(DESIGN.md §4), which `trust permissions` changes; `trust show` is for anyone."""
+(docs/design.md §4), which `trust permissions` changes; `trust show` is for anyone."""
 
 from __future__ import annotations
 

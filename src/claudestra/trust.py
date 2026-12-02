@@ -1,4 +1,4 @@
-"""trust.yaml and staff.d/ (ARCHITECTURE.md §6): who may act on which session.
+"""trust.yaml and staff.d/ (docs/architecture.md §6): who may act on which session.
 
 trust.yaml is the user's, written through `claudestra trust`. The staff files in staff.d/ are claudestra's,
 written by `claudestra staff hire` and changed by rename, move, fix-name and describe; a dismissed staffer's waits in
@@ -19,10 +19,10 @@ from .claude_fs import UUID
 from .portable import atomic_write_text, slug
 
 SCOPES = ("device", "folder")
-# trust.yaml's layout version (ARCHITECTURE.md §6.1). An older one is read, and `claudestra trust migrate` brings it
+# trust.yaml's layout version (docs/architecture.md §6.1). An older one is read, and `claudestra trust migrate` brings it
 # up to date at the user's terminal; a newer one is refused, since this claudestra cannot read it.
 VERSION = 2
-# What a tag on a folder or a session refuses (DESIGN.md §5). A session's tags are its own and its folders'.
+# What a tag on a folder or a session refuses (docs/design.md §5). A session's tags are its own and its folders'.
 TAGS = {
     "machine-bound": "never sent or fetched to another machine",
     "folder-bound": "never moved out of its folder, nor to another machine",
@@ -160,7 +160,7 @@ class Trust:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     dismissed: set[str] = field(default_factory=set)  # session IDs with a file in staff-dismissed.d/
-    # What differs from the built-in permission rules: verb -> {"allow": [...], "deny": [...]} (DESIGN.md §4)
+    # What differs from the built-in permission rules: verb -> {"allow": [...], "deny": [...]} (docs/design.md §4)
     permissions: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     session_tags: dict[str, frozenset[str]] = field(default_factory=dict)  # session ID -> its own tags
     version: int = VERSION  # the layout trust.yaml is written in
@@ -237,7 +237,7 @@ class Trust:
         sid: str | None = None,
         protected: list[Protection] | None = None,
     ) -> frozenset[str]:
-        """A session's tags (ARCHITECTURE.md §6.3): its own, and those of every tagged folder it is filed under,
+        """A session's tags (docs/architecture.md §6.3): its own, and those of every tagged folder it is filed under,
         on this machine or, with `protected`, on another."""
         out = set(self.session_tags.get(sid, ())) if sid else set()
         for p in self.protected if protected is None else protected:

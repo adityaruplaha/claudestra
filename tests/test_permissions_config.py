@@ -1,4 +1,4 @@
-"""Who may do what, as the user changes it in trust.yaml's `permissions` (DESIGN.md §4): the section holds
+"""Who may do what, as the user changes it in trust.yaml's `permissions` (docs/design.md §4): the section holds
 only what differs from the defaults, the rules follow it, and what is fixed stays fixed."""
 
 from __future__ import annotations

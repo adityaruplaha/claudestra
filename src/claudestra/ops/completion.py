@@ -1,4 +1,4 @@
-"""Shell completion for `claudestra` and `clost`, installed into the user's own shell (ARCHITECTURE.md §10).
+"""Shell completion for `claudestra` and `clost`, installed into the user's own shell (docs/architecture.md §10).
 
 The script comes from typer, made to cover `clost` too, since click looks for a variable named after the
 command (`_CLOST_COMPLETE`) and the script sets only claudestra's. zsh and bash source it from their startup

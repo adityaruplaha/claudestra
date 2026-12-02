@@ -1,6 +1,6 @@
 """`claudestra trash add`, `restore`, `purge`: remove sessions to a trash and back.
 
-Who may run each is DESIGN.md §4; why a trash refuses what it refuses is ARCHITECTURE.md §9. The trash's
+Who may run each is docs/design.md §4; why a trash refuses what it refuses is docs/architecture.md §9. The trash's
 layout is portable.py's (TRASH, MANIFEST, trash_into), shared with the other machine. Nothing is deleted
 except by purge.
 """

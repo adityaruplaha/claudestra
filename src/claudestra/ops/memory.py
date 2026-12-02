@@ -1,4 +1,4 @@
-"""Copying a project's auto-memory with a session (`--copy-memory`; ARCHITECTURE.md §8, §9).
+"""Copying a project's auto-memory with a session (`--copy-memory`; docs/architecture.md §8, §9).
 
 Claude Code keeps auto-memory per project, in `projects/<slug>/memory/`, not per session, so the sessions
 left behind may still read it: it is copied, never moved, and only what is missing at the destination is

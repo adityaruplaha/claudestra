@@ -158,7 +158,7 @@ def test_checks_on_fixture(home: Home):
 
 def test_subagents_forked_resumed_and_linked(home: Home):
     """Forked subagents open with a fork-context-ref; resumed ones start under an earlier ID; a
-    continued session may read a subagent through a symlink (ARCHITECTURE.md §3)."""
+    continued session may read a subagent through a symlink (docs/architecture.md §3)."""
     w = home.folder("w")
     ta, tb = home.transcript(A, w), home.transcript(B, w)
     rec = lambda sid: json.dumps({"type": "assistant", "isSidechain": True, "sessionId": sid})  # noqa: E731

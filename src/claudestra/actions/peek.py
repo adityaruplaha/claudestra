@@ -1,6 +1,6 @@
 """`claudestra session peek`: the screen of a session running in claudestra's tmux, without attaching, so a
 manager can see a staffer held at a question or a permission prompt. Like `summary`, it is for those above the
-session in the chain of command and its peers (DESIGN.md §3)."""
+session in the chain of command and its peers (docs/design.md §3)."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """Rewriting a moved session's working directories, as if it had always run there.
 
-The rule is in ARCHITECTURE.md §9. Only `cwd` fields change. Transcripts can hold invalid UTF-8 and lone
+The rule is in docs/architecture.md §9. Only `cwd` fields change. Transcripts can hold invalid UTF-8 and lone
 surrogates (cut tool output), so lines are read and written with surrogateescape, and a rewritten record
 is dumped with ASCII escapes, which cannot fail; every other line is written back byte for byte.
 """

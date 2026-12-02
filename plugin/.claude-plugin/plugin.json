@@ -13,7 +13,7 @@
   "repository": "https://github.com/adityaruplaha/claudestra",
   "documentationUrl": "https://github.com/adityaruplaha/claudestra",
   "supportUrl": "https://github.com/adityaruplaha/claudestra/issues",
-  "privacyPolicyUrl": "https://github.com/adityaruplaha/claudestra/blob/main/PRIVACY.md",
+  "privacyPolicyUrl": "https://github.com/adityaruplaha/claudestra/blob/main/docs/privacy.md",
   "icon": "./icon.svg",
   "network": {
     "hosts": ["github.com"]

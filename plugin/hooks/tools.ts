@@ -1,5 +1,5 @@
 // claudestra's commands as tools the model calls, `mcp__claudestra__<name>`, each running the CLI, which
-// stays the one implementation (ARCHITECTURE.md §10): typed arguments, and a tool each that permission rules can
+// stays the one implementation (docs/architecture.md §10): typed arguments, and a tool each that permission rules can
 // allow or deny on its own. The reading tools print the command's JSON. A session reaches anything else,
 // such as starting, stopping or hiring, through the CLI as before.
 //

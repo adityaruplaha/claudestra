@@ -1,5 +1,5 @@
 """`claudestra trust tag add|remove`: tags on a folder, which hold for every session under it, or on one session
-(DESIGN.md §5). The user's; adding them, on its own machine, a device scope's where the user allows it in
+(docs/design.md §5). The user's; adding them, on its own machine, a device scope's where the user allows it in
 trust.yaml's `permissions`. Removing a tag is the user's alone."""
 
 from __future__ import annotations
