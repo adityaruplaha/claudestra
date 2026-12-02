@@ -1,4 +1,4 @@
-"""Update reminders (DESIGN.md §6.6): at the user's terminal, at most once a day, claudestra asks the
+"""Update reminders (ARCHITECTURE.md §6.6): at the user's terminal, at most once a day, claudestra asks the
 repository it was installed from for the newest release tag, and says so when it is newer than the one
 running. It asks the remote uv recorded at install (`uv-receipt.toml` in its own environment), over
 whatever that remote uses, ssh included, and never prompts for a password; an install from a checkout

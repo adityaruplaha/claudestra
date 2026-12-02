@@ -1,4 +1,4 @@
-"""trust.yaml and staff.d/ (DESIGN.md §6): who may act on which session.
+"""trust.yaml and staff.d/ (ARCHITECTURE.md §6): who may act on which session.
 
 trust.yaml is the user's, written through `claudestra trust`. The staff files in staff.d/ are claudestra's,
 written by `claudestra staff hire` and changed by rename, move, fix-name and describe; a dismissed staffer's waits in
@@ -131,7 +131,7 @@ class Trust:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     dismissed: set[str] = field(default_factory=set)  # session IDs with a file in staff-dismissed.d/
-    # What differs from the built-in permission rules: verb -> {"allow": [...], "deny": [...]} (DESIGN.md §6.1)
+    # What differs from the built-in permission rules: verb -> {"allow": [...], "deny": [...]} (DESIGN.md §4)
     permissions: dict[str, dict[str, list[str]]] = field(default_factory=dict)
 
     @property
@@ -197,7 +197,7 @@ class Trust:
     def is_protected(
         self, folder: Path | None = None, slug_name: str | None = None, protected: list[Path] | None = None
     ) -> bool:
-        """Whether a session filed at `folder`, or under `slug_name`, is protected (DESIGN.md §6.3).
+        """Whether a session filed at `folder`, or under `slug_name`, is protected (ARCHITECTURE.md §6.3).
 
         Both tests apply whenever both are given: a folder alone could be named to slip past (a
         `--from` that maps to the same slug as a protected folder), and by slug the test errs towards

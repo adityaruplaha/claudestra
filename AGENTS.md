@@ -1,6 +1,6 @@
 # claudestra: notes for agents working on it
 
-claudestra runs long-lived Claude Code sessions as a machine's staff, on one or more machines, with a chain of command: it keeps track of every session, starts and stops them in tmux, and decides who may manage whom. `DESIGN.md` says how it is built and why.
+claudestra runs long-lived Claude Code sessions as a machine's staff, on one or more machines, with a chain of command: it keeps track of every session, starts and stops them in tmux, and decides who may manage whom. `DESIGN.md` gives its rules and what it does not do, `ARCHITECTURE.md` how it is built, and `USAGE.md` the commands.
 
 ## Working here
 

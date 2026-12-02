@@ -1,4 +1,4 @@
-"""`claudestra install guard`: what keeps sessions out of claudestra's config (DESIGN.md §6.5).
+"""`claudestra install guard`: what keeps sessions out of claudestra's config (ARCHITECTURE.md §6.5).
 
 Two layers, both in the user's own Claude Code settings. **Deny rules** for the Read and Edit tools and the
 shell's common file commands; a rule does not expand variables, so a config folder away from
@@ -39,7 +39,7 @@ DROP_IN = MANAGED / "managed-settings.d" / "claudestra.json"
 # its name, so a command that only mentions it (grepping docs for it, say) runs.
 GUARD_SOURCE = r'''"""Written by `claudestra install guard`, which rewrites it: a Claude Code PreToolUse hook that refuses a
 session's tool call touching claudestra's config folder, the one this file lies in, or an edit of the
-settings that would remove this hook (claudestra's DESIGN.md §6.5). It fails open on input it cannot
+settings that would remove this hook (claudestra's ARCHITECTURE.md §6.5). It fails open on input it cannot
 read, rather than block every call."""
 
 import json

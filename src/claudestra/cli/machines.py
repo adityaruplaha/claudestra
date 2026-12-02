@@ -72,7 +72,7 @@ def send(
     copy_memory: CopyMemory = False,
     dry: Dry = False,
 ) -> None:
-    """Move a stopped session from this machine to HOST. The user confirms by typing its ID (DESIGN.md §6.3)."""
+    """Move a stopped session from this machine to HOST. The user confirms by typing its ID (ARCHITECTURE.md §6.3)."""
     c: Ctx = ctx.obj
     c.act(FS_CHECKS)
     s = SENDABLE.get(session)
@@ -122,7 +122,7 @@ def fetch(
 
 @install_app.command("login-unit")
 def install_unit(ctx: typer.Context, dry: Dry = False, yes: Yes = False) -> None:
-    """Install the login unit, which runs `claudestra autostart` at login (the user only; DESIGN.md §7)."""
+    """Install the login unit, which runs `claudestra autostart` at login (the user only; ARCHITECTURE.md §7)."""
     c: Ctx = ctx.obj
     lines(refusing(lambda: c.install_login_unit().perform(go_ahead(yes, dry))) or [], "green")
 

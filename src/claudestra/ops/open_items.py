@@ -1,6 +1,6 @@
 """Open items, on the files: `open-items.d/<manager's session ID>.yaml` in the config folder, one file per
 manager, written by claudestra on the machine the manager lives on and nowhere else, so that a synced config
-folder never has two machines writing one file (DESIGN.md §6.7). Who may change them is the actions' to
+folder never has two machines writing one file (ARCHITECTURE.md §6.7). Who may change them is the actions' to
 decide (actions/open_items_*.py).
 
 An item is the summary of a piece of open work in a manager's project: a ULID, a title, a short description,

@@ -1,4 +1,4 @@
-"""DESIGN.md's permission tables (§6.1) say what the actions declare: a change to who may do what is
+"""DESIGN.md's permission tables (§4) say what the actions declare: a change to who may do what is
 a change to both, or this fails."""
 
 from __future__ import annotations

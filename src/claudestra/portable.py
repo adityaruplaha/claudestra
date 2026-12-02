@@ -37,7 +37,7 @@ def given_folder(p) -> Path:
     return Path(os.path.normpath(Path(p).expanduser().absolute()))
 
 
-LONG_SLUG = 200  # past this, Claude Code truncates a slug and appends a hash of the path (DESIGN.md §3)
+LONG_SLUG = 200  # past this, Claude Code truncates a slug and appends a hash of the path (ARCHITECTURE.md §3)
 
 
 def slug_problem(folder):

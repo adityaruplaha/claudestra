@@ -1,4 +1,4 @@
-"""Actions: a subject, a verb and an object (DESIGN.md §5).
+"""Actions: a subject, a verb and an object (ARCHITECTURE.md §5).
 
 The subject is who is calling, as the context identifies it from the process chain; an action never
 takes one as an argument. The verb is the action's class. The object is what it acts on: a session,

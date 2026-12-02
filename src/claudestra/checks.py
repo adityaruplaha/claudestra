@@ -1,4 +1,4 @@
-"""`claudestra doctor`: each fact in DESIGN.md §3 that claudestra relies on, checked on this machine.
+"""`claudestra doctor`: each fact in ARCHITECTURE.md §3 that claudestra relies on, checked on this machine.
 
 Every check returns pass, warn, fail, or n/a (nothing on this machine to check it against). A new Claude
 Code version that changes a fact shows up here as a failure before an operation acts on it, and a
@@ -156,7 +156,7 @@ def check_versions(fs: ClaudeFS, deep: bool) -> Result:
 
 def check_env_session(fs: ClaudeFS, deep: bool) -> Result:
     """CLAUDE_CODE_SESSION_ID in a session's children names that session, as the docs say. A warning, since
-    claudestra identifies its caller from the process chain, never from this variable (DESIGN.md §6.4)."""
+    claudestra identifies its caller from the process chain, never from this variable (ARCHITECTURE.md §6.4)."""
     env = os.environ.get("CLAUDE_CODE_SESSION_ID")
     pid = os.getppid()
     while pid > 1:
@@ -300,14 +300,14 @@ def check_login_unit(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -
 
 
 def check_guard(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -> Result:
-    """Claude Code's settings keep sessions out of claudestra's config: the deny rules and the hook (DESIGN.md §6.5)."""
+    """Claude Code's settings keep sessions out of claudestra's config: the deny rules and the hook (ARCHITECTURE.md §6.5)."""
     if missing := guard.missing(fs, trust.config):
         return Result("guard", FAIL, f"missing: {'; '.join(missing)}; run `claudestra install guard`")
     return Result("guard", PASS, "sessions are kept out of the config folder")
 
 
 def check_remote_control(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -> Result:
-    """Every session here starts with Remote Control, which claudestra requires (DESIGN.md §7.1): on in the
+    """Every session here starts with Remote Control, which claudestra requires (ARCHITECTURE.md §7.1): on in the
     user's or managed settings, and off in no staffer's folder on this machine."""
     folders = [sf.folder for sf in trust.staff if sf.folder is not None]
     if why := remote_control.problems(fs, folders):

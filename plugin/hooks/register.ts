@@ -1,6 +1,6 @@
 // claudestra's plugin: when a session starts, check that the claudestra CLI this plugin pins is installed,
 // and say how to install it if not, or install it when the user has turned on `auto_install`; then put
-// claudestra's guard and shell completion in place (DESIGN.md §6.5, §10), and remind the user to run
+// claudestra's guard and shell completion in place (ARCHITECTURE.md §6.5, §10), and remind the user to run
 // `claudestra setup` until they have chosen their preferences. The guard is the CLI's own, a PreToolUse hook and deny
 // rules in the user's settings, so it holds whether or not this plugin is enabled; the plugin puts it
 // back at every session's start once the pinned claudestra is installed, and offers no way to leave it out.

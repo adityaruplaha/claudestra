@@ -2,7 +2,7 @@
 refusals, and a journal that undoes a half-finished operation.
 
 Every mutating command takes the lock, refuses rather than guesses, has a dry run, and logs what it
-did (DESIGN.md §5). claudestra's own state is its log, its lock and the backups of what it rewrites.
+did (ARCHITECTURE.md §5). claudestra's own state is its log, its lock and the backups of what it rewrites.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def stores(fs: ClaudeFS, s: SessionRecord, secondary_ids: frozenset[str] | set[s
     """The transcript(s), every <id>/ folder (a split session has one under another slug), the set-aside
     copies, and the entries in the keyed stores under the session's ID or a secondary one.
 
-    The background job's folder is left out: it belongs to Claude Code's supervisor (DESIGN.md §8).
+    The background job's folder is left out: it belongs to Claude Code's supervisor (ARCHITECTURE.md §8).
     """
     out = Stores(s.session_id)
     sid = s.session_id

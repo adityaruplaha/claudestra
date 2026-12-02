@@ -309,7 +309,7 @@ def doctor(
     ] = False,
     as_json: AsJson = False,
 ) -> None:
-    """Check on this machine every fact about Claude Code's files that claudestra relies on (DESIGN.md §3)."""
+    """Check on this machine every fact about Claude Code's files that claudestra relies on (ARCHITECTURE.md §3)."""
     results = refusing(Doctor(names, deep).perform)
     if as_json:
         print(json.dumps([{"name": r.name, "status": r.status, "detail": r.detail} for r in results], indent=2))

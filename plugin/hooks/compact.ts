@@ -1,5 +1,5 @@
 // What the plugin does about compaction, so that a staffer's records are current when its conversation is
-// compacted and a busy staffer's context stays small (DESIGN.md §6.8). For a staffer:
+// compacted and a busy staffer's context stays small (ARCHITECTURE.md §6.8). For a staffer:
 // - a /compact typed into it waits for one turn, in which it brings its open items and its state file, if it
 //   has one, up to date; the plugin compacts it as soon as that turn ends;
 // - a /compact under SMALL tokens is refused once, since compacting that early saves little and pays to

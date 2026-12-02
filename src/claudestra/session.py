@@ -1,4 +1,4 @@
-"""A session, by its ID, and a staffer, a session on the staff (DESIGN.md §4).
+"""A session, by its ID, and a staffer, a session on the staff (ARCHITECTURE.md §4).
 
 The ID is all either holds, since it is the only thing about a session that never changes. Everything
 else is read from the context's model when asked, so a session read before the lock is read afresh

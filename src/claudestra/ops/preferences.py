@@ -1,4 +1,4 @@
-"""The user's preferences (DESIGN.md §6.6): `preferences.yaml` in the config folder, kept in step between
+"""The user's preferences (ARCHITECTURE.md §6.6): `preferences.yaml` in the config folder, kept in step between
 machines with the rest of it. `claudestra setup` asks each one; sessions read them with `claudestra
 preferences`, since the config folder is closed to them. "ask" leaves the choice to the user each time.
 """

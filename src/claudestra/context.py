@@ -1,4 +1,4 @@
-"""The context: one per process, holding what every action reads (DESIGN.md §4).
+"""The context: one per process, holding what every action reads (ARCHITECTURE.md §4).
 
 Claude Code's files, this machine, the trust config, and the subject: who is calling, as the process
 chain shows it. Everything else reaches it through `Context.current()`, so nothing passes these
@@ -98,7 +98,7 @@ class Context:
 
     @property
     def subject(self) -> Caller:
-        """Who is calling, from the process chain, never from an argument (DESIGN.md §6.4)."""
+        """Who is calling, from the process chain, never from an argument (ARCHITECTURE.md §6.4)."""
         if self._subject is None:
             self._subject = identify(self.fs, self.machine.hostname, self.trust, start_pid=self._start_pid)
         return self._subject

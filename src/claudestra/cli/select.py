@@ -1,4 +1,4 @@
-"""What a command acts on, selected one way everywhere (DESIGN.md §10).
+"""What a command acts on, selected one way everywhere (ARCHITECTURE.md §10).
 
 A selector is declared once for a kind of argument, with what the command allows (`Sessions(staff=False,
 running=False)`, `Staffers(scoped=True)`), and gives three things from those same restrictions, so they

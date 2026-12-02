@@ -1,9 +1,9 @@
-"""`claudestra machine send` and `claudestra machine fetch`: move a stopped session between the machines (DESIGN.md §8).
+"""`claudestra machine send` and `claudestra machine fetch`: move a stopped session between the machines (ARCHITECTURE.md §8).
 
 The session's stores are staged, their cwd fields rewritten for the destination, copied with
 checksums verified on both sides, and only then removed from the source into its trash, so the
 session has one home again. A failure part way takes back whatever arrived, on either side. Which
-machine may connect to which is DESIGN.md §8; protection and the typed yes for leaving a
+machine may connect to which is ARCHITECTURE.md §8; protection and the typed yes for leaving a
 laptop are §6.3.
 """
 
@@ -76,7 +76,7 @@ class SSHTransport(Transport):
     def __init__(self, conf: MachineConf):
         if not conf.ssh:
             raise Refused(
-                f"trust.yaml gives {conf.hostname} no ssh address, so it accepts no connections (DESIGN.md §8)"
+                f"trust.yaml gives {conf.hostname} no ssh address, so it accepts no connections (ARCHITECTURE.md §8)"
             )
         self.hostname, self.home, self.target = conf.hostname, conf.home, conf.ssh
 
@@ -188,7 +188,7 @@ def _check_remote(probe: dict, t: Transport, machines: dict[str, MachineConf]) -
 def _check_reachable(t: Transport, machines: dict[str, MachineConf]) -> None:
     far = machines.get(t.hostname.lower())
     if far is None or not far.ssh:
-        raise Refused(f"{t.hostname} accepts no connections (DESIGN.md §8); run this on {t.hostname} instead")
+        raise Refused(f"{t.hostname} accepts no connections (ARCHITECTURE.md §8); run this on {t.hostname} instead")
 
 
 def _rewrite_staged(staging: Path, rels, sid: str, mapped: Callable[[str], str | None]) -> dict[str, int]:
@@ -224,7 +224,7 @@ def send(
         raise Refused(f"the folder {s.homes[0]} stands for is not known; give it with --from")
     if trust.is_protected(src, s.homes[0]):
         raise Refused(
-            f"{s.session_id} is in a protected folder on {host}, and protection stops it moving out (DESIGN.md §6.3)"
+            f"{s.session_id} is in a protected folder on {host}, and protection stops it moving out (ARCHITECTURE.md §6.3)"
         )
     dest_raw = dest_folder or (
         next((v for h, v in s.staff_file.folders.items() if h.lower() == t.hostname.lower()), None)
@@ -390,7 +390,7 @@ def fetch(
         raise Refused(f"the folder {homes[0]} stands for on {t.hostname} is not known; give it with --from")
     if trust.is_protected(Path(src), homes[0], trust.protected_for(t.hostname, t.home)):
         raise Refused(
-            f"{sid} is in a protected folder on {t.hostname}, and protection stops it moving out (DESIGN.md §6.3)"
+            f"{sid} is in a protected folder on {t.hostname}, and protection stops it moving out (ARCHITECTURE.md §6.3)"
         )
     dest = dest_folder or (expand(folder_for[host.lower()], fs.home) if host.lower() in folder_for else None)
     if dest is None or not dest.is_dir():

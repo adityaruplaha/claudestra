@@ -1,4 +1,4 @@
-"""How permission is worked out (DESIGN.md §6.1). Each action declares who may take it, in its own file: its
+"""How permission is worked out (DESIGN.md §4, ARCHITECTURE.md §6.1). Each action declares who may take it, in its own file: its
 `who`, one rule: `Relations` (the subject's relations to the session it acts on), `ToFolder` (for
 hiring), `Kinds` (the subject kinds, for an action on anything else) or `Anyone`. This module says what
 the relations are, works one out (`relation`, from the same code that says who a staffer answers to,
@@ -6,7 +6,7 @@ the relations are, works one out (`relation`, from the same code that says who a
 whoever the subject is taken to be, since a Claude session may be driving the terminal. `matrix()`
 collects every action's rule, for `claudestra permissions`.
 
-A rule is the default. The user may change it in trust.yaml's `permissions` section (§6.1), which holds only
+A rule is the default. The user may change it in trust.yaml's `permissions` section (DESIGN.md §4), which holds only
 what differs from the defaults: relations or kinds a verb allows besides its default, and ones it does not.
 Each rule says what may be added to it (`grantable`); the user is never taken away, a session never acts on
 itself, and nothing grants what restricted mode refuses.

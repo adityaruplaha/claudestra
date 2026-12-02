@@ -1,6 +1,6 @@
 """Read-only readers of Claude Code's files under ~/.claude, the only module that knows their format.
 
-The format is Claude Code's own and unversioned (DESIGN.md §3), so everything here reads defensively:
+The format is Claude Code's own and unversioned (ARCHITECTURE.md §3), so everything here reads defensively:
 a missing field is None, an unreadable line or file is skipped, and what is not recognised is
 collected for `doctor` rather than raised. Nothing here writes. The jobs both machines do on these
 files (slugs, redirects, liveness) are in portable.py.
@@ -23,7 +23,7 @@ from .portable import ALIASES, read_json
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 # The Claude Code versions whose files this module has been checked against.
 KNOWN_VERSIONS = ("2.1.295", "2.1.296", "2.1.300", "2.1.301", "2.1.302")
-# Record types seen in transcripts (DESIGN.md §3); anything else is reported by `doctor`.
+# Record types seen in transcripts (ARCHITECTURE.md §3); anything else is reported by `doctor`.
 KNOWN_RECORD_TYPES = frozenset(
     {
         "user",
@@ -56,7 +56,7 @@ KNOWN_RECORD_TYPES = frozenset(
 )
 # The records that carry a conversation's messages, and so `sessionId` and `isSidechain`.
 MESSAGE_TYPES = frozenset({"user", "assistant", "attachment"})
-# Folders under ~/.claude holding one entry per session ID (DESIGN.md §3). A move or trash carries
+# Folders under ~/.claude holding one entry per session ID (ARCHITECTURE.md §3). A move or trash carries
 # every one that exists.
 KEYED_STORES = ("file-history", "session-env", "uploads", "dev-mods", "image-cache")
 # Copies Claude Code sets aside beside a transcript; not shown in the picker.
@@ -159,7 +159,7 @@ class ClaudeFS:
         return portable.filed_slug(self.projects, folder)
 
     def redirects(self) -> list[tuple[str, str]]:
-        """(slug, target) for each project folder holding a `.session-aliases` redirect (DESIGN.md §3)."""
+        """(slug, target) for each project folder holding a `.session-aliases` redirect (ARCHITECTURE.md §3)."""
         out = []
         for f in sorted(self.projects.glob(f"*/{ALIASES}")) if self.projects.is_dir() else []:
             try:
@@ -309,7 +309,7 @@ class ClaudeFS:
         return out
 
     def links(self) -> list[tuple[Path, str, bool]]:
-        """(link, its target as written, whether it dangles) for every symlink in the session stores (DESIGN.md §3)."""
+        """(link, its target as written, whether it dangles) for every symlink in the session stores (ARCHITECTURE.md §3)."""
         out = []
         for base in (self.projects, *(self.root / s for s in KEYED_STORES)):
             for dirpath, dirnames, filenames in os.walk(base) if base.is_dir() else []:

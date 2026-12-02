@@ -1,4 +1,4 @@
-"""Runners start and stop sessions (DESIGN.md §7). The names here are the ones other modules need
+"""Runners start and stop sessions (ARCHITECTURE.md §7). The names here are the ones other modules need
 without importing a runner and its dependencies."""
 
 from __future__ import annotations

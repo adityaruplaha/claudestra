@@ -1,4 +1,4 @@
-"""`claudestra install login-unit`: the login unit (DESIGN.md §7).
+"""`claudestra install login-unit`: the login unit (ARCHITECTURE.md §7).
 
 The unit records the exact paths of claudestra and claude found when it is installed, since the systemd
 user manager's PATH need not hold either; when claude moves, the unit is reinstalled.

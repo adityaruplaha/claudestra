@@ -1,6 +1,6 @@
 """`claudestra machine send`: move a stopped session from this machine to another (ops/transfer.py). The user's alone,
 and the user confirms by typing the session's full ID, since what a transcript read is not visible from its
-folder (DESIGN.md §6.3)."""
+folder (ARCHITECTURE.md §6.3)."""
 
 from __future__ import annotations
 

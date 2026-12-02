@@ -1,4 +1,4 @@
-"""The context, sessions and the reading actions (DESIGN.md §4, §5)."""
+"""The context, sessions and the reading actions (ARCHITECTURE.md §4, §5)."""
 
 from __future__ import annotations
 

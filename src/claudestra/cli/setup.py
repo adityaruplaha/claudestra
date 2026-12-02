@@ -3,7 +3,7 @@
 It takes each step only where it is not done yet, shows its plan and asks before it acts: this machine
 in trust.yaml, the guard, Remote Control, a device-scope manager that starts at login, the login unit,
 shell completion, and the user's preferences. Each step is an action of its own, authorized as itself,
-so it can do nothing a user could not do with the commands one by one (DESIGN.md §6.6).
+so it can do nothing a user could not do with the commands one by one (ARCHITECTURE.md §6.6).
 """
 
 from __future__ import annotations

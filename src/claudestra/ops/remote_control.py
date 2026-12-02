@@ -1,4 +1,4 @@
-"""Remote Control for every session, which claudestra requires (DESIGN.md §7.1).
+"""Remote Control for every session, which claudestra requires (ARCHITECTURE.md §7.1).
 
 Claude Code reads `remoteControlAtStartup` as tested against 2.1.300: `false` in a folder's own settings
 (`.claude/settings.json` or `settings.local.json`) turns it off there, whatever else says; otherwise the first
