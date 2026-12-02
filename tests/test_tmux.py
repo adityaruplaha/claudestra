@@ -10,10 +10,11 @@ from pathlib import Path
 import pytest
 
 from claudestra.caller import Caller, Refused
+from claudestra.cli import app
 from claudestra.context import Context
 from claudestra.runners import tmux as runner
 
-from conftest import HERE, HUMAN, A, B, Home
+from conftest import HERE, HUMAN, A, B, Home, run
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
 
@@ -139,5 +140,39 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
         with pytest.raises(Refused, match="only 40000 tokens"):
             Session(A).compact("", "", timeout=10, socket=socket).perform()
         th.join()
+    finally:
+        t.server.cmd("kill-server")
+
+
+@pytest.mark.parametrize(("choice", "compacted"), [("always", True), ("never", False), (None, False)])
+def test_stop_compacts_a_running_staffer_first_as_the_user_prefers(
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him, choice, compacted
+):
+    """`compact-before-stop`: always compacts a running staffer before `session stop` stops it, never does
+    not, and off a terminal an unchosen preference does not either, since asking is then the session's."""
+    from claudestra.actions import session_compact as compact_action
+    from claudestra.actions import session_wait as wait
+    from claudestra.ops import compact as compact_ops
+    from claudestra.ops import preferences
+    from claudestra.session import Session
+
+    tr = home.transcript(A, home.folder("w"))
+    home.staff_file(A, "one", {HERE: "~/w"})
+    fake, sessions = _compacting_claude(home, tmp_path, tr)
+    monkeypatch.setattr(wait, "POLL", 0.1)
+    monkeypatch.setattr(compact_action, "ANSWER_WAIT", 1.0)
+    if choice:
+        preferences.save(home.config, "compact-before-stop", choice)
+    socket = f"camtest-{uuid.uuid4().hex[:8]}"
+    t = runner.Tmux(socket)
+    try:
+        Context.for_test(home.home, home.config, HUMAN)
+        Session(A).start(str(fake), socket).perform()
+        wait.Wait("it to come up", lambda: compact_ops.status(Context.current().fs, A) == "idle", 10).run()
+        r = run(app, [*home.cli_args(), "session", "stop", "one", "-y", "--socket", socket])
+        assert r.exit_code == 0, r.output
+        assert ("compact_boundary" in tr.read_text()) is compacted
+        assert (f"compacted {A}" in r.output) is compacted and "stopped" in r.output
+        assert t.window(A) is None and not list(sessions.glob("*.json"))
     finally:
         t.server.cmd("kill-server")
