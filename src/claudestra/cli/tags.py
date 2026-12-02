@@ -49,8 +49,9 @@ def _list() -> Shown:
     return listing.Listing(
         [
             listing.Column("", lambda r: listing.dim(r[0])),
+            listing.Column("session", lambda r: listing.short_id(r[1]) if r[0] == "session" else ""),
             listing.Column("folder or name", lambda r: listing.name(r[1] if r[0] == "folder" else r[2])),
-            listing.Column("machine or session", lambda r: r[2] if r[0] == "folder" else listing.short_id(r[1])),
+            listing.Column("machine", lambda r: r[2] if r[0] == "folder" else ""),
             listing.Column("tags", lambda r: listing.tag_set(r[3])),
         ],
         lambda r: {"kind": r[0], r[0]: r[1], "machine" if r[0] == "folder" else "name": r[2], "tags": sorted(r[3])},
