@@ -9,9 +9,10 @@ import json
 import os
 import shutil
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import questionary
 import typer
@@ -149,6 +150,44 @@ def go_ahead(yes: bool, dry: bool, show=None, prompt: str = "Go ahead?"):
         return True
 
     return decide
+
+
+def each(actions: list[tuple[str, Callable[[], Any]]], yes: bool, dry: bool, prompt: str, done: str) -> None:
+    """The same action on several things, each an action of its own (docs/design.md §2): every plan is shown
+    first, with the refusals; one question covers the rest; then each runs, and one that is refused, or fails,
+    is reported without stopping the others, and each that ran is reported as `done`. Exits 1 if any was refused.
+    `actions` are (label, a factory for the action): a fresh one to plan and another to run, since a plan is checked
+    again inside the lock."""
+
+    def show(plan: list[str]) -> bool:
+        for line in plan:
+            out.print(outcome(line))
+        return False
+
+    def refused_(label: str, e: Refused) -> None:
+        err.print(Text(f"refused   {label}: {e}", style="bold red"))
+
+    failed, ready = False, []
+    for label, make in actions:
+        try:
+            make().perform(show)
+            ready.append((label, make))
+        except Refused as e:
+            refused_(label, e)
+            failed = True
+    if dry or not ready:
+        if dry:
+            out.print(Text("dry run; nothing changed", style="dim"))
+        raise typer.Exit(1 if failed else 0)
+    confirmed(yes, dry, prompt.format(", ".join(label for label, _ in ready)))
+    for label, make in ready:
+        try:
+            make().perform()
+            out.print(Text(f"{done:<9} {label}", style="green"))
+        except Refused as e:
+            refused_(label, e)
+            failed = True
+    raise typer.Exit(1 if failed else 0)
 
 
 # --- options several commands take -----------------------------------------------------------------------

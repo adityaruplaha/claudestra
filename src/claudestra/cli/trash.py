@@ -9,7 +9,6 @@ from typing import Annotated
 import typer
 from rich.text import Text
 
-from ..actions.base import Transaction
 from ..ops import trash as trash_ops
 from . import listing, select
 from .base import FS_CHECKS, Ctx, refusing, trash_app
@@ -17,6 +16,7 @@ from .ui import (
     AsJson,
     Dry,
     Yes,
+    each,
     go_ahead,
     lines,
     out,
@@ -65,11 +65,13 @@ def trash(
     c: Ctx = ctx.obj
     c.act(FS_CHECKS)
     picked = TRASHABLE.get(sessions)
-    # All or nothing: one plan and one question, and a refusal for any of them trashes none.
-    steps = [s.trash(recent_minutes) for s in picked]
-    refusing(lambda: (Transaction(steps) if len(steps) > 1 else steps[0]).perform(go_ahead(yes, dry)))
-    if not dry:
-        out.print(Text("trashed; `claudestra trash restore` puts them back", style="green"))
+    each(
+        [(c.name_of(s.id) or s.id, lambda s=s: s.trash(recent_minutes)) for s in picked],
+        yes,
+        dry,
+        "Trash {}? `claudestra trash restore` puts each back.",
+        "trashed",
+    )
 
 
 @trash_app.command()
@@ -117,6 +119,14 @@ def purge(
     choice = trash_ops.Choice(tuple(entries or ()), older_than, moved, tuple(moved_to or ()))
     if not choice.names and not choice.filtered:
         choice.names = tuple(PURGEABLE.get(None))
+    if choice.names and not choice.filtered:  # each entry named is purged on its own
+        each(
+            [(n, lambda n=n: c.purge(trash_ops.Choice((n,)))) for n in choice.names],
+            yes,
+            dry,
+            "Delete {} for good?",
+            "deleted",
+        )
     action = c.purge(choice)
     done = refusing(
         lambda: action.perform(lambda plan: bool(plan) and go_ahead(yes, dry, prompt="Delete these for good?")(plan))

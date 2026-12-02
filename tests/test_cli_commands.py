@@ -95,6 +95,20 @@ def test_purge_named_entries_or_moved_copies_and_tick_them_at_a_terminal(home: H
     assert r.exit_code == 0 and not made[0].exists()
 
 
+def test_trash_and_purge_take_each_thing_on_its_own(home: Home, as_him):
+    """Given several things, trash add and a named purge do each that may be done and report the rest, as
+    one action on each (docs/design.md §2)."""
+    aged(home.transcript(A, home.folder("w")))
+    kept = aged(home.transcript(B, home.folder("w")))
+    home.staff_file(B, "two", {HERE: "~/w"})  # a staffer, so not to be trashed
+    r = run(app, [*home.cli_args(), "trash", "add", A, B, "--recent-minutes", "0", "-y"])
+    assert r.exit_code == 1 and "refused" in r.output and "trashed" in r.output
+    [(entry, _)] = trash_ops.entries(home.setup()[0])
+    assert A in entry.name and kept.exists()
+    r = run(app, [*home.cli_args(), "trash", "purge", entry.name, "no-such-entry", "-y"])
+    assert r.exit_code == 1 and "deleted" in r.output and not entry.exists()
+
+
 def test_start_stop_compact_and_type_plans(home: Home, as_him):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
