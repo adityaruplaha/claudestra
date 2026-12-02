@@ -11,15 +11,13 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.text import Text
 
 from ..actions.tags import Tags
-from ..caller import Refused
 from ..context import Context
 from ..trust import TAGS, tilde
 from . import listing, select
 from .base import app, refusing
-from .ui import AsJson, Dry, Yes, err, go_ahead, interactive
+from .ui import AsJson, Dry, Yes, each, go_ahead, interactive
 
 TARGETS = select.Taggable(many=True)
 TICK = select.OneOf(TAGS, "a tag", "Its tags:", many=True)
@@ -105,11 +103,10 @@ def tags(
         wanted = _tags(set_) if set_ is not None else frozenset(TICK.where(checked=now, none=True).get())
         refusing(lambda: Tags(picked[0], wanted - now, now - wanted, machine).perform(go_ahead(yes, dry)))
         return
-    failed = False
-    for target in picked:  # the same change to each, each on its own
-        try:
-            Tags(target, _tags(add), _tags(remove), machine).perform(go_ahead(yes, dry))
-        except Refused as e:
-            err.print(Text(f"refused   {target}: {e}", style="bold red"))
-            failed = True
-    raise typer.Exit(1 if failed else 0)
+    each(
+        [(str(t), lambda t=t: Tags(t, _tags(add), _tags(remove), machine)) for t in picked],
+        yes,
+        dry,
+        "Change the tags of {}?",
+        "tagged",
+    )
