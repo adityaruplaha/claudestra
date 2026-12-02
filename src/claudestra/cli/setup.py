@@ -104,11 +104,7 @@ def setup(ctx: typer.Context) -> None:
     if _step(f"shell completion ({shell or 'unknown shell'})", done):
         _do(c.install_completion(shell), dry)
 
-    for key, pref in prefs.PREFERENCES.items():
-        chosen = prefs.load(c.trust.config)  # afresh, since an answer above may make this one moot
-        if pref.moot and chosen.get(pref.moot[0]) == pref.moot[1]:
-            continue
-        value = chosen[key]
+    for key, value in prefs.load(c.trust.config).items():
         if _step(
             f"preference: {key}", f"{value} ({prefs.PREFERENCES[key].means(value)})" if value is not None else None
         ):

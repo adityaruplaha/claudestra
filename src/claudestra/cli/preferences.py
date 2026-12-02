@@ -42,7 +42,11 @@ def list_() -> Shown:
     return Shown(
         {k: {"value": v, "means": means[k]} for k, v in shown.items()},
         [
-            Text.assemble((f"{k}: ", "bold"), ("-" if v is None else str(v), ""), (f"  ({means[k]})", "dim"))
+            Text.assemble(
+                (f"{k}: ", "bold"),
+                ("-" if v is None else str(v), ""),
+                ("" if means[k] == v else f"  ({means[k]})", "dim"),  # free text means itself
+            )
             for k, v in shown.items()
         ],
     )

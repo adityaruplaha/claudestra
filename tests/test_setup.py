@@ -26,7 +26,12 @@ def terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setattr(guard, "MANAGED", tmp_path / "etc")
     monkeypatch.setenv("SHELL", "/bin/zsh")
     monkeypatch.setattr(unit.shutil, "which", lambda name: f"/opt/bin/{name}")
-    answers: dict[str, object] = {"confirm": True, "text": "", "select": None}
+    # Enter at every text question, but the free-text preference, which a person types an answer to.
+    answers: dict[str, object] = {
+        "confirm": True,
+        "text": lambda message: "each manager keeps one" if "state file" in message else "",
+        "select": None,
+    }
     asked: list[str] = []
 
     def ask(kind):
@@ -77,9 +82,7 @@ def test_setup_walks_every_step_and_installs_into_the_fixture(home: Home, as_him
     assert not guard.missing(Context.current().fs, home.config)
     assert unit.unit_path().is_file() and ["systemctl", "--user", "enable", unit.UNIT] in no_real_login_unit.ran
     assert completion.installed("zsh", home.home) and (home.home / ".zshrc").is_file()
-    chosen = prefs.load(home.config)  # every one chosen but where state files go, moot once there are none
-    assert chosen["state-files"] == "none" and chosen["state-files-at"] is None
-    assert all(v is not None for k, v in chosen.items() if k != "state-files-at")
+    assert all(v is not None for v in prefs.load(home.config).values())
     assert "setup has done what it can" in r.output
     # Run again, everything is done and nothing is asked but whether to go on.
     terminal["asked"].clear()
@@ -130,7 +133,8 @@ def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_h
     (home.config / "trust.yaml").unlink()
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
-    terminal["text"] = lambda message: "u@here" if "ssh" in message else ""
+    typed = terminal["text"]
+    terminal["text"] = lambda message: "u@here" if "ssh" in message else typed(message)
     terminal["select"] = lambda message: A if message.startswith("Which session manages") else None
     r = run(app, [*home.cli_args(), "setup"])
     assert r.exit_code == 0, r.output

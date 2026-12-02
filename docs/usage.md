@@ -151,8 +151,7 @@ Tags limit what can be done to particular sessions; design.md §5 lists them and
 | `device-scopes-machine-bound` | `yes` (the default): a device scope is never moved to another machine or given a folder on one. `no`: allowed, with a warning. |
 | `update-reminders` | `yes` (the default) or `no`: a reminder at your terminal, at most once a day, when a newer release is out. |
 | `when-away` | While you are away, a session that meets a decision only you can make either stops and waits (`wait`), or holds only what depends on you, writes the decision down where you will look, and carries on with the rest (`continue`). Unset means sessions ask. |
-| `state-files` | Whether a manager keeps a state file besides its open items: `none`, one per manager (`per-manager`), or a folder per project with one file per staffer (`per-staffer`). Unset means sessions ask. |
-| `state-files-at` | Where state files are kept and how each is named, in the user's own words. Unset means outside the project, where the manager chooses. |
+| `state-files` | Who keeps a state file besides the open items, in what form, where, and how each is named, in the user's own words. Unset means no one: a manager's open items are its record. |
 | `compact-before-stop` | Whether `session stop` and `restart` compact a running staffer first: `always`, `never`, or `ask`. Unset means `ask`, at your terminal. |
 | `compact-at` | Past how many tokens of context the plugin compacts a busy staffer, between its turns; 300K until you choose, and 0 turns it off. |
 
