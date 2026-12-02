@@ -8,8 +8,11 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 
 - Any argument that names a session, staffer, trash entry, machine, folder, or choice can be given on the command line. At a terminal you can leave it out and pick from a list. Without a terminal, as when a session runs claudestra, you must give it.
 - A session can be named by its full ID, an ID prefix of 8 or more characters, a Remote Control ID, a background job's short ID, its title, or, for a staffer, its name on the staff.
+- Commands are grouped by what they act on: `session`, `staff`, `tags`, `open-items`, `trash`, `machine`, `permissions`, `preferences`, and `config`. Commands about claudestra itself, the machine as a whole, or the caller, such as `setup`, `doctor`, and `whoami`, are not in a group.
 - Every command that changes something prints its plan first and asks for confirmation. `--dry-run` (`-n`) stops after the plan, and `--yes` (`-y`) skips the question. A session is never asked, so it must pass `--yes`.
-- Every reading command takes `--json`.
+- `--json` prints JSON, errors included. Every reading command has a JSON form; a command without one refuses `--json`.
+- `--json`, `--yes`, and `--dry-run` can go before the command or after it: `clost --json session list` and `clost session list --json` are the same.
+- A command given several sessions or entries treats each as a separate action: it shows every plan, asks once, does the ones it may, and reports the rest. A change to one thing, such as `tags --set`, happens in full or not at all.
 - A bare group, such as `clost session`, shows its help. Bare `clost` at a terminal opens a menu of every command.
 - When a session runs claudestra, it runs in restricted mode and prints a line saying so on stderr. Commands reserved for you are refused.
 
@@ -17,26 +20,27 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 
 | Command | Shows |
 | :--- | :--- |
-| `clost show SESSION` | One session in full: its names, staff file, scope, folder, state, runs, and jobs. |
-| `clost summary SESSION` | Whether a session is finished: the prompts you typed, a count of messages other sessions relayed, its subagents and compactions, and its last reply. A session can read only the sessions below it and its peers (design.md §3). |
+| `clost session show SESSION` | One session in full: its names, staff file, scope, folder, state, runs, and jobs. |
+| `clost session summary SESSION` | Whether a session is finished: the prompts you typed, a count of messages other sessions relayed, its subagents and compactions, and its last reply. A session can read only the sessions below it and its peers (design.md §3). |
 | `clost whoami` | Who claudestra takes you to be, your scope, your manager, and what you may do. |
-| `clost permissions` | The rule for every action that changes something, with your `trust.yaml` changes marked `*`. |
+| `clost permissions list` | The rule for every action that changes something, with your `trust.yaml` changes marked `*`. |
 | `clost doctor` | Checks every fact about Claude Code's files that claudestra relies on, and its own setup. |
 | `clost audit` | What needs attention: forks, subagent copies, links, orphans, stale state, and staffers whose conversation is gone. `--fix` fixes what is safe to fix. |
-| `clost check` | `trust.yaml` and the staff files, checked against this machine. |
+| `clost config check` | `trust.yaml`, the staff files, and `preferences.yaml`, checked against this machine. |
+| `clost config show` | `trust.yaml` as claudestra reads it, with each session's current name. |
 | `clost log [SESSION]` | What claudestra has done on this machine: who did what to which session, and when. |
 
 `doctor` warns "unchecked versions" after most Claude Code updates. This is expected and usually harmless, because any check that matters fails on its own if a fact claudestra relies on changes.
 
 ## Sessions
 
-`clost session list` (also `ls`) shows every session on this machine, staffers first, with its state, folder, and last activity.
+`clost session list` shows every session on this machine, staffers first, with its state, folder, and last activity.
 
-**Starting and stopping.** `start`, `stop`, and `restart` run sessions in claudestra's own tmux session, with Remote Control on. With several sessions, each plan is shown before a single question. `stop` refuses a session in the middle of a turn unless you pass `--force`. A session you started yourself, outside claudestra's tmux, is listed but never stopped.
+**Starting and stopping.** `start`, `stop`, and `restart` run sessions in claudestra's own tmux session, with Remote Control on. With several sessions, each plan is shown before a single question. `stop` refuses a session in the middle of a turn unless you pass `--force`. A session you started yourself, outside claudestra's tmux, is listed but never stopped. Your `compact-before-stop` preference decides whether `stop` and `restart` compact a running staffer first.
 
 **Watching a session.**
 
-- `peek SESSION` prints the end of a running session's screen without attaching, which is useful to see whether it is waiting on a question or a permission prompt. Like `summary`, it is for those above the session and its peers.
+- `peek SESSION` prints the end of a running session's screen without attaching, which is useful to see whether it is waiting on a question or a permission prompt. Like `session summary`, it is for those above the session and its peers.
 - `wait SESSIONS` waits until the sessions are idle or stopped, for example after briefing a staffer.
 - `attach [SESSION]` (you only) opens claudestra's tmux at that session's window, or the whole tmux session if none is given. Press Ctrl-b d to detach. Attaching does not move anyone else who is attached.
 
@@ -61,12 +65,12 @@ For staffers, the plugin also handles compaction on its own:
 
 - A `/compact` typed into a staffer waits one turn, in which the staffer updates its open items and, if it has one, its state file. The plugin compacts it as soon as that turn ends, with the instructions the `/compact` gave. Typing `/compact` again during that turn compacts at once.
 - A `/compact` under 100K tokens is refused once. Typing it again within two minutes compacts anyway.
-- Past the plugin's `compact_at` option, 300K tokens by default, the plugin has the staffer update its records and then compacts it, between turns. Set it to 0 to turn this off.
+- Past your `compact-at` preference, 300K tokens until you choose, the plugin has the staffer update its records and then compacts it, between turns. Set it to 0 to turn this off.
 - Automatic compaction is never held. Instead, at 90% of the point where Claude Code compacts on its own, the staffer gets a note to update its records.
 
 ## The staff
 
-`clost staff list` (also `ls`) shows the staff on every machine, with the machine each staffer lives on, or `gone` for a staffer whose conversation Claude Code has deleted.
+`clost staff list` shows the staff on every machine, with the machine each staffer lives on, or `gone` for a staffer whose conversation Claude Code has deleted.
 
 - `--scope device,folder` filters by scope.
 - `--resident`, `--non-resident`, and `--visitors` (staffers from another machine with a folder here) filter by machine, and combine with each other.
@@ -79,6 +83,8 @@ For staffers, the plugin also handles compaction on its own:
 **Describing.** `staff describe STAFFER TEXT` changes what a staffer works on. A staffer can describe itself.
 
 **Rotating.** `staff rotate STAFFER --reason "..." --prompt "..."` gives a staffer a new session and keeps its name, description, folders, scope, autostart, and open items. The old session goes to the trash if it still has a transcript here, and is recorded in the staffer's history. Use it mainly for a staffer whose conversation is gone, as when Claude Code deletes a transcript idle past its `cleanupPeriodDays`. The new session starts with only its staff file, so the `--prompt` brief should say where the work stands. Rotating a manager, an autostart staffer, or a staffer with tags of its own is reserved for you by default, since it changes `trust.yaml`, and so is rotating a staffer tagged `no-trash`, since it trashes the old session.
+
+**Scope and autostart.** `staff scope STAFFER device|folder|none` gives a staffer a scope or clears it, and `staff autostart STAFFER on|off [--machine HOST]` sets whether a machine's login unit starts it. Both are reserved for you unless you delegate them (design.md §4). At a terminal, leave out the value to pick it, with the current one shown.
 
 **History.** `staff history list STAFFER` shows the sessions a staffer had before, along with its hires, dismissals, renames, and descriptions on this machine. `staff history add` records a session the staffer gave up some other way. An old session ID still reaches the staffer.
 
@@ -104,41 +110,39 @@ Claude Code has no command to delete a single session. `clost trash add SESSION`
 - a session written to in the last few minutes, in case it crashed and is about to be resumed;
 - a staffer, which you dismiss first.
 
-A session tagged `no-trash` can only be trashed by you. With several sessions, `trash add` trashes all of them or none.
+A session tagged `no-trash` can only be trashed by you. With several sessions, `trash add` trashes each one it may and reports the rest.
 
-`trash purge` deletes the entries you name, or every entry matching `--older-than DAYS`, `--moved` (copies left behind when `machine send` or `fetch` moved a session), or `--moved-to HOST`. With none of these, it lets you tick entries from a list. A bulk purge skips entries tagged `no-purge`; name one to delete it.
+`trash purge` deletes the entries you name, each on its own, or every entry matching `--older-than DAYS`, `--moved` (copies left behind when `session send` or `session fetch` moved a session), or `--moved-to HOST`. With none of these, it lets you tick entries from a list. A bulk purge skips entries tagged `no-purge`; name one to delete it.
 
 ## Other machines
 
-`clost machine list` shows the machines in `trust.yaml`. `machine send SESSION HOST` and `machine fetch SESSION HOST` (you only) move a stopped session to or from another machine over SSH. Only a machine with an `ssh` address in `trust.yaml` accepts connections, so run the transfer from the other machine. The destination folder comes from the staffer's staff file for that machine, or from `--to`. `send` asks you to type the session's full ID. A session tagged `machine-bound` or `folder-bound` never leaves its machine. `--copy-memory` copies the project's auto-memory too.
+`clost machine list` shows the machines in `trust.yaml`, and `machine add` and `machine remove` (you only) describe a machine there or take it out. Run `machine add` on a machine to describe it, since its home and derived ID are worked out there; to describe another machine, give the `--home` and `--machine-id` that `machine add` printed there.
 
-## Trust and permissions
+`clost session send SESSION HOST` and `session fetch SESSION HOST` (you only) move a stopped session to or from another machine over SSH. Only a machine with an `ssh` address in `trust.yaml` accepts connections, so run the transfer from the other machine. The destination folder comes from the staffer's staff file for that machine, or from `--to`. `send` asks you to type the session's full ID. A session tagged `machine-bound` or `folder-bound` never leaves its machine. `--copy-memory` copies the project's auto-memory too.
 
-`clost trust show` prints `trust.yaml`. Its other commands change it, and are reserved for you unless you delegate them (design.md §4):
+## Permissions
 
-- `trust grant SESSION device|folder` and `trust revoke SESSION` grant and take away a scope;
-- `trust autostart add|remove STAFFER` sets which staffers start at login on this machine;
-- `trust machine add|remove` adds a machine, or takes one away;
-- `trust permissions allow ACTION WHO`, `deny ACTION WHO`, and `reset [ACTION [WHO]]` change the permission rules;
-- `trust migrate` rewrites `trust.yaml` in the layout this version of claudestra writes (below).
+`clost permissions list` shows who may take each action. `permissions allow ACTION WHO` and `permissions deny ACTION WHO` change one action's rule for one relation or kind, and `permissions reset [ACTION [WHO]]` puts rules back to their defaults. Only you can change them, and only as far as design.md §4 allows. At a terminal, leave out the action or the relation to pick it.
 
 ## Tags
 
 Tags limit what can be done to particular sessions; design.md §5 lists them and what each refuses. Tag a folder to cover every session in it, or tag a single session.
 
-- `clost trust tag add [TAGS] --folder FOLDER` or `--session SESSION` adds tags. Use `--machine HOST` to tag a folder on another machine, given as a path there. At a terminal, leave out the target or the tags to pick them.
-- `clost trust tag remove [TAGS]` takes tags off. At a terminal with no target given, it lists only what is tagged, and then only the tags it has.
-- `clost trust tag list` shows every tagged folder, on every machine, and every tagged session.
+- `clost tags` at a terminal lists folders and sessions to pick from, then the four tags with the current ones ticked; what you leave ticked is what it gets. `clost tags TARGET` goes straight to the tags.
+- `clost tags TARGET --set TAGS` gives a folder or a session exactly those tags, comma-separated, and `--set ""` takes them all off.
+- `clost tags TARGETS... --add TAGS` and `--remove TAGS` change several at once, each on its own.
+- A target with a `/`, or starting with `~` or `.`, is a folder, and anything else is a session; `--folder` or `--session` says which. `--machine HOST` names a folder on another machine, as a path there.
+- Off a terminal, or with `--json`, `clost tags` lists every tagged folder, on every machine, and every tagged session.
 
 `clost session list` shows each session's tags, including the ones it inherits from its folders.
 
 ## Updating trust.yaml
 
-`trust.yaml` records the version of its layout. When an update to claudestra changes the layout, the first command you run at a terminal shows what a migration would change and asks whether to do it now. You can also run `clost trust migrate` yourself. Until `trust.yaml` is migrated, claudestra reads it as it is but refuses to change it, and an older claudestra on another machine refuses a newer `trust.yaml` and asks you to update it.
+`trust.yaml` records the version of its layout. When an update to claudestra changes the layout, the first command you run at a terminal shows what a migration would change and asks whether to do it now. You can also run `clost config migrate` yourself. Until `trust.yaml` is migrated, claudestra reads it as it is but refuses to change it, and an older claudestra on another machine refuses a newer `trust.yaml` and asks you to update it.
 
 ## Preferences
 
-`clost preferences` shows your preferences, and `clost preferences KEY VALUE` (you only) sets one. Sessions follow them, and ask you about any that are not set.
+`clost preferences list` shows your preferences, and `clost preferences set KEY VALUE` (you only) sets one. Sessions follow them, and ask you about any that are not set.
 
 | Preference | Values |
 | :--- | :--- |
@@ -146,6 +150,10 @@ Tags limit what can be done to particular sessions; design.md §5 lists them and
 | `fan-out-model` | When a session runs many subagents, use the `same` model, a `cheaper` one for a heavy fan-out after showing the projected cost, or `ask`. Unset means `ask`. |
 | `device-scopes-machine-bound` | `yes` (the default): a device scope is never moved to another machine or given a folder on one. `no`: allowed, with a warning. |
 | `update-reminders` | `yes` (the default) or `no`: a reminder at your terminal, at most once a day, when a newer release is out. |
+| `when-away` | While you are away, a session that meets a decision only you can make either stops and waits (`wait`), or holds only what depends on you, writes the decision down where you will look, and carries on with the rest (`continue`). Unset means sessions ask. |
+| `state-files` | Whether a manager keeps a state file besides its open items: `none`, one per manager (`per-manager`), or a folder per project with one file per staffer (`per-staffer`). Unset means sessions ask. |
+| `compact-before-stop` | Whether `session stop` and `restart` compact a running staffer first: `always`, `never`, or `ask`. Unset means `ask`, at your terminal. |
+| `compact-at` | Past how many tokens of context the plugin compacts a busy staffer, between its turns; 300K until you choose, and 0 turns it off. |
 
 ## Installing and removing
 

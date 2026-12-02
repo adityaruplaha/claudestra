@@ -46,17 +46,17 @@ clost setup
 - A **device scope** is the machine's top manager, reporting to you. It runs the managers, and any staffer no manager covers.
 - A **specialist** is a staffer with no scope.
 
-You grant scopes with `clost trust`, and managers and device scopes hire and run specialists within them. claudestra identifies the caller from the process chain, so a session cannot pretend to be someone else, and when a Claude process is in the chain, claudestra refuses anything reserved for you. Run `clost whoami` to see who claudestra takes you to be, and `clost permissions` to see who may do what.
+You give staffers their scope with `clost staff scope`, and managers and device scopes hire and run specialists within them. claudestra identifies the caller from the process chain, so a session cannot pretend to be someone else, and when a Claude process is in the chain, claudestra refuses anything reserved for you. Run `clost whoami` to see who claudestra takes you to be, and `clost permissions` to see who may do what.
 
 ## First steps
 
 ```
-clost session ls                 # every session on this machine
-clost staff ls --tree            # the staff, and who manages whom
+clost session list               # every session on this machine
+clost staff list --tree          # the staff, and who manages whom
 clost staff hire SESSION --description "what it works on"
 clost session start NAME         # run a staffer in claudestra's tmux
 clost session peek NAME          # see the end of its screen
-clost summary SESSION            # is a session finished?
+clost session summary SESSION    # is a session finished?
 clost trash add SESSION          # remove a session, recoverably
 ```
 

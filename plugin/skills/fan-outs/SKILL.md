@@ -5,11 +5,11 @@ description: Use before running many subagents (or many parallel sessions) on on
 
 # Running many agents on one job
 
-How to run many subagents on one job: choosing the model, running the fan-out, recovering, auditing after a fabrication, and settling accidental forks. The user's choices that bear on it are in `claudestra preferences`; messaging other sessions is the `coordination` skill.
+How to run many subagents on one job: choosing the model, running the fan-out, recovering, auditing after a fabrication, and settling accidental forks. The user's choices that bear on it are in `claudestra preferences list`; messaging other sessions is the `coordination` skill.
 
 ## Choosing the model
 
-**Project the usage first:** how much each agent reads and reasons over, times how many agents there will be. Then follow the user's choice, `fan-out-model` in `claudestra preferences`:
+**Project the usage first:** how much each agent reads and reasons over, times how many agents there will be. Then follow the user's choice, `fan-out-model` in `claudestra preferences list`:
 
 - `cheaper`: a cheaper model for a heavy fan-out, the session's own for a light one. Say the projection and the choice before launching anything large.
 - `same`: the session's own model, whatever the size.

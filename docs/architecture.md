@@ -88,7 +88,7 @@ Every command is an action, with a subject, a verb, and an object. The subject i
 
 `Action.perform` runs every action in the same order:
 
-1. The preamble: this machine matches `trust.yaml` (except for `trust machine`, which adds it), the config has no errors, `--home`, `--config`, and `$CLAUDESTRA_CONFIG` are honoured only for the user, and the `doctor` checks the action depends on pass.
+1. The preamble: this machine matches `trust.yaml` (except for `machine add`, which adds it), the config has no errors, `--home`, `--config`, and `$CLAUDESTRA_CONFIG` are honoured only for the user, and the `doctor` checks the action depends on pass.
 2. `check`, `authorize`, and `describe`, then show the plan. `--dry-run` stops here. At a terminal the user is asked to confirm (`-y` skips this), and a session is never asked.
 3. Inside the lock, read the disk again, run `check` and `authorize` again, and refuse if the plan changed while the user was deciding.
 4. `run`, then read the disk again for whatever reads next.
@@ -114,7 +114,7 @@ The lock is not waited on: a second claudestra that wants to change something is
 
 ### 6.1 `trust.yaml` and the permission rules
 
-`trust.yaml` is one file for all of the user's machines, since sessions move between them. Only `claudestra trust` writes it, in claudestra's own layout: machines first, then sessions, each session ID followed by a generated comment with its current name. A write must read back as intended, and every change can be undone.
+`trust.yaml` is one file for all of the user's machines, since sessions move between them. Only claudestra's commands write it (`staff scope`, `staff autostart`, `tags`, `machine`, `permissions`, `config migrate`), in claudestra's own layout: machines first, then sessions, each session ID followed by a generated comment with its current name. A write must read back as intended, and every change can be undone.
 
 ```yaml
 version: 2                # the layout, below
@@ -138,9 +138,11 @@ permissions:               # only what differs from the defaults (design.md §4)
     deny: [<relation or kind>]
 ```
 
-**Versions.** `version` is the layout's version, 2 at present; a file without one is version 1, where `protected` was a plain list of folders and `trust tag` was `trust protect`. `trust.yaml` reads every version it knows, but writes only the current one, so `ops/trust_file.change` refuses to change a file in an older layout. `trust migrate`, the user's at a terminal, rewrites it through `ops/trust_file.MIGRATIONS`, one function per version step, each saying what it changed, and the CLI offers it on the user's first terminal command after an update. A file newer than this claudestra is a config error, which refuses every change and asks the user to update. Dropping support for an old version, its reading and its migration, is the user's decision when a release does it.
+**Versions.** `version` is the layout's version, 2 at present; a file without one is version 1, where `protected` was a plain list of folders and the `permissions` section named actions by version 1's names (`start` for `session start`, `trust grant` and `trust revoke` for `staff scope`, and so on); version 1's names are read as version 2's, and the migration rewrites them. `trust.yaml` reads every version it knows, but writes only the current one, so `ops/trust_file.change` refuses to change a file in an older layout. `trust migrate`, the user's at a terminal, rewrites it through `ops/trust_file.MIGRATIONS`, one function per version step, each saying what it changed, and the CLI offers it on the user's first terminal command after an update. A file newer than this claudestra is a config error, which refuses every change and asks the user to update. Dropping support for an old version, its reading and its migration, is the user's decision when a release does it.
 
-A scope belongs to a staffer: `trust grant` refuses a session that is not on the staff, and a scope whose session is neither on the staff nor dismissed is a config error. A dismissed staffer's scope stays in the file, but nobody holds it until the staffer is rehired.
+**Reading.** `trust.yaml`, each staff file, and `preferences.yaml` are read through pydantic models in `schema.py`, one for each version of `trust.yaml`. Where an entry fails, claudestra reports it in its own words for that part of the file, drops the entry, and reads the rest again, so one bad entry never costs the others; `config check` lists what was dropped.
+
+A scope belongs to a staffer: `staff scope` refuses a session that is not on the staff, and a scope whose session is neither on the staff nor dismissed is a config error. A dismissed staffer's scope stays in the file, but nobody holds it until the staffer is rehired.
 
 Each action declares its rule as `who`, using one of four classes from `actions/permissions.py`:
 
@@ -149,7 +151,7 @@ Each action declares its rule as `who`, using one of four classes from `actions/
 - `Kinds`: the kinds of subject allowed, for an action whose object is not a session;
 - `Anyone`: for reading actions, and for `audit --fix`, whose fixes are authorized as their own actions.
 
-A rule can also carry `also` rules under their own keys, such as `rotate a staffer in trust.yaml`, which the action applies in place of its base rule in the cases they cover. `matrix()` collects every rule, `claudestra permissions` prints it, and `tests/test_design.py` checks design.md's tables against it. Each rule lists what the config may add to it (`grantable`), and `effective()` applies the overrides from `trust.yaml`; `claudestra check` reports an override it cannot apply, which is ignored.
+A rule can also carry `also` rules under their own keys, such as `rotate a staffer in trust.yaml`, which the action applies in place of its base rule in the cases they cover. `matrix()` collects every rule, `claudestra permissions list` prints it, and `tests/test_design.py` checks design.md's tables against it. Each rule lists what the config may add to it (`grantable`), and `effective()` applies the overrides from `trust.yaml`; `claudestra check` reports an override it cannot apply, which is ignored.
 
 A manager's folder is the one its staff file gives, counted only when its session is filed there and its process runs there. A specialist's folder counts when its session is filed there, or, for a spawned session whose transcript Claude Code has not written yet, when its staff file names a folder on this machine alone, so that a manager can stop and dismiss a spawn that never got going.
 
@@ -168,7 +170,7 @@ history:  # the sessions it had before, oldest first; only after a rotate
     reason: <why>
 ```
 
-- `hire` writes a staff file with a header saying claudestra wrote it, and `rename`, `move`, `send`, `fix-name`, `describe`, and `local-folder` change it. `claudestra check` warns about a staff file claudestra did not write.
+- `staff hire` writes a staff file with a header saying claudestra wrote it, and `session rename`, `session move`, `session send`, `fix-name`, `staff describe`, and `staff local-folder` change it. `claudestra config check` warns about a staff file claudestra did not write.
 - Dismissing moves the staff file to `staff-dismissed.d/` unchanged. The session and any scope it holds are untouched. Hiring a dismissed session moves the file back, with any new values written over it, and the scope comes back with it.
 - Rotating moves the staff file to the new session's ID unchanged, and moves the scope and any autostart entries in `trust.yaml` to the new ID. Managers are worked out from folders, so a rotated manager's staffers follow it with nothing rewritten. The new session starts in the staffer's folder with an opening prompt written from its staff file, followed by the brief. An old session with a transcript on this machine must be stopped, and goes to the trash.
 - A session ID resolves to the staffer whose staff file names it, either as its current session or in its history, so an ID written before a rotation, in an open item or anywhere else, still reaches the staffer. `staff history list` combines the history with the staffer's hires, dismissals, renames, and descriptions from claudestra's log, which each machine keeps separately. Dismissals and rehires are not recorded in the staff file, since they do not change the session ID.
@@ -198,7 +200,7 @@ Claude Code protects `~/.claude/`, but not `$XDG_CONFIG_HOME/claudestra/`. These
 
 `claudestra setup` runs only at the user's terminal, since every step except the guard and completion is reserved for the user. Each step is an action authorized on its own, so setup can do nothing the user could not do with the commands one by one, and it skips steps already done.
 
-Preferences live in `preferences.yaml` in the config folder, so they are the same on every machine. Sessions read them through `claudestra preferences`, since the guard keeps them out of the folder. An unset preference means the session should ask the user.
+Preferences live in `preferences.yaml` in the config folder, so they are the same on every machine. Sessions read them through `claudestra preferences list`, since the guard keeps them out of the folder. Each preference is a choice of words, a whole number within bounds, or text, and `preferences.yaml` carries a version, read and refused as `trust.yaml`'s is; a value a preference does not take reads as unchosen, and `config check` reports it. An unset preference means the session should ask the user.
 
 Update reminders run only at the user's terminal, at most once a day. claudestra asks the git remote it was installed from, as uv recorded it, for its newest release tag, and reports on stderr when that is newer than the running version. It never prompts for a password, stays quiet when the remote cannot be reached, and never shows the reminder to a session. Editable and local-folder installs are never checked.
 
@@ -258,7 +260,7 @@ Claude Code reads `remoteControlAtStartup` as follows, tested against 2.1.300. `
 
 **Moving.** Claude Code labels a session by the folder it started in, so a session moved to another folder, or whose project folder was renamed, otherwise shows a wrong or missing folder. `move` takes every store with the session, merges a split session's folders, and changes only the `cwd` fields, since messages, tool calls, and tool results mention paths as they were at the time. `--exact` rewrites only the launch folder itself, for a session that also did real work in that folder's subfolders. `send` and `fetch` do the same between machines.
 
-**Trash.** `trash` moves every store of a session into claudestra's trash with a manifest, `restore` puts it back exactly, and only `purge` deletes. `trash` refuses a running session, including one that is open but idle, since such a session writes a stub back when it exits once its files are gone, and the stub then appears as a duplicate. A crash leaves no session file, so `trash` also refuses a session written in the last few minutes. It refuses a staffer, which must be dismissed first, and refuses anyone but the user a session tagged `no-trash`. When `machine send` or `fetch` moves a session, the copy left behind goes to that machine's trash with a manifest recording the destination (`moved_to`), so `purge --moved` or `--moved-to HOST` can remove only those copies. A bulk purge skips entries tagged `no-purge`.
+**Trash.** `trash` moves every store of a session into claudestra's trash with a manifest, `restore` puts it back exactly, and only `purge` deletes. `trash` refuses a running session, including one that is open but idle, since such a session writes a stub back when it exits once its files are gone, and the stub then appears as a duplicate. A crash leaves no session file, so `trash` also refuses a session written in the last few minutes. It refuses a staffer, which must be dismissed first, and refuses anyone but the user a session tagged `no-trash`. When `session send` or `session fetch` moves a session, the copy left behind goes to that machine's trash with a manifest recording the destination (`moved_to`), so `purge --moved` or `--moved-to HOST` can remove only those copies. A bulk purge skips entries tagged `no-purge`.
 
 **Forks.** A fork is a session whose transcript begins with a copy of another's: from `--fork-session`, a resume that branched, or the same session resumed in two places at once. The copied records keep their `uuid`, so two transcripts that share any `uuid` are copies of one history. `audit forks` groups them, and for each copy counts the records no other copy has and, among those, the prompts the user typed. A copy with no prompts of its own is contained in the others and is redundant. A copy with prompts of its own holds history the others lack, and the user decides which to keep. The check is per machine, since transcripts are not synced.
 
@@ -282,24 +284,31 @@ claudestra/
     remote_helper.py    the other machine's side of send and fetch
     claude_fs.py        read-only readers of Claude Code's files; the only module that knows the format
     model.py            the records read from disk; alias resolution
-    trust.py            trust.yaml and the staff files, read
+    schema.py           pydantic models of the files claudestra keeps, read entry by entry
+    trust.py            trust.yaml and the staff files, read through schema.py
     proctree.py, caller.py   who is calling
     checks.py           claudestra doctor
     runners/            the tmux runner, and Launch
     ops/                the work on files, with no permission checks of their own
-    cli/                the command line: parses arguments, finds the object (select.py), performs the action,
-                        prints lists (listing.py)
+    cli/                the command line: base.py holds the app, its global options and the groups; a module
+                        per group (session.py, staff.py, tags.py, …) and top.py for the commands about
+                        claudestra itself, the machine or the caller; select.py finds the object,
+                        listing.py prints lists
   plugin/               the Claude Code plugin: hooks/ (TypeScript), skills/, tests/
   tests/                against fixture homes, a fake /proc, a stand-in for the other machine and for claude
 ```
 
-**Selecting objects.** Every argument that names a session, staffer, trash entry, machine, folder, or choice goes through `cli/select.py`. A value given on the command line is used as given. A value left out at a terminal is picked from a table the command narrows by declaring what it allows (`staff=False`, `running=False`, `scoped=True`, a staffer `on` a machine, and for `trust autostart` only the staffers `add` or `remove` could change). A value left out with no terminal, as when a session runs claudestra, makes the command refuse and name what to give. No command builds its own picker.
+**Selecting objects.** Every argument that names a session, staffer, trash entry, machine, folder, or choice goes through `cli/select.py`. A value given on the command line is used as given. A value left out at a terminal is picked from a table the command narrows by declaring what it allows (`staff=False`, `running=False`, `scoped=True`, a staffer `on` a machine, and, for the tags picker, each target's current tags ticked). A value left out with no terminal, as when a session runs claudestra, makes the command refuse and name what to give. No command builds its own picker.
 
 **Lists.** Every list prints through a `Listing` in `cli/listing.py`, which declares its columns and the JSON record each row becomes, and prints a table at a terminal or JSON with `--json`. The cells that recur, such as a session's ID, a scope, a machine, or a staffer's tags, are built there, so they look the same in every list and in the pickers. No command builds its own table.
 
 **Completion.** `claudestra install completion` writes the completion script for zsh, bash, or fish to a file of its own and, for zsh and bash, adds one marked line to the shell's startup file to source it.
 
-**Dependencies.** Typer with rich output and questionary pickers for the command line, PyYAML, and libtmux, pinned to a minor version since its API still changes. Python is managed with uv.
+**Global options.** `--json`, `--yes`, and `--dry-run` are options of `claudestra` itself, kept in `ui.OPTIONS`. Each command that takes one also accepts it after its name, through a hidden option of its own that falls back to the global one, so either position works. The group class refuses `--json` for a command that has no JSON form, and `ui.fail` prints a refusal as JSON under `--json`.
+
+**The same action on several things.** `ui.each` runs one action per thing: it shows every plan and refusal, asks once, then runs each, reporting any refused without stopping the rest. `trash add` and a named `trash purge` use it; `session start`, `stop`, and `restart` do the same in `session.lifecycle`, which also orders a restart's stop and start.
+
+**Dependencies.** Typer with rich output and questionary pickers for the command line, PyYAML read through pydantic models, and libtmux, pinned to a minor version since its API still changes. Python is managed with uv.
 
 **Tests** never touch real sessions. The tests that drive tmux use a tmux server of their own and a stand-in for `claude`, and real launches are checked by hand. Before every commit, run `uv run pytest`, `uv run ruff check`, `uv run ruff format`, and `claude plugin test plugin`; CI runs all of them on every push and pull request.
 

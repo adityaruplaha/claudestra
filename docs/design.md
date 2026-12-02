@@ -144,7 +144,7 @@ The config has limits, so that no session can extend its own reach or act on the
 
 ## 5. Files and settings
 
-claudestra reads Claude Code's files (transcripts, session and job files, and settings) on your machine, and only when you or a session run one of its commands. It never sends them to anyone else; the only time they leave the machine is when you move a session to another of your machines with `machine send` or `machine fetch`. [privacy.md](privacy.md) lists every case where claudestra uses the network.
+claudestra reads Claude Code's files (transcripts, session and job files, and settings) on your machine, and only when you or a session run one of its commands. It never sends them to anyone else; the only time they leave the machine is when you move a session to another of your machines with `session send` or `session fetch`. [privacy.md](privacy.md) lists every case where claudestra uses the network.
 
 claudestra logs every change it makes. It writes:
 
@@ -177,5 +177,5 @@ claudestra's checks apply only to sessions that go through claudestra, so its co
 ## 6. Out of scope
 
 - **Passing work between sessions.** Open items track a manager's own project. They are not a way to hand work to another session, so other sessions cannot add to them. Use SendMessage to send work to a running session. For a stopped manager, keep the work in your own notes until the manager is running again; a device scope can start the manager first.
-- **Deciding whether a session is finished.** `claudestra summary` shows what a session did, but you decide whether its work is done.
+- **Deciding whether a session is finished.** `claudestra session summary` shows what a session did, but you decide whether its work is done.
 - **Sandboxing.** See §2. Use Claude Code's sandbox and permission rules to contain sessions.

@@ -9,9 +9,9 @@ Whether a session is finished, removing it, settling forks, how Claude Code file
 
 ## Is a session finished?
 
-`claudestra summary SESSION` shows the prompts the user typed, a count of what other sessions relayed, its subagents and compactions, and its last reply, which is usually where a session says what is done and what is left. Check that against where it worked: a merged or pushed branch, a clean tree, a deliverable that went out. Only the user knows whether the work is done, so **ask which items are complete**. Open items in its last reply go into the project's own docs before the session is removed, or they are lost with it; so does any convention or correction from it that should outlive it.
+`claudestra session summary SESSION` shows the prompts the user typed, a count of what other sessions relayed, its subagents and compactions, and its last reply, which is usually where a session says what is done and what is left. Check that against where it worked: a merged or pushed branch, a clean tree, a deliverable that went out. Only the user knows whether the work is done, so **ask which items are complete**. Open items in its last reply go into the project's own docs before the session is removed, or they are lost with it; so does any convention or correction from it that should outlive it.
 
-**Whether a finished session's conversation is kept** is the user's choice: `claudestra preferences` shows `finished-transcripts`. With `disposable`, offer to trash a session once its work has gone out, without raising the loss of its history; with `keep`, propose removing a session only when asked; unchosen or `ask`, ask.
+**Whether a finished session's conversation is kept** is the user's choice: `claudestra preferences list` shows `finished-transcripts`. With `disposable`, offer to trash a session once its work has gone out, without raising the loss of its history; with `keep`, propose removing a session only when asked; unchosen or `ask`, ask.
 
 ## Removing sessions
 
