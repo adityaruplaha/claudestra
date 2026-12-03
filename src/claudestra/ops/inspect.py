@@ -8,6 +8,7 @@ from ..caller import transcript_problem
 from ..claude_fs import ClaudeFS
 from ..model import Model, SessionRecord
 from ..trust import VERSION, Trust, tilde
+from . import metrics
 from . import staff as staff_ops
 
 
@@ -41,12 +42,27 @@ def session_info(fs: ClaudeFS, trust: Trust, m: Model, s: SessionRecord, host: s
         "cost_usd": meta.cost_usd,
         "records": meta.records,
         "size_bytes": s.size,
+        **_grown(fs, s),
         "unknown_record_types": meta.unknown_types,
         "unreadable_lines": meta.unreadable_lines,
     }
     if s.staff_file and (why := transcript_problem(fs, host, s.session_id, s.staff_file.folder)):
         info["drop_in_problem"] = why
     return info
+
+
+def _grown(fs: ClaudeFS, s: SessionRecord) -> dict:
+    """How far its conversation has grown (ops/metrics), beyond what the full pass above gives."""
+    path = fs.transcript(s.homes[0], s.session_id)
+    m = metrics.measure(fs, [path]).get(path)
+    if m is None:
+        return {}
+    return {
+        "compactions": m.compactions,
+        "last_compaction": m.last_compaction,
+        "since_compaction_bytes": m.since_compaction_bytes,
+        "context_tokens": m.context_tokens,
+    }
 
 
 def config_report(fs: ClaudeFS, trust: Trust, host: str) -> tuple[list[str], list[str]]:

@@ -73,7 +73,7 @@ Every command computes these objects from disk:
 
 Code that does not care whether a session is on the staff asks the context for a session (`Context.session`) and, where it matters, checks `on_staff` and fetches the staffer explicitly. Code that needs a staffer asks for one (`Context.staffer`), which refuses a session that is not on the staff.
 
-claudestra keeps its own state under `$XDG_STATE_HOME/claudestra/`: the log, the lock, backups of what it rewrites, and the compaction requests (§6.8). It stages transfers under `$XDG_CACHE_HOME/claudestra/`.
+claudestra keeps its own state under `$XDG_STATE_HOME/claudestra/`: the log, the lock, backups of what it rewrites, the compaction requests (§6.8), and `metrics.json`, a cache of what `ops/metrics.py` found in each transcript. Transcripts only grow, so a later scan reads only what was appended; one replaced (a new inode, as `session move` writes), shorter, or changed before where the last scan ended is scanned again from the start. It stages transfers under `$XDG_CACHE_HOME/claudestra/`.
 
 ## 5. Actions
 

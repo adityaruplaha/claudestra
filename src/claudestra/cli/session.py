@@ -50,12 +50,20 @@ def ls_cmd(ctx: typer.Context) -> Shown:
     c: Ctx = ctx.obj
     found = refusing(List().perform)
     home = c.fs.home
+
+    def m(s):
+        return found.metrics.get(s.session_id)
+
     sessions = listing.Listing(
         [
             listing.Column("session", lambda s: listing.short_id(s.session_id)),
             listing.Column("name", lambda s: listing.name(label(s))),
             listing.Column("state", state_text),
             listing.Column("folder", lambda s: where(s, home)),
+            listing.Column("size", lambda s: listing.amount(m(s) and m(s).size_bytes, "B")),
+            listing.Column("context", lambda s: listing.amount(m(s) and m(s).context_tokens)),
+            listing.Column("compacted", lambda s: compacted(m(s))),
+            listing.Column("age", lambda s: listing.ago(m(s) and m(s).started)),
             listing.Column("last active", lambda s: when(s.mtime), style="dim"),
             listing.Column("", lambda s: listing.tags(c, s.session_id, s)),
         ],
@@ -69,6 +77,7 @@ def ls_cmd(ctx: typer.Context) -> Shown:
             "scope": c.trust.scope(s.session_id),
             "tags": sorted(c.trust.tags(s.folder, s.homes[0] if s.homes else None, s.session_id)),
             "last_active": when(s.mtime),
+            **(m(s).record() if m(s) else {}),
         },
         title=f"{c.machine.hostname}: {found.total} sessions, {found.running} running",
     )
@@ -93,6 +102,15 @@ def ls_cmd(ctx: typer.Context) -> Shown:
         for r in found.unwritten
     ]
     return sessions.of([s.record for s in found.sessions], unwritten)
+
+
+def compacted(m) -> Text:
+    """How many times a session was compacted, and how long ago the last was: `3, 5h ago`."""
+    if m is None:
+        return Text("-", style="dim")
+    if not m.compactions:
+        return Text("0", style="dim")
+    return Text(f"{m.compactions}, {listing.ago(m.last_compaction).plain} ago")
 
 
 @session_app.command()

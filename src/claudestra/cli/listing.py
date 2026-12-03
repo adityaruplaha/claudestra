@@ -6,6 +6,7 @@ cells. No list command builds a table of its own."""
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -83,6 +84,32 @@ def machines(hosts: list[str], here: str) -> Text:
         t.append(" or " if i else "", style="dim")
         t.append_text(machine(h, here))
     return t
+
+
+def ago(iso: str | None, now: dt.datetime | None = None) -> Text:
+    """How long ago an ISO 8601 time was, in its largest unit: 40s, 12m, 5h, 3d."""
+    try:
+        then = dt.datetime.fromisoformat(iso.replace("Z", "+00:00")) if iso else None
+    except ValueError:
+        then = None
+    if then is None:
+        return Text("-", style="dim")
+    secs = max(0, int(((now or dt.datetime.now(dt.UTC)) - then).total_seconds()))
+    for unit, n in (("d", 86400), ("h", 3600), ("m", 60)):
+        if secs >= n:
+            return Text(f"{secs // n}{unit}")
+    return Text(f"{secs}s")
+
+
+def amount(n: int | None, unit: str = "") -> Text:
+    """A count or a size, short: 950, 12K, 185K, 203M, 2.1G."""
+    if n is None:
+        return Text("-", style="dim")
+    for suffix, step in (("G", 10**9), ("M", 10**6), ("K", 10**3)):
+        if n >= step:
+            v = n / step
+            return Text(f"{v:.1f}{suffix}{unit}" if v < 10 else f"{v:.0f}{suffix}{unit}")
+    return Text(f"{n}{unit}")
 
 
 def dim(text: str | None) -> Text:

@@ -20,7 +20,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 
 | Command | Shows |
 | :--- | :--- |
-| `clost session show SESSION` | One session in full: its names, staff file, scope, folder, state, runs, and jobs. |
+| `clost session show SESSION` | One session in full: its names, staff file, scope, folder, state, runs, jobs, and how far its conversation has grown. |
 | `clost session summary SESSION` | Whether a session is finished: the prompts you typed, a count of messages other sessions relayed, its subagents and compactions, and its last reply. A session can read only the sessions below it and its peers (design.md §3). |
 | `clost whoami` | Who claudestra takes you to be, your scope, your manager, and what you may do. |
 | `clost permissions list` | The rule for every action that changes something, with your `trust.yaml` changes marked `*`. |
@@ -34,7 +34,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 
 ## Sessions
 
-`clost session list` shows every session on this machine, staffers first, with its state, folder, and last activity.
+`clost session list` shows every session on this machine, staffers first, with its state, folder, and last activity, and how far its conversation has grown: the transcript's size, the context in use at its last response, how many times it was compacted and how long ago the last was, and its age. These are numbers only; a session that has grown large or old is one to consider rotating (`staff rotate`). `session show` adds what the transcript grew by since the last compaction, along with the Claude Code versions it ran, the folders it worked in, its cost, its subagents, and the messages it received by origin.
 
 **Starting and stopping.** `start`, `stop`, and `restart` run sessions in claudestra's own tmux session, with Remote Control on. With several sessions, each plan is shown before a single question. `stop` refuses a session in the middle of a turn unless you pass `--force`. A session you started yourself, outside claudestra's tmux, is listed but never stopped. Your `compact-before-stop` preference decides whether `stop` and `restart` compact a running staffer first.
 
