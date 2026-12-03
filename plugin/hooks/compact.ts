@@ -8,6 +8,8 @@
 // - an automatic compaction is never held, since the plugin cannot tell one that can wait from one that
 //   cannot; instead the staffer is told once, at NEAR of the automatic point, to bring its records up to date.
 // `claudestra session compact` asks for a compaction through a request file, which `requested` answers.
+// `claudestra staff rotate` asks the same way for the records turn alone, with `compact: false`, and stops
+// the session once the plugin reports that the turn has ended.
 
 export const SMALL = 100_000
 export const NEAR = 0.9
@@ -21,6 +23,11 @@ const RECORDS =
 export const recordsPrompt = (why: string) =>
   `claudestra: before this conversation is compacted (${why}), bring your records up to date: ${RECORDS}. ` +
   'Change only what is out of date, do nothing else, and end your turn; claudestra compacts the conversation as soon as it ends.'
+
+export const rotatePrompt = (by?: string) =>
+  `claudestra: you are being rotated${by ? `, by ${by}` : ''}: this session stops when this turn ends, and a new one ` +
+  `takes your place, starting from your staff file and the brief it is given. Bring your records up to date: ${RECORDS}. ` +
+  'Change only what is out of date, do nothing else, and end your turn.'
 
 export const nearNote = (tokens: number, point: number) =>
   `claudestra: this conversation holds about ${k(tokens)} tokens and is compacted automatically at about ${k(point)}. ` +
@@ -43,12 +50,20 @@ export type Deps = {
   prompt: (text: string) => Promise<unknown> // a turn of its own, once the session is idle
   note: (text: string) => Promise<unknown> // rides the next request
   compact: (instructions?: string) => Promise<boolean> // whether it compacted; rejects while a turn runs
+  answer: (a: Answer) => Promise<unknown> // answer a request again, once its turn has ended
   later: (fn: () => void) => void
   now: () => number
 }
 
-export type Request = { id: string; instructions?: string; records?: boolean; force?: boolean; by?: string }
-export type Answer = { id: string; outcome: 'compacting' | 'skipped'; reason?: string }
+export type Request = {
+  id: string
+  instructions?: string
+  records?: boolean
+  force?: boolean
+  by?: string
+  compact?: boolean // false: the records turn alone, which claudestra stops the session after
+}
+export type Answer = { id: string; outcome: 'compacting' | 'skipped' | 'recording' | 'recorded'; reason?: string }
 
 export class Compaction {
   // A compaction waiting for the turn now running, or about to: the records turn, or a busy session's.
@@ -56,6 +71,7 @@ export class Compaction {
   held = false // the staffer has had its records turn since the last compaction
   noted = false // the staffer has been told it nears the automatic point since the last compaction
   smallAt?: number // when a /compact was last refused for a small context
+  recording?: string // the request whose records turn, with no compaction after it, is running
 
   constructor(
     private d: Deps,
@@ -103,6 +119,14 @@ export class Compaction {
 
   // A turn of the main conversation ended.
   async turnEnded(aborted: boolean): Promise<void> {
+    if (this.recording !== undefined) {
+      const id = this.recording
+      this.recording = undefined
+      await this.d.answer(
+        aborted ? { id, outcome: 'skipped', reason: 'the records turn was interrupted' } : { id, outcome: 'recorded' },
+      )
+      return // claudestra stops the session now, so nothing else is started
+    }
     if (this.pending !== undefined) {
       const { instructions } = this.pending
       this.pending = undefined
@@ -124,6 +148,11 @@ export class Compaction {
 
   // `claudestra session compact` asked, through its request file.
   async requested(r: Request): Promise<Answer> {
+    if (r.compact === false) {
+      this.recording = r.id
+      this.d.later(() => void this.d.prompt(rotatePrompt(r.by)))
+      return { id: r.id, outcome: 'recording' }
+    }
     const tokens = await this.d.tokens()
     if (!r.force && (tokens ?? 0) < SMALL)
       return { id: r.id, outcome: 'skipped', reason: `the conversation ${holds(tokens)}; --force compacts it anyway` }

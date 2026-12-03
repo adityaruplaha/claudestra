@@ -206,15 +206,21 @@ def rotate(
     reason: Annotated[
         str | None, typer.Option("--reason", help="Why, for its history; asked for at a terminal if not given.")
     ] = None,
+    timeout: Annotated[
+        float, typer.Option("--timeout", help="Seconds to wait for a running staffer's records turn.")
+    ] = 600.0,
     claude: ClaudePath = None,
     socket: Socket = None,
 ) -> Changes:
     """Give a staffer a new session, keeping its name, description, folders, scope and autostart; the old session,
-    if it has a transcript here, goes to the trash (as dismiss allows; one with a scope or autostart, the user's)."""
+    if it has a transcript here, goes to the trash (as dismiss allows; one with a scope or autostart, the user's).
+    A running, idle staffer first brings its records up to date and is stopped, with no compaction."""
     c: Ctx = ctx.obj
     caller = c.act(["pid-files", "proc-start", "remote-control"])
     st = c.staffer(STAFFER.get(staffer))
-    action = st.rotate(claude_to_run(caller.kind, claude, socket), prompt, recent_minutes, socket, REASON.get(reason))
+    action = st.rotate(
+        claude_to_run(caller.kind, claude, socket), prompt, recent_minutes, socket, REASON.get(reason), timeout
+    )
     changes = Changes()
     changes.one(st.staff_file.name, action, show=new_session_line)
     return changes

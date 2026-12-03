@@ -51,6 +51,22 @@ def has_plugin(sid: str, pid: int) -> bool:
     return marker is not None and marker.get("pid") == pid
 
 
+RECORDS_ALONE = (0, 5, 2)  # the first plugin that gives the records turn without compacting after it
+
+
+def records_alone(sid: str, pid: int) -> bool:
+    """Whether the plugin loaded in the session's run with this pid gives the records turn alone, which
+    `staff rotate` asks for before it stops the session."""
+    marker = _read(requests() / f"{sid}.plugin.json")
+    if marker is None or marker.get("pid") != pid:
+        return False
+    try:
+        version = tuple(int(n) for n in str(marker.get("version", "")).split("."))
+    except ValueError:
+        return False
+    return version >= RECORDS_ALONE
+
+
 ANSWER_DAYS = 1  # how long an answer is kept once given
 
 
@@ -74,10 +90,11 @@ def prune(proc: Path = Path("/proc")) -> list[Path]:
     return gone
 
 
-def ask(sid: str, instructions: str, records: bool, force: bool, by: str) -> str:
+def ask(sid: str, instructions: str, records: bool, force: bool, by: str, compact: bool = True) -> str:
     """Ask the session's plugin to compact it; returns the request's id. With `records`, the plugin first
     has the session bring its open items and state file up to date; with `force`, it compacts however
-    little the context holds."""
+    little the context holds. Without `compact`, it gives the records turn alone, answers "recording", and
+    answers again, "recorded", once the turn has ended."""
     folder = requests()
     folder.mkdir(parents=True, exist_ok=True)
     prune()
@@ -91,6 +108,8 @@ def ask(sid: str, instructions: str, records: bool, force: bool, by: str) -> str
         "by": by,
         "at": portable.now_local(),
     }
+    if not compact:
+        body["compact"] = False
     tmp = folder / f".{sid}.request.json.{os.getpid()}"
     tmp.write_text(json.dumps(body))
     tmp.replace(folder / f"{sid}.request.json")
@@ -98,8 +117,8 @@ def ask(sid: str, instructions: str, records: bool, force: bool, by: str) -> str
 
 
 def answer(sid: str, rid: str) -> dict | None:
-    """The plugin's answer to request `rid`, once it has given one: `{"id", "outcome": "compacting" or
-    "skipped", "reason"?}`."""
+    """The plugin's answer to request `rid`, once it has given one: `{"id", "outcome", "reason"?}`, the
+    outcome "compacting" or "skipped", or for the records turn alone "recording" and then "recorded"."""
     a = _read(requests() / f"{sid}.answer.json")
     return a if a is not None and a.get("id") == rid else None
 

@@ -261,10 +261,11 @@ class Staffer(Session):
         recent_minutes: float = 10.0,
         socket: str | None = None,
         reason: str | None = None,
+        timeout: float = 600.0,
     ):
         from .actions.staff_rotate import Rotate
 
-        return Rotate(self, claude, prompt, recent_minutes, socket, reason)
+        return Rotate(self, claude, prompt, recent_minutes, socket, reason, timeout)
 
     def add_history(self, session_id: str, at: str | None = None, reason: str | None = None):
         from .actions.staff_history_add import StaffHistoryAdd

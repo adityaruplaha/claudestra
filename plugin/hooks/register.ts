@@ -9,7 +9,7 @@
 // (tools.ts).
 import type { EngineInterface, Register } from 'claude-code'
 import { type Answer, Compaction, type Deps, type Request } from './compact'
-import { answer, TOOLS } from './tools'
+import { answer, RUN_MS, TOOLS } from './tools'
 
 // The claudestra this plugin pins; a test holds it to plugin.json's version.
 export const VERSION = '0.5.1'
@@ -141,6 +141,10 @@ export const deps = ($: EngineInterface, cli: () => string | undefined, sid: () 
     prompt: text => $.prompt.submit({ text }),
     note: text => $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } }),
     compact: async instructions => (await $.session.compact(instructions ? { instructions } : {})).skip === undefined,
+    answer: async a => {
+      const id = await sid()
+      await $.fs.write(`${await requests($)}/${id}.answer.json`, JSON.stringify(a))
+    },
     later: fn => void $.clock.after(0, fn),
     now: () => Date.now(),
   }
@@ -155,7 +159,13 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    for (const t of TOOLS) await $.tool.register({ name: t.name, description: t.description, inputSchema: t.inputSchema })
+    for (const t of TOOLS)
+      await $.tool.register({
+        name: t.name,
+        description: t.description,
+        inputSchema: t.inputSchema,
+        isDeferred: t.deferred ?? true,
+      })
     const env = async () => await $.process.hookEnv()
     const sid = async () => (await env()).CLAUDE_CODE_SESSION_ID ?? ''
     compaction = new Compaction(deps($, () => cli, sid), COMPACT_AT)
@@ -188,7 +198,7 @@ export const register: Register = (on, options) => {
   for (const t of TOOLS)
     on('tool.run', { tool: `mcp__claudestra__${t.name}` }, async ($, e) => {
       if (cli === undefined) return { deny: `claudestra ${VERSION} is not installed; the notice when this session started says how` }
-      return answer(await io($).run([cli, ...t.argv(e as Record<string, unknown>)], 120_000))
+      return answer(await io($).run([cli, ...t.argv(e as Record<string, unknown>)], t.timeoutMs ?? RUN_MS), t.reports)
     })
 
   on('session.compact', async ($, e, next) => {

@@ -30,7 +30,7 @@ Each time a session starts, the plugin does the following in the background; the
 
 ## Tools
 
-The plugin offers the claudestra commands sessions run most as tools, each running the CLI: `whoami`, `show`, `summary`, `session_list`, `staff_list`, `open_items_list` and `permissions`, which read and answer with JSON, and `open_items_add`, `open_items_update` and `open_items_delete`. They appear as `mcp__claudestra__<name>`, so permission rules can allow or deny each one; claudestra applies its own rules to every call, as it does on the command line.
+The plugin offers every claudestra command a session may run as a tool, each running the CLI and named after the command, such as `session_stop` or `staff_rotate`. They appear as `mcp__claudestra__<name>`, so permission rules can allow or deny each one; claudestra applies its own rules to every call, as it does on the command line. The ten sessions use most (`whoami`, `show`, `summary`, `session_list`, `staff_list`, `open_items_list`, `permissions`, and adding, updating and deleting open items) are in every session's tool list; the rest wait behind Claude Code's tool search, so a session that never uses claudestra pays little for them. What is the user's alone, such as purging the trash or setting preferences, and what needs a terminal, such as `session attach` and `setup`, stays on the command line.
 
 ## Compaction
 

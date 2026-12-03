@@ -2,7 +2,7 @@
 // context is refused once, a busy staffer is compacted past its threshold, an automatic compaction is never
 // held but noted ahead of time, and a request from `claudestra session compact` is answered.
 import { expect, test } from 'claude-code/testing'
-import { Compaction, type Deps, HELD, NEAR, REPEAT_MS, SMALL } from '../hooks/compact'
+import { type Answer, Compaction, type Deps, HELD, NEAR, REPEAT_MS, SMALL } from '../hooks/compact'
 
 function standIns(o: { tokens?: number; point?: number; staffer?: boolean; busy?: boolean } = {}) {
   const s = {
@@ -14,6 +14,7 @@ function standIns(o: { tokens?: number; point?: number; staffer?: boolean; busy?
     prompts: [] as string[],
     notes: [] as string[],
     compacted: [] as (string | undefined)[],
+    answers: [] as Answer[],
   }
   const d: Deps = {
     tokens: async () => s.tokens,
@@ -26,6 +27,7 @@ function standIns(o: { tokens?: number; point?: number; staffer?: boolean; busy?
       s.compacted.push(instructions)
       return true
     },
+    answer: async a => void s.answers.push(a),
     later: fn => fn(),
     now: () => s.now,
   }
@@ -172,4 +174,28 @@ test('a compaction the plugin makes starts everything over, since it does not he
 test('just after a compaction, the context is not known, and the refusal says so', async () => {
   const { d } = standIns({ tokens: undefined })
   expect(await new Compaction(d, 300_000).manual()).toContain('nothing sent since it was last compacted')
+})
+
+test("a rotation's request has the records turn alone, and is answered again when the turn ends", async () => {
+  const { s, d } = standIns({ tokens: 40_000 })
+  const c = new Compaction(d, 300_000)
+  expect(await c.requested({ id: 'r1', records: true, compact: false, by: 'its manager' })).toEqual({
+    id: 'r1',
+    outcome: 'recording',
+  })
+  expect(s.prompts[0]).toContain('rotated, by its manager')
+  expect(s.prompts[0]).toContain('open items')
+  await c.turnEnded(false)
+  await settle()
+  expect(s.answers).toEqual([{ id: 'r1', outcome: 'recorded' }])
+  expect(s.compacted).toEqual([])
+})
+
+test("an interrupted records turn for a rotation is reported, not taken as done", async () => {
+  const { s, d } = standIns({ tokens: 400_000 })
+  const c = new Compaction(d, 300_000)
+  await c.requested({ id: 'r1', compact: false })
+  await c.turnEnded(true)
+  expect(s.answers).toEqual([{ id: 'r1', outcome: 'skipped', reason: 'the records turn was interrupted' }])
+  expect(s.prompts).toHaveLength(1) // past its threshold, but no compaction's records turn follows
 })
