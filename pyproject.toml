@@ -1,6 +1,6 @@
 [project]
 name = "claudestra"
-version = "0.5.1"
+version = "0.5.2"
 description = "Orchestrate Claude Code sessions as your machines' long-lived staff, with a chain of command."
 readme = "README.md"
 license = "Apache-2.0"

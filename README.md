@@ -27,7 +27,7 @@ On Claude Code older than 2.1.275, add the marketplace first with `/plugin marke
 When a session starts, the plugin checks that the claudestra version it pins is installed. If it is not, the plugin shows the install command, and a session can offer to run it for you; turn on the plugin's `auto_install` option in `/config` to have the plugin run it itself. To install the CLI yourself, with or without the plugin:
 
 ```
-uv tool install git+https://github.com/adityaruplaha/claudestra@v0.5.1
+uv tool install git+https://github.com/adityaruplaha/claudestra@v0.5.2
 ```
 
 Then run this in a terminal:
