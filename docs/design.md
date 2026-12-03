@@ -4,7 +4,7 @@ This document explains what claudestra does, the rules it enforces, and what it 
 
 ## 1. Overview
 
-claudestra runs long-lived Claude Code sessions as a staff, on one or more machines, with some sessions managing others within limits you set. It tracks every session on each machine, starts and stops sessions in its own tmux session with Remote Control on, moves sessions between folders and machines, finds forks and stale state, and moves sessions to a trash instead of deleting them.
+claudestra runs Claude Code sessions as a long-lived staff, on one or more machines, with some sessions managing others within limits you set. It tracks every session on each machine, starts and stops sessions in its own tmux session with Remote Control on, moves sessions between folders and machines, finds forks and stale state, and moves sessions to a trash instead of deleting them.
 
 It consists of a command-line tool, `claudestra` (also installed as `clost`), and a Claude Code plugin. The plugin keeps the tool installed at a pinned version, keeps claudestra's guard in place (§5), handles compaction for staffers, exposes common commands as tools, and ships skills that teach sessions to use claudestra and to work with each other.
 

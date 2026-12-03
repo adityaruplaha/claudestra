@@ -2,7 +2,7 @@
   "name": "claudestra",
   "displayName": "claudestra",
   "version": "0.5.1",
-  "description": "Orchestrate long-lived Claude Code sessions as a staff, with a chain of command: checks for the claudestra CLI (or installs it, if allowed), keeps its guard in place, and ships its skills.",
+  "description": "Orchestrate Claude Code sessions as a long-lived staff, with a chain of command: checks for the claudestra CLI (or installs it, if allowed), keeps its guard in place, and ships its skills.",
   "author": {
     "name": "Adityarup Laha",
     "email": "me@adityaruplaha.me",

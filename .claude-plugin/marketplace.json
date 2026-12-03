@@ -9,5 +9,5 @@
       "source": "./plugin"
     }
   ],
-  "description": "claudestra's own marketplace: one plugin that orchestrates long-lived Claude Code sessions as a staff."
+  "description": "claudestra's own marketplace: one plugin that orchestrates Claude Code sessions as a long-lived staff."
 }

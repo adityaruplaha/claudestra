@@ -1,11 +1,11 @@
 ---
 name: cli
-description: Use when working with claudestra (`claudestra`, also `clost`), which runs long-lived Claude Code sessions as a staff with a chain of command - finding out who you are to it, listing, starting, stopping, spawning, renaming, moving or trashing sessions, hiring, dismissing and rotating staffers, keeping or reading a project's open items, checking what this session may do, or when a claudestra command refuses.
+description: Use when working with claudestra (`claudestra`, also `clost`), which runs Claude Code sessions as a long-lived staff with a chain of command - finding out who you are to it, listing, starting, stopping, spawning, renaming, moving or trashing sessions, hiring, dismissing and rotating staffers, keeping or reading a project's open items, checking what this session may do, or when a claudestra command refuses.
 ---
 
 # Working with claudestra
 
-claudestra runs long-lived Claude Code sessions as a machine's **staff**. A **staffer** is a session with a staff file: a name, the folder it works in on each machine, and what it works on. A **manager** has folder scope, over the staffers working inside its folder; a **device scope** is a machine's top manager; a **specialist** has no scope. **The user** is the person at the terminal, and alone decides who is on the staff with what scope.
+claudestra runs Claude Code sessions as a machine's long-lived **staff**. A **staffer** is a session with a staff file: a name, the folder it works in on each machine, and what it works on. A **manager** has folder scope, over the staffers working inside its folder; a **device scope** is a machine's top manager; a **specialist** has no scope. **The user** is the person at the terminal, and alone decides who is on the staff with what scope.
 
 This skill is the commands and who may run them. claudestra's plugin has three more: **`sessions`**, for whether a session is finished, removing sessions, settling forks, how sessions are filed, and moving them; **`coordination`**, for messaging, briefing and handing work to other sessions; and **`fan-outs`**, for running many subagents on one job.
 

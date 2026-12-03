@@ -1,6 +1,6 @@
 # claudestra plugin
 
-claudestra runs long-lived Claude Code sessions as a machine's staff, with a chain of command: it keeps track of every session, starts and stops sessions in tmux, lets sessions manage other sessions within limits the user sets, and removes sessions to a trash rather than deleting them. This plugin checks that the claudestra CLI is installed, keeps its guard in place, and ships the skills that teach sessions to use it. The CLI and its documentation are in the [repository](https://github.com/adityaruplaha/claudestra).
+claudestra runs Claude Code sessions as a machine's long-lived staff, with a chain of command: it keeps track of every session, starts and stops sessions in tmux, lets sessions manage other sessions within limits the user sets, and removes sessions to a trash rather than deleting them. This plugin checks that the claudestra CLI is installed, keeps its guard in place, and ships the skills that teach sessions to use it. The CLI and its documentation are in the [repository](https://github.com/adityaruplaha/claudestra).
 
 Linux only; it needs [uv](https://docs.astral.sh/uv/) and tmux.
 

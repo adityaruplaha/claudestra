@@ -52,7 +52,7 @@ class Group(TyperGroup):
 
 app = typer.Typer(
     cls=Group,
-    help="claudestra: orchestrate long-lived Claude Code sessions as a staff, with a chain of command (docs/design.md). Bare `claudestra` at a terminal opens a menu.",
+    help="claudestra: orchestrate Claude Code sessions as a long-lived staff, with a chain of command (docs/design.md). Bare `claudestra` at a terminal opens a menu.",
     rich_markup_mode="rich",
     context_settings={"help_option_names": ["-h", "--help"]},
     pretty_exceptions_show_locals=False,
