@@ -18,7 +18,7 @@ from . import listing, select
 from .base import Ctx, Group, refusing, staff_app
 from .output import Changes, Shown
 from .session import new_session_line
-from .ui import OPTIONS, ClaudePath, Socket, claude_to_run, fail
+from .ui import OPTIONS, ClaudePath, Socket, claude_to_run, fail, interactive
 
 HIRABLE = select.Sessions(staff=False, here=True)
 
@@ -371,15 +371,22 @@ def scope(
     ctx: typer.Context,
     staffer: STAFFER.arg = None,
     value: Annotated[
-        str | None, typer.Argument(help="device, folder or none; picked at a terminal.", show_default=False)
+        str | None,
+        typer.Argument(
+            help="device, folder or none; picked at a terminal, and left out off one, the scope it has.",
+            show_default=False,
+        ),
     ] = None,
-) -> Changes:
+) -> Changes | Shown:
     """Give a staffer device or folder scope, or `none` to clear it (the user's; folder scope, on its own machine,
-    a device scope's where the user allows it)."""
+    a device scope's where the user allows it). With no scope given off a terminal, show the one it has."""
     c: Ctx = ctx.obj
     sid = STAFFER.get(staffer)
     now = c.trust.scopes.get(sid) or "none"
-    chosen = value if value is not None else SCOPE.where(message=f"Which scope? It has {now}.").get()
+    if value is None and not interactive():
+        name = c.name_of(sid) or sid
+        return Shown({"staffer": name, "session": sid, "scope": now}, [Text(f"{name}: {now}")])
+    chosen = value if value is not None else SCOPE.where(message="Which scope?", current=now).get()
     chosen = SCOPE.resolve(chosen)
     changes = Changes()
     changes.one(c.name_of(sid) or sid, StaffScope(sid, None if chosen == "none" else chosen))
@@ -393,18 +400,24 @@ ON_OFF = select.OneOf({"on": "its login unit starts it", "off": "it is started b
 def autostart(
     ctx: typer.Context,
     staffer: STAFFER.arg = None,
-    value: Annotated[str | None, typer.Argument(help="on or off; picked at a terminal.", show_default=False)] = None,
+    value: Annotated[
+        str | None,
+        typer.Argument(help="on or off; picked at a terminal, and left out off one, what it is.", show_default=False),
+    ] = None,
     machine: Annotated[
         str | None, typer.Option("--machine", help="The machine, as trust.yaml names it; default: this one.")
     ] = None,
-) -> Changes:
+) -> Changes | Shown:
     """Whether a machine's login unit starts a staffer (the user's; on its own machine, a device scope's where the
-    user allows it)."""
+    user allows it). With no value given off a terminal, show whether it does."""
     c: Ctx = ctx.obj
     host = machine or c.machine.hostname
     sid = STAFFER.where(on=host).get(staffer)
     now = "on" if sid in c.trust.autostart(host) else "off"
-    chosen = ON_OFF.resolve(value) if value is not None else ON_OFF.where(message=f"Autostart? It is {now}.").get()
+    if value is None and not interactive():
+        name = c.name_of(sid) or sid
+        return Shown({"staffer": name, "session": sid, "machine": host, "autostart": now}, [Text(f"{name}: {now}")])
+    chosen = ON_OFF.resolve(value) if value is not None else ON_OFF.where(message="Autostart?", current=now).get()
     changes = Changes()
     changes.one(c.name_of(sid) or sid, StaffAutostart(sid, chosen == "on", machine))
     return changes

@@ -64,14 +64,22 @@ def _table(
     return items, hint + ("\n" + " " * (3 + indent) + header if columns else "")
 
 
-def pick(message: str, choices: list[tuple[str, Row]], what: str, columns: tuple[str, ...] = ()) -> str:
-    """One value from (value, row) pairs, picked at a terminal from a table that filters as one types."""
+def pick(
+    message: str, choices: list[tuple[str, Row]], what: str, columns: tuple[str, ...] = (), current: str | None = None
+) -> str:
+    """One value from (value, row) pairs, picked at a terminal from a table that filters as one types, the pointer
+    on `current` to begin with."""
     _need(what)
     if not choices:
         raise fail(f"there is no {what} to choose from")
     items, instruction = _table(columns, choices, "(type to filter)", indent=0)
     answer = questionary.select(
-        message, choices=items, use_search_filter=True, use_jk_keys=False, instruction=instruction
+        message,
+        choices=items,
+        default=next((i for i in items if i.value == current), None),
+        use_search_filter=True,
+        use_jk_keys=False,
+        instruction=instruction,
     ).ask()
     if answer is None:
         raise typer.Exit(130)
@@ -111,6 +119,7 @@ class Selector:
     columns: tuple[str, ...] = ()  # the picker's column headers, as the matching list names them
     checked: frozenset = frozenset()  # for a selector of many, what is ticked to begin with
     none: bool = False  # for a selector of many, whether ticking nothing is an answer
+    current: str | None = None  # for a selector of one, the value the pointer starts on
 
     def __init__(self, *, many: bool = False, message: str | None = None, help: str | None = None):
         self.many = many
@@ -141,7 +150,7 @@ class Selector:
             )
             return [self.resolve(t) for t in tokens]
         if token is None:
-            token = pick(self.message, self.choices(), self.what, self.columns)
+            token = pick(self.message, self.choices(), self.what, self.columns, self.current)
         return self.resolve(token)
 
     def complete(self, incomplete: str) -> list[tuple[str, str]]:

@@ -255,3 +255,19 @@ def test_tags_are_ticked_set_added_and_removed(home: Home, as_him, at_terminal, 
     assert r.exit_code == 1 and "is not tagged no-purge" in r.output and tags_of(A) == ["machine-bound"]
     r = run(app, [*home.cli_args(), "tags", "--json"])
     assert {"kind": "folder", "folder": "~/lab", "machine": HERE, "tags": ["machine-bound"]} in json.loads(r.output)
+
+
+def test_scope_and_autostart_with_no_value_off_a_terminal_show_what_it_has(home: Home, as_him):
+    """At a terminal the picker starts on the current value; off one, leaving the value out reads it."""
+    import json
+
+    home.transcript(A, home.folder("w"))
+    home.staff_file(A, "one", {HERE: "~/w"})
+    home.trust(
+        f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable_id()}\n    autostart: [{A}]\n"
+        f"sessions:\n  {A}:\n    scope: folder\n"
+    )
+    r = run(app, [*home.cli_args(), "staff", "scope", "one"])
+    assert r.exit_code == 0 and "one: folder" in r.output
+    r = run(app, [*home.cli_args(), "--json", "staff", "autostart", "one"])
+    assert r.exit_code == 0 and json.loads(r.output)["autostart"] == "on"

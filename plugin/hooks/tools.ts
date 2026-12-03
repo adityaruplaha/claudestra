@@ -406,21 +406,25 @@ export const TOOLS: Tool[] = [
   {
     name: 'staff_scope',
     description:
-      "Change a staffer's scope to device, folder or none, where the user has delegated it; `show` gives the scope it has.",
-    inputSchema: object(
-      { staffer: STAFFER, value: { type: 'string', enum: ['device', 'folder', 'none'] } },
-      ['staffer', 'value'],
-    ),
-    argv: i => ['staff', 'scope', '--yes', ...positionals(i.staffer, i.value)],
+      "A staffer's scope, or with `value` a change to it (device, folder or none), where the user has delegated it.",
+    inputSchema: object({ staffer: STAFFER, value: { type: 'string', enum: ['device', 'folder', 'none'] } }, ['staffer']),
+    argv: i => ['staff', 'scope', str(i.value) ? '--yes' : '--json', ...positionals(i.staffer, i.value)],
   },
   {
     name: 'staff_autostart',
-    description: 'Turn on or off whether a staffer starts at login, where the user has delegated it.',
+    description:
+      'Whether a staffer starts at login, or with `value` (on or off) a change to it, where the user has delegated it.',
     inputSchema: object(
       { staffer: STAFFER, value: { type: 'string', enum: ['on', 'off'] }, machine: { type: 'string' } },
-      ['staffer', 'value'],
+      ['staffer'],
     ),
-    argv: i => ['staff', 'autostart', '--yes', ...opt('--machine', i.machine), ...positionals(i.staffer, i.value)],
+    argv: i => [
+      'staff',
+      'autostart',
+      str(i.value) ? '--yes' : '--json',
+      ...opt('--machine', i.machine),
+      ...positionals(i.staffer, i.value),
+    ],
   },
   {
     name: 'staff_history_list',
