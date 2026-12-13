@@ -15,6 +15,7 @@ from rich.text import Text
 
 from ..actions.session_list import List
 from ..caller import Refused
+from ..ops import claude_version
 from ..portable import given_folder
 from ..session import Session
 from ..trust import tilde
@@ -51,6 +52,7 @@ def ls_cmd(ctx: typer.Context) -> Shown:
     c: Ctx = ctx.obj
     found = refusing(List().perform)
     home = c.fs.home
+    newest = claude_version.current()
 
     def m(s):
         return found.metrics.get(s.session_id)
@@ -60,6 +62,7 @@ def ls_cmd(ctx: typer.Context) -> Shown:
             listing.Column("session", lambda s: listing.short_id(s.session_id)),
             listing.Column("name", lambda s: listing.name(label(s))),
             listing.Column("state", state_text),
+            listing.Column("claude", lambda s: listing.claude_version(s.runs, newest)),
             listing.Column("folder", lambda s: where(s, home)),
             listing.Column("size", lambda s: listing.amount(m(s) and m(s).size_bytes, "B")),
             listing.Column("context", lambda s: listing.amount(m(s) and m(s).context_tokens)),
@@ -78,6 +81,7 @@ def ls_cmd(ctx: typer.Context) -> Shown:
             "scope": c.trust.scope(s.session_id),
             "tags": sorted(c.trust.tags(s.folder, s.homes[0] if s.homes else None, s.session_id)),
             "last_active": when(s.mtime),
+            **listing.running_version(s.runs, newest),
             **(m(s).record() if m(s) else {}),
         },
         title=f"{c.machine.hostname}: {found.total} sessions, {found.running} running",
@@ -88,6 +92,7 @@ def ls_cmd(ctx: typer.Context) -> Shown:
                 listing.short_id(r.session_id),
                 listing.name(r.name),
                 Text(f"{r.kind} {r.status or ''} (pid {r.pid}), no transcript yet".replace("  ", " "), style="yellow"),
+                listing.claude_version([r], newest),
                 tilde(r.cwd, home) if r.cwd else "-",
                 "-",
                 "",
@@ -97,6 +102,7 @@ def ls_cmd(ctx: typer.Context) -> Shown:
                 "name": r.name,
                 "folder": r.cwd,
                 "state": f"{r.kind} {r.status or ''}".strip(),
+                **listing.running_version([r], newest),
                 "transcript": False,
             },
         )
@@ -120,6 +126,10 @@ def show(ctx: typer.Context, session: ANY.arg = None) -> Shown:
     session = ANY.get(session)
     info = refusing(session.show().perform)
     s = session.record
+    newest = claude_version.current()
+    if s.runs:
+        info["claude_versions"] = listing.running_version(s.runs, newest)["claude_versions"]
+        info["outdated"] = claude_version.outdated(s.runs, newest)
     t = Table.grid(padding=(0, 2))
     t.add_column(style="bold", no_wrap=True)
     t.add_column(overflow="fold")
@@ -130,9 +140,15 @@ def show(ctx: typer.Context, session: ANY.arg = None) -> Shown:
             v = "\n".join(f"{kk}: {vv}" for kk, vv in v.items())
         elif isinstance(v, list):
             v = "\n".join(str(x) for x in v)
+        if k == "outdated":
+            v = f"yes, {newest} is installed" if v else "no"
         t.add_row(
             k.replace("_", " "),
-            state_text(s) if k == "state" else Text(str(v), style="red" if k == "drop_in_problem" else ""),
+            state_text(s)
+            if k == "state"
+            else listing.claude_version(s.runs, newest)
+            if k == "claude_versions"
+            else Text(str(v), style="red" if k == "drop_in_problem" or (k == "outdated" and info["outdated"]) else ""),
         )
     return Shown(info, [t])
 
@@ -211,6 +227,32 @@ def _sessions(c: Ctx, refs: list[str], autostart: bool, chooser: select.Sessions
     return (chooser or RESTARTABLE).get(refs or None)
 
 
+def _may_restart(s: Session) -> bool:
+    try:
+        s.stop().authorize()
+        s.start("").authorize()
+    except Refused:
+        return False
+    return True
+
+
+def _outdated(c: Ctx, names: list[str], exe: str) -> tuple[list[Session], set[str]]:
+    """The sessions named, and every running staffer on a Claude Code older than `exe`'s that the caller may
+    restart; the IDs of the latter. Another's staffer is not found, rather than found and refused."""
+    newest = claude_version.of(exe)
+    if newest is None:
+        raise fail(f"refused: {exe} --version gives no version, so which sessions are outdated is not known")
+    named = RESTARTABLE.get(names) if names else []
+    seen = {s.id for s in named}
+    found = [
+        x
+        for s in c.model.sessions.values()
+        if s.staff_file and s.session_id not in seen and claude_version.outdated(s.runs, newest)
+        if _may_restart(x := Session(s.session_id))
+    ]
+    return named + found, {s.id for s in found}
+
+
 def lifecycle(
     c: Ctx,
     names: list[str],
@@ -222,17 +264,30 @@ def lifecycle(
     claude: str | None = None,
     compact: bool | None = None,
     timeout: float = 600.0,
+    outdated: bool = False,
+    recent_minutes: float = 10.0,
 ) -> Changes:
     caller = c.act(["pid-files", "proc-start", "slug-rule"])
     if caller.kind == "login" and not (autostart and do_start and not do_stop):
         raise fail("refused: the login unit only runs `claudestra autostart`")
     chooser = RESTARTABLE if do_stop and do_start else STOPPABLE if do_stop else STARTABLE
-    sessions = _sessions(c, names, autostart, chooser)
     exe = claude_to_run(caller.kind, claude, socket) if do_start else ""
+    guarded: set[str] = set()  # found by --outdated rather than named, so left alone if written recently
+    if outdated:
+        sessions, guarded = _outdated(c, names, exe)
+        if not sessions:
+            changes = Changes()
+            changes.say(
+                Text(f"no running staffer is on a Claude Code older than {claude_version.of(exe)}", style="green")
+            )
+            return changes
+    else:
+        sessions = _sessions(c, names, autostart, chooser)
     verb = "restart" if do_stop and do_start else "stop" if do_stop else "start"
 
     def steps(s: Session) -> list:
-        return ([s.stop(force, socket, compact, timeout)] if do_stop else []) + (
+        recent = recent_minutes if s.id in guarded else None
+        return ([s.stop(force, socket, compact, timeout, recent)] if do_stop else []) + (
             [s.start(exe, socket)] if do_start else []
         )
 
@@ -286,11 +341,37 @@ def restart(
     force: Force = False,
     compact: CompactAtStop = False,
     timeout: StopTimeout = 600.0,
+    outdated: Annotated[
+        bool,
+        typer.Option(
+            "--outdated",
+            help="Also every running staffer on a Claude Code older than the one a start would run.",
+        ),
+    ] = False,
+    recent_minutes: Annotated[
+        float,
+        typer.Option(
+            "--recent-minutes",
+            help="With --outdated, leave alone a staffer it found whose session was written this recently.",
+        ),
+    ] = 10.0,
     socket: Socket = None,
 ) -> Changes:
-    """Stop, then start; the stop is `session stop`'s, records turn included."""
+    """Stop, then start; the stop is `session stop`'s, records turn included. With --outdated, every running staffer
+    on an older Claude Code than the one a start would run is restarted too, except one written within
+    --recent-minutes, which may be in use."""
     return lifecycle(
-        ctx.obj, sessions or [], force, socket, True, True, claude=claude, compact=compact or None, timeout=timeout
+        ctx.obj,
+        sessions or [],
+        force,
+        socket,
+        True,
+        True,
+        claude=claude,
+        compact=compact or None,
+        timeout=timeout,
+        outdated=outdated,
+        recent_minutes=recent_minutes,
     )
 
 

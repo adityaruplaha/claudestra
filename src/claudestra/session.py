@@ -156,10 +156,17 @@ class Session:
 
         return Start(self, claude, socket)
 
-    def stop(self, force: bool = False, socket: str | None = None, compact: bool | None = None, timeout: float = 600.0):
+    def stop(
+        self,
+        force: bool = False,
+        socket: str | None = None,
+        compact: bool | None = None,
+        timeout: float = 600.0,
+        recent_minutes: float | None = None,
+    ):
         from .actions.session_stop import Stop
 
-        return Stop(self, force, socket, compact, timeout)
+        return Stop(self, force, socket, compact, timeout, recent_minutes)
 
     def move(self, dest: Path, src: Path | None = None, exact: bool = False, copy_memory: bool = False):
         from .actions.session_move import Move

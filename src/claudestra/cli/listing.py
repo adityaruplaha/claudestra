@@ -112,6 +112,26 @@ def amount(n: int | None, unit: str = "") -> Text:
     return Text(f"{n}{unit}")
 
 
+def claude_version(runs, newest: str | None) -> Text:
+    """The Claude Code version a running session runs, in red with `outdated` where a start would run a newer one;
+    a dash for a stopped one."""
+    from ..ops import claude_version as cv
+
+    versions = sorted({r.version for r in runs if r.version}, key=lambda v: cv.key(v) or ())
+    if not versions:
+        return Text("-", style="dim")
+    if cv.outdated(runs, newest):
+        return Text(f"{', '.join(versions)} outdated", style="red")
+    return Text(", ".join(versions))
+
+
+def running_version(runs, newest: str | None) -> dict:
+    """The same, for JSON: the version each run reports, and whether any is older than `newest`."""
+    from ..ops import claude_version as cv
+
+    return {"claude_versions": sorted({r.version for r in runs if r.version}), "outdated": cv.outdated(runs, newest)}
+
+
 def dim(text: str | None) -> Text:
     return Text(text or "-", style="dim")
 

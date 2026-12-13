@@ -262,11 +262,19 @@ export const TOOLS: Tool[] = [
     name: 'session_restart',
     description:
       "Stop and start sessions in claudestra's tmux; the stop is `session_stop`'s, records turn included. A staffer " +
-      'with a rotation pending starts its new session instead of resuming.',
-    inputSchema: object({ sessions: SESSIONS, compact: { type: 'boolean' }, force: { type: 'boolean' } }, ['sessions']),
+      'with a rotation pending starts its new session instead of resuming. `outdated` adds every running staffer on ' +
+      'an older Claude Code than a start would run, except one whose session was written within `recent_minutes` ' +
+      '(10 unless given), which may be in use; give `sessions`, `outdated` or both.',
+    inputSchema: object({
+      sessions: SESSIONS,
+      compact: { type: 'boolean' },
+      force: { type: 'boolean' },
+      outdated: { type: 'boolean' },
+      recent_minutes: { type: 'number' },
+    }),
     argv: i => [
       'session', 'restart', '--yes', ...waitFor(undefined), ...flag('--compact', i.compact), ...flag('--force', i.force),
-      ...positionals(i.sessions),
+      ...flag('--outdated', i.outdated), ...numOpt('--recent-minutes', i.recent_minutes), ...positionals(i.sessions),
     ],
     timeoutMs: LONG_MS,
   },

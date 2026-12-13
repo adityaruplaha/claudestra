@@ -22,6 +22,7 @@ from .common import (
     guard,
     log,
     move_path,
+    refuse_if_recent,
     refuse_if_running,
     refuse_link_conflicts,
     remove_tree,
@@ -46,10 +47,7 @@ def plan(fs: ClaudeFS, trust: Trust, s: SessionRecord, recent_minutes: float) ->
     """What trashing the session takes, refusing what cannot be done. Who may is the action's to decide."""
     refuse_if_running(fs, s)
     # A crash leaves no pid file, so a session written very recently may still be open somewhere.
-    if (age := (time.time() - s.mtime) / 60) < recent_minutes:
-        raise Refused(
-            f"{s.session_id} was written {age:.0f} min ago; wait, or pass --recent-minutes 0 if the user is sure it is closed"
-        )
+    refuse_if_recent(s, recent_minutes)
     st = stores(fs, s, fs.read_meta(fs.transcript(s.homes[0], s.session_id), s.session_id).secondary_ids)
     refuse_link_conflicts(fs, st.paths())
     for p in st.paths():

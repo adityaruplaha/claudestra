@@ -7,7 +7,8 @@ where the user's `compact-when` is `every-stop`), it is compacted through `sessi
 compaction comes after the same records turn. A staffer in the middle of a turn is refused, since its records turn
 could not start; `force` stops it at once, with neither. One whose plugin is missing, or older than the records turn
 alone, is stopped with a note that its records were not brought up to date: the turn is there to keep records, not
-to guard the stop. A session off the staff is stopped as it is.
+to guard the stop. A session off the staff is stopped as it is. Given `recent_minutes`, as `session restart
+--outdated` gives it, a session whose transcript was written that recently is refused, as one in use.
 
 The records turn runs claudestra inside the staffer, so a stop that gives one takes no lock.
 """
@@ -17,7 +18,7 @@ from __future__ import annotations
 from ..caller import Refused
 from ..ops import compact as compact_ops
 from ..ops import preferences as prefs
-from ..ops.common import log
+from ..ops.common import log, refuse_if_recent
 from .base import SessionAction, Workflow, tmux
 from .permissions import D_MANAGER, D_UNMANAGED, MANAGER, USER, Relations
 from .session_wait import Wait
@@ -78,9 +79,11 @@ class Stop(SessionAction):
         socket: str | None = None,
         compact: bool | None = None,
         timeout: float = 600.0,
+        recent_minutes: float | None = None,
     ):
         super().__init__(session)
         self.force, self.socket, self.timeout = force, socket, timeout
+        self.recent_minutes = recent_minutes  # given, a session written this recently is left alone, as in use
         self.compact = compact  # None: as the user's `compact-when` says
         self.first: str | None = None  # what comes before the stop: "records", "compact" or "unrecorded"
 
@@ -100,6 +103,8 @@ class Stop(SessionAction):
     def check(self) -> None:
         self.first = None
         s = self.session
+        if self.recent_minutes is not None and s.here:
+            refuse_if_recent(s.record, self.recent_minutes, "it may be in use; name it to restart it anyway")
         if self.force or not s.on_staff or (pid := s.running_pid) is None:
             return
         w = s.window(self.socket)

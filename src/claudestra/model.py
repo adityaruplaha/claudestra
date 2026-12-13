@@ -39,6 +39,7 @@ class Run:
     cwd: str | None
     name: str | None
     bridge_id: str | None
+    version: str | None = None  # the Claude Code version running it, from its pid file
 
 
 @dataclass
@@ -162,6 +163,7 @@ def build(fs: ClaudeFS, trust: Trust, machine: Machine | None = None) -> Model:
             _str(pf.raw, "cwd"),
             _str(pf.raw, "name"),
             _str(pf.raw, "bridgeSessionId"),
+            _str(pf.raw, "version"),
         )
         runs.append(run)
         if s := sessions.get(run.session_id):

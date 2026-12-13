@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -122,6 +123,16 @@ def refuse_if_running(fs: ClaudeFS, s: SessionRecord) -> None:
         raise Refused(f"{s.session_id} is running (pid {pid}); stop it first")
     if any(j.state in LIVE_JOB_STATES for j in s.jobs):
         raise Refused(f"{s.session_id} has a live background job; stop it with claude agents first")
+
+
+def refuse_if_recent(
+    s: SessionRecord,
+    recent_minutes: float,
+    then: str = "wait, or pass --recent-minutes 0 if the user is sure it is closed",
+) -> None:
+    """Refuse a session whose transcript was written less than `recent_minutes` ago, saying what to do `then`."""
+    if (age := (time.time() - s.mtime) / 60) < recent_minutes:
+        raise Refused(f"{s.session_id} was written {age:.0f} min ago; {then}")
 
 
 def move_path(src: Path, dst: Path) -> None:

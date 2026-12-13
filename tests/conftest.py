@@ -216,6 +216,15 @@ def no_update_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(updates, "refresh_later", lambda home: None)
 
 
+@pytest.fixture(autouse=True)
+def no_real_claude_version(monkeypatch: pytest.MonkeyPatch):
+    """No test asks the machine's own claude its version, which a CI runner lacks: what PATH would give is unknown,
+    so nothing reads as outdated unless a test names the claude to compare with."""
+    from claudestra.ops import claude_version
+
+    monkeypatch.setattr(claude_version, "current", lambda exe=None: claude_version.of(exe) if exe else None)
+
+
 class _NoSystemctl:
     """subprocess for ops/unit.py in tests: records what would have run, and runs nothing."""
 
