@@ -1,9 +1,11 @@
 """`claudestra staff local-folder assign`: give a staffer whose session lives on another machine a folder on this
 one, in its staff file, so that it can be moved or fetched here and is listed with a folder. Only for a staffer
-with no transcript here: one that lives here has its folder from where its session is filed, and `session move`
-changes it; `local-folder remove` takes the folder away again. Not for a device scope while
-the user's preference `device-scopes-machine-bound` holds; with it off, a device scope gets a warning. The user's, and a device scope's, since the device scope answers for what is on its machine; the
-staffer's own manager is on the other machine. Who may act on the staffer is unchanged."""
+that lives elsewhere: one that lives here has its folder from where its session is filed, and `session move`
+changes it; `local-folder remove` takes the folder away again. Not for a device scope while the user's preference
+`device-scopes-machine-bound` holds; with it off, a device scope gets a warning. The user's, and a device scope's
+(its relation to such a staffer is `device over a visitor`), since the device scope answers for what is on its
+machine. A folder here does not put the staffer under this machine's device scope: it still answers to the
+machine it lives on."""
 
 from __future__ import annotations
 
@@ -15,14 +17,14 @@ from ..ops.common import log
 from ..portable import given_folder
 from ..trust import set_staff_folder, tilde, update_staff_file
 from .base import SessionAction
-from .permissions import D_DEVICE, D_MANAGED, D_MANAGER, D_UNMANAGED, USER, Relations
+from .permissions import D_VISITOR, USER, Relations
 
 
 class AssignLocalFolder(SessionAction):
     """On a staffer (claudestra.session.Staffer), whose staff file it changes."""
 
     verb = "staff local-folder assign"
-    who = Relations(frozenset({USER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE}))
+    who = Relations(frozenset({USER, D_VISITOR}))
     reversible = True
 
     def __init__(self, staffer, folder: Path):
@@ -36,7 +38,7 @@ class AssignLocalFolder(SessionAction):
 
     def check(self) -> None:
         st, host = self.staffer, self.context.machine.hostname
-        if st.here:
+        if st.resident:
             raise Refused(
                 f"{st.staff_name!r} lives on {host}, so its folder is where its session is filed; `session move` changes it"
             )

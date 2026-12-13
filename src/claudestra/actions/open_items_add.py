@@ -37,7 +37,7 @@ class OpenItemAdd(SessionAction):
         held = f.get("held_by")
         if held:
             sf = c.trust.named(held) or c.trust.staffer_now(held)
-            if sf is None or not items_ops.in_project(c.trust, self.session.id, sf.session):
+            if sf is None or not items_ops.in_project(c.trust, self.session.id, sf.session, c.model.sessions):
                 raise Refused(f"{held!r} is not a specialist in the project of {self.label!r}")
             held = sf.session
         self.item = {

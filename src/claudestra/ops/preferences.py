@@ -87,6 +87,13 @@ class Text:
 
 Preference = Choice | Number | Text
 
+# Preferences claudestra no longer has: one left in preferences.yaml is ignored, `config check` says so, and the
+# next `preferences set` drops it.
+RETIRED = {
+    "compact-before-stop": "`session stop` only stops; `session compact` compacts a running staffer first",
+    "compact-at": "Claude Code's own automatic compaction keeps a busy staffer's context in bounds",
+}
+
 PREFERENCES: dict[str, Preference] = {
     "finished-transcripts": Choice(
         "Once a session's work has gone out (a report handed in, a change merged), what happens to its conversation?",
@@ -132,22 +139,6 @@ PREFERENCES: dict[str, Preference] = {
         max_length=1000,
         unset="no one; a manager's open items are its record",
     ),
-    "compact-before-stop": Choice(
-        "Is a running staffer compacted before it is stopped, so that its next start resumes from a small context?",
-        {
-            "always": "always; `session stop` compacts it first, through claudestra's plugin",
-            "ask": "ask the user each time",
-            "never": "never",
-        },
-    ),
-    "compact-at": Number(
-        "Past how many tokens of context does claudestra's plugin compact a busy staffer between its turns? "
-        "0 leaves it to the staffer and the user.",
-        0,
-        1_000_000,
-        "tokens",
-        300_000,
-    ),
 }
 
 
@@ -178,6 +169,10 @@ def _read(config: Path) -> tuple[dict, list[str]]:
     except (OSError, yaml.YAMLError) as e:
         raise Refused(f"{p.name} cannot be read ({e})") from e
     raw = raw if isinstance(raw, dict) else {}
+    for key, why in RETIRED.items():
+        if key in raw:
+            raw.pop(key)
+            errors.append(f"{p.name}: {key}: retired ({why}); the next `claudestra preferences set` drops it")
     if not isinstance(version := raw.get("version", VERSION), int) or version > VERSION:
         raise Refused(
             f"{p.name} is version {version}, and this claudestra reads up to version {VERSION}; update claudestra"

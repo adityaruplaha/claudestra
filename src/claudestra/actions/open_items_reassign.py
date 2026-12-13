@@ -43,7 +43,7 @@ class OpenItemReassign(SessionAction):
         if t.scope(sf.session) is not None:
             self.to, self.held = sf.session, None
         else:
-            m = items_ops.manager_of(t, sf) if sf.folder is not None else None
+            m = items_ops.manager_of(t, sf, c.model.sessions) if sf.folder is not None else None
             if m is None:
                 raise Refused(f"{sf.name!r} answers to no manager on this machine, so no project here can hold it")
             self.to, self.held = m.session, sf.session

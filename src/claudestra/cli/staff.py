@@ -17,8 +17,7 @@ from ..ops import preferences as prefs
 from . import listing, select
 from .base import Ctx, Group, refusing, staff_app
 from .output import Changes, Shown
-from .session import new_session_line
-from .ui import OPTIONS, ClaudePath, Socket, claude_to_run, fail, interactive
+from .ui import OPTIONS, Socket, fail, interactive
 
 HIRABLE = select.Sessions(staff=False, here=True)
 
@@ -100,21 +99,21 @@ def staff_list(
     staff = sorted((sf for sf in t_.staff if wanted(sf)), key=lambda f: f.name)
 
     def boss(sf) -> str | None:
-        """Who it answers to here: its nearest folder manager, else a device scope, else the user (None)."""
-        if t_.scope(sf.session) == "device":
-            return None
-        over = t_.managers_over(sf)
-        if over:
-            return max(over, key=lambda m: len(m.folder.parts)).session
-        devices = [d for d in t_.device_managers() if d.session != sf.session]
-        return devices[0].session if devices else None
+        """Who it answers to, on the machine it lives on (`Trust.boss`): None for the user."""
+        b = t_.boss(sf, lives_here)
+        return b.session if b else None
+
+    def session_cell(sf) -> Text:
+        """Its session, marked where a rotation waits for its next start."""
+        cell = listing.short_id(sf.session)
+        return cell + Text("  rotation pending", style="yellow") if sf.pending_rotation else cell
 
     here = [sf for sf in staff if sf.folder is not None]
     if OPTIONS.json or not tree:
         return listing.Listing(
             [
                 listing.Column("name", lambda sf: listing.name(sf.name)),
-                listing.Column("session", lambda sf: listing.short_id(sf.session)),
+                listing.Column("session", session_cell),
                 listing.Column("scope", lambda sf: listing.scope(t_.scope(sf.session))),
                 listing.Column("lives on", lambda sf: listing.where(c, sf)),
                 listing.Column("folder here", lambda sf: listing.local_folder(c, sf), wrap=True),
@@ -126,9 +125,10 @@ def staff_list(
                 "resident": sf.session in lives_here,
                 "lives_on": listing.lives_on(c, sf),
                 "lost": listing.lost(c, sf),
+                "rotation_pending": sf.pending_rotation is not None,
                 "folder": str(sf.folder) if sf.folder else None,
                 "folders": sf.folders,
-                "answers_to": boss(sf) if sf.folder else None,
+                "answers_to": boss(sf),
             },
         ).of(staff)
     # --tree
@@ -144,7 +144,10 @@ def staff_list(
             label = Text(sf.name, style="bold") + Text(
                 f"  {scope_ + ' scope, ' if scope_ else ''}{tilde(sf.folder, c.fs.home)}", style="dim"
             )
-            nodes[sf.session] = nodes.get(boss(sf), root).add(label)
+            b = boss(sf)
+            if b not in nodes and not t_.resident(sf, lives_here):  # it answers to a staffer on another machine
+                label += Text(f"  lives on {t_.home(sf, lives_here)}, answers to {c.name_of(b) or b[:8]}", style="dim")
+            nodes[sf.session] = nodes.get(b, root).add(label)
         pending = [sf for sf in pending if sf not in placed]
     return Shown(None, [root])  # with --json, the list
 
@@ -201,28 +204,23 @@ def rotate(
         ),
     ] = None,
     recent_minutes: Annotated[
-        float, typer.Option("--recent-minutes", help="Refuse to trash an old session written this recently.")
+        float, typer.Option("--recent-minutes", help="Refuse a staffer whose session was written this recently.")
     ] = 10.0,
     reason: Annotated[
         str | None, typer.Option("--reason", help="Why, for its history; asked for at a terminal if not given.")
     ] = None,
-    timeout: Annotated[
-        float, typer.Option("--timeout", help="Seconds to wait for a running staffer's records turn.")
-    ] = 600.0,
-    claude: ClaudePath = None,
-    socket: Socket = None,
+    cancel: Annotated[bool, typer.Option("--cancel", help="Drop the rotation pending for it.")] = False,
 ) -> Changes:
-    """Give a staffer a new session, keeping its name, description, folders, scope and autostart; the old session,
+    """Log a rotation for a stopped staffer, which its next `session start`, `restart` or `autostart` carries out: a
+    new session takes its place, keeping its name, description, folders, scope and autostart, and the old session,
     if it has a transcript here, goes to the trash (as dismiss allows; one with a scope or autostart, the user's).
-    A running, idle staffer first brings its records up to date and is stopped, with no compaction."""
+    A running staffer is refused; logging again replaces the rotation pending, and --cancel drops it."""
     c: Ctx = ctx.obj
-    caller = c.act(["pid-files", "proc-start", "remote-control"])
+    c.act(["pid-files", "proc-start"])
     st = c.staffer(STAFFER.get(staffer))
-    action = st.rotate(
-        claude_to_run(caller.kind, claude, socket), prompt, recent_minutes, socket, REASON.get(reason), timeout
-    )
+    action = st.rotate(prompt, None if cancel else REASON.get(reason), recent_minutes, cancel)
     changes = Changes()
-    changes.one(st.staff_file.name, action, show=new_session_line)
+    changes.one(st.staff_file.name, action)
     return changes
 
 

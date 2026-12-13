@@ -1,6 +1,6 @@
 """`claudestra staff local-folder remove`: take this machine's folder out of the staff file of a staffer whose
-session lives on another machine, undoing `local-folder assign`. Only for a staffer with no transcript here, and
-only while its staff file names another machine's folder, so that it keeps one. Whose it is, is as for assign."""
+session lives on another machine, undoing `local-folder assign`. Only for a staffer that lives elsewhere, whose
+staff file then names that machine's folder too, so that it keeps one. Whose it is, is as for assign."""
 
 from __future__ import annotations
 
@@ -28,13 +28,10 @@ class RemoveLocalFolder(SessionAction):
 
     def check(self) -> None:
         st, host = self.staffer, self.context.machine.hostname
-        if st.here:
+        if st.resident:
             raise Refused(f"{st.staff_name!r} lives on {host}, so its folder here is where its session is filed")
-        sf = st.staff_file
-        if sf.folder is None:
+        if st.staff_file.folder is None:
             raise Refused(f"{st.staff_name!r} has no folder on {host}")
-        if not [h for h in sf.folders if str(h).lower() != host.lower()]:
-            raise Refused(f"{st.staff_name!r} has a folder only on {host}; its staff file would be left with none")
 
     def describe(self) -> list[str]:
         sf, c = self.staffer.staff_file, self.context

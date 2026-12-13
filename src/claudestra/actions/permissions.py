@@ -30,6 +30,7 @@ D_MANAGER = "device over a manager"  # a device scope, over a folder-scope staff
 D_UNMANAGED = "device over an unmanaged specialist"  # a device scope, over a specialist no manager holds
 D_MANAGED = "device over a managed specialist"  # a device scope, over a specialist under a manager
 D_DEVICE = "device over a device scope"  # a device scope, over another device scope
+D_VISITOR = "device over a visitor"  # a device scope, over a staffer that lives on another machine
 D_OTHER = "device over a session not on the staff"
 LOGIN_AUTOSTART = "the login unit, over an autostart staffer"
 NONE = "none"
@@ -49,6 +50,8 @@ def relation(subject: Caller, session) -> str:
     if subject.kind == "login":
         return LOGIN_AUTOSTART if st.autostart else NONE
     if subject.kind == "device":
+        if not st.resident:  # a folder here does not put it under this machine's device scope
+            return D_VISITOR
         if scope == "folder":
             return D_MANAGER
         if scope == "device":
@@ -87,7 +90,7 @@ def relation_to_folder(subject: Caller, folder: Path, sid: str) -> str:
         return USER if not c.restricted else NONE
     if subject.session == sid:
         return SELF
-    managers = c.trust.managers_of(folder, sid)
+    managers = c.trust.managers_of(folder, c.model.sessions, sid)
     if subject.kind == "device":
         return D_MANAGED if managers else D_UNMANAGED
     if (
@@ -182,7 +185,7 @@ def require_may_read(what: str, action, session) -> None:
     )
 
 
-RELATIONS = [USER, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_OTHER, LOGIN_AUTOSTART]
+RELATIONS = [USER, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_VISITOR, D_OTHER, LOGIN_AUTOSTART]
 
 # How trust.yaml's `permissions` section names each relation, and each subject kind a Kinds rule names.
 SLUGS = {
@@ -192,13 +195,14 @@ SLUGS = {
     D_UNMANAGED: "device-over-unmanaged",
     D_MANAGED: "device-over-managed",
     D_DEVICE: "device-over-device",
+    D_VISITOR: "device-over-visitor",
     D_OTHER: "device-over-unstaffed",
     LOGIN_AUTOSTART: "login-over-autostart",
 }
 KIND_SLUGS = {"human": "user", "device": "device", "folder": "manager", "unscoped": "specialist", "login": "login"}
 # What the config may add to a rule on a session, unless the rule says otherwise: any session's relation but
 # the login unit's, which only ever starts staffers at login.
-SESSION_GRANTABLE = frozenset({MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_OTHER})
+SESSION_GRANTABLE = frozenset({MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_VISITOR, D_OTHER})
 
 
 def overrides(verb: str) -> tuple[frozenset[str], frozenset[str]]:

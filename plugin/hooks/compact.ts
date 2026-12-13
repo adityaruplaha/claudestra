@@ -1,15 +1,15 @@
 // What the plugin does about compaction, so that a staffer's records are current when its conversation is
-// compacted and a busy staffer's context stays small (docs/architecture.md §6.8). For a staffer:
+// compacted (docs/architecture.md §6.8). Claude Code's own automatic compaction keeps a busy staffer's context in
+// bounds; the plugin never compacts on its own. For a staffer:
 // - a /compact typed into it waits for one turn, in which it brings its open items and its state file, if it
 //   has one, up to date; the plugin compacts it as soon as that turn ends;
 // - a /compact under SMALL tokens is refused once, since compacting that early saves little and pays to
 //   cache the context again; typed again within REPEAT_MS it goes ahead;
-// - past `compactAt` tokens, the plugin compacts it itself, records first;
 // - an automatic compaction is never held, since the plugin cannot tell one that can wait from one that
 //   cannot; instead the staffer is told once, at NEAR of the automatic point, to bring its records up to date.
 // `claudestra session compact` asks for a compaction through a request file, which `requested` answers.
-// `claudestra staff rotate` asks the same way for the records turn alone, with `compact: false`, and stops
-// the session once the plugin reports that the turn has ended.
+// A request may also ask for the records turn alone, with `compact: false`, after which the session is to be
+// stopped; the plugin answers once that turn has ended.
 
 export const SMALL = 100_000
 export const NEAR = 0.9
@@ -24,10 +24,9 @@ export const recordsPrompt = (why: string) =>
   `claudestra: before this conversation is compacted (${why}), bring your records up to date: ${RECORDS}. ` +
   'Change only what is out of date, do nothing else, and end your turn; claudestra compacts the conversation as soon as it ends.'
 
-export const rotatePrompt = (by?: string) =>
-  `claudestra: you are being rotated${by ? `, by ${by}` : ''}: this session stops when this turn ends, and a new one ` +
-  `takes your place, starting from your staff file and the brief it is given. Bring your records up to date: ${RECORDS}. ` +
-  'Change only what is out of date, do nothing else, and end your turn.'
+export const stopPrompt = (by?: string) =>
+  `claudestra: you are being stopped${by ? `, by ${by}` : ''}: this session stops when this turn ends. ` +
+  `Bring your records up to date: ${RECORDS}. Change only what is out of date, do nothing else, and end your turn.`
 
 export const nearNote = (tokens: number, point: number) =>
   `claudestra: this conversation holds about ${k(tokens)} tokens and is compacted automatically at about ${k(point)}. ` +
@@ -66,17 +65,14 @@ export type Request = {
 export type Answer = { id: string; outcome: 'compacting' | 'skipped' | 'recording' | 'recorded'; reason?: string }
 
 export class Compaction {
-  // A compaction waiting for the turn now running, or about to: the records turn, or a busy session's.
+  // A compaction waiting for the turn now running, or about to: the records turn's.
   pending?: { instructions?: string }
   held = false // the staffer has had its records turn since the last compaction
   noted = false // the staffer has been told it nears the automatic point since the last compaction
   smallAt?: number // when a /compact was last refused for a small context
   recording?: string // the request whose records turn, with no compaction after it, is running
 
-  constructor(
-    private d: Deps,
-    public compactAt: number, // set again from `compact-at` once claudestra is found
-  ) {}
+  constructor(private d: Deps) {}
 
   // Compact, and start over once it stands: the plugin does not hear its own compaction as an event.
   private run(instructions?: string): Promise<void> {
@@ -133,13 +129,9 @@ export class Compaction {
       if (!aborted) this.d.later(() => void this.run(instructions).catch(() => {}))
       return
     }
+    if (this.noted) return
     const tokens = await this.d.tokens()
     if (tokens === undefined) return
-    if (this.compactAt > 0 && tokens >= this.compactAt && !this.held && (await this.d.isStaffer())) {
-      this.hold(`it holds about ${k(tokens)} tokens, past the ${k(this.compactAt)} at which claudestra compacts a staffer`)
-      return
-    }
-    if (this.noted) return
     const point = await this.d.autoPoint()
     if (point === undefined || tokens < NEAR * point || !(await this.d.isStaffer())) return
     this.noted = true
@@ -150,7 +142,7 @@ export class Compaction {
   async requested(r: Request): Promise<Answer> {
     if (r.compact === false) {
       this.recording = r.id
-      this.d.later(() => void this.d.prompt(rotatePrompt(r.by)))
+      this.d.later(() => void this.d.prompt(stopPrompt(r.by)))
       return { id: r.id, outcome: 'recording' }
     }
     const tokens = await this.d.tokens()

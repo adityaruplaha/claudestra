@@ -36,7 +36,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 
 `clost session list` shows every session on this machine, staffers first, with its state, folder, and last activity, and how far its conversation has grown: the transcript's size, the context in use at its last response, how many times it was compacted and how long ago the last was, and its age. These are numbers only; a session that has grown large or old is one to consider rotating (`staff rotate`). `session show` adds what the transcript grew by since the last compaction, along with the Claude Code versions it ran, the folders it worked in, its cost, its subagents, and the messages it received by origin.
 
-**Starting and stopping.** `start`, `stop`, and `restart` run sessions in claudestra's own tmux session, with Remote Control on. With several sessions, each plan is shown before a single question. `stop` refuses a session in the middle of a turn unless you pass `--force`. A session you started yourself, outside claudestra's tmux, is listed but never stopped. Your `compact-before-stop` preference decides whether `stop` and `restart` compact a running staffer first.
+**Starting and stopping.** `start`, `stop`, and `restart` run sessions in claudestra's own tmux session, with Remote Control on. With several sessions, each plan is shown before a single question. `stop` refuses a session in the middle of a turn unless you pass `--force`. A session you started yourself, outside claudestra's tmux, is listed but never stopped. `stop` only stops: to compact a staffer stopped in the middle of its work, `session compact` it first, while it runs. `start`, `restart` and `autostart` of a staffer with a rotation pending carry the rotation out instead of resuming it (Rotating, below).
 
 **Watching a session.**
 
@@ -58,14 +58,13 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 `clost session compact SESSION` compacts a session's conversation.
 
 - For a running session with claudestra's plugin loaded, claudestra asks the plugin, which has the session update its records first. Without the plugin, claudestra types `/compact` into the session, which must be running in claudestra's tmux.
-- For a stopped session, claudestra starts it, compacts it, and stops it again. This is discouraged, because it means paying to cache the conversation twice; compact a staffer before stopping it instead.
+- For a stopped session, claudestra starts it, compacts it, and stops it again. This is discouraged, because it means paying to cache the conversation twice; compact a staffer stopped in the middle of its work before stopping it instead.
 - A context under 100K tokens is refused, since compacting it saves little. `--force` compacts it anyway.
 
-For staffers, the plugin also handles compaction on its own:
+For staffers, the plugin also looks after compaction; it never compacts a staffer on its own, leaving that to Claude Code's automatic compaction:
 
 - A `/compact` typed into a staffer waits one turn, in which the staffer updates its open items and, if it has one, its state file. The plugin compacts it as soon as that turn ends, with the instructions the `/compact` gave. Typing `/compact` again during that turn compacts at once.
 - A `/compact` under 100K tokens is refused once. Typing it again within two minutes compacts anyway.
-- Past your `compact-at` preference, 300K tokens until you choose, the plugin has the staffer update its records and then compacts it, between turns. Set it to 0 to turn this off.
 - Automatic compaction is never held. Instead, at 90% of the point where Claude Code compacts on its own, the staffer gets a note to update its records.
 
 ## The staff
@@ -74,7 +73,7 @@ For staffers, the plugin also handles compaction on its own:
 
 - `--scope device,folder` filters by scope.
 - `--resident`, `--non-resident`, and `--visitors` (staffers from another machine with a folder here) filter by machine, and combine with each other.
-- `--tree` shows who manages whom on this machine.
+- `--tree` shows who manages whom on this machine; a staffer from another machine with a folder here is placed at the top, with where it lives and whom it answers to.
 
 **Hiring.** `staff hire SESSION` puts a session on the staff. Its name defaults to the session's title and its folder to where the session is filed, and `--description` is required. A session cannot hire itself.
 
@@ -82,13 +81,13 @@ For staffers, the plugin also handles compaction on its own:
 
 **Describing.** `staff describe STAFFER TEXT` changes what a staffer works on. A staffer can describe itself.
 
-**Rotating.** `staff rotate STAFFER --reason "..." --prompt "..."` gives a staffer a new session and keeps its name, description, folders, scope, autostart, and open items. The old session goes to the trash if it still has a transcript here, and is recorded in the staffer's history. Use it when a session has grown large or old, or when its conversation is gone, as when Claude Code deletes a transcript idle past its `cleanupPeriodDays`. A staffer running in claudestra's tmux is first asked, through claudestra's plugin, to bring its records up to date, and is stopped once that turn ends, without being compacted, since its conversation goes to the trash; `--timeout` sets how long to wait for that turn. One in the middle of a turn is refused, so wait for it with `session wait` first. The new session starts with only its staff file and its records, so the `--prompt` brief should say where the work stands. Rotating a manager, an autostart staffer, or a staffer with tags of its own is reserved for you by default, since it changes `trust.yaml`, and so is rotating a staffer tagged `no-trash`, since it trashes the old session.
+**Rotating.** `staff rotate STAFFER --reason "..." --prompt "..."` logs a rotation in a stopped staffer's staff file, and its next `session start`, `restart` or `autostart` carries it out: a new session takes its place, keeping its name, description, folders, scope, autostart, and open items, and the old session goes to the trash if it still has a transcript here, and is recorded in the staffer's history. Until then nothing else changes. Use it when a staffer's task is done and its records hold everything, when a session has grown large or old, or when its conversation is gone, as when Claude Code deletes a transcript idle past its `cleanupPeriodDays`. A running staffer is refused: stop it first, so that the brief is written once its work has stopped. Logging again replaces the pending rotation, and `--cancel` drops it; `staff list` marks a staffer with one pending, and `session show` gives its reason, who logged it, and when. The new session starts with only its staff file and its records, so the `--prompt` brief should say where the work stands. Rotating a manager, an autostart staffer, or a staffer with tags of its own is reserved for you by default, since it changes `trust.yaml`, and so is rotating a staffer tagged `no-trash`, since it trashes the old session.
 
 **Scope and autostart.** `staff scope STAFFER device|folder|none` gives a staffer a scope or clears it, and `staff autostart STAFFER on|off [--machine HOST]` sets whether a machine's login unit starts it. Left without a value, each offers a picker at a terminal that starts on the current value, and off a terminal shows the current value. Both are reserved for you unless you delegate them (design.md §4). At a terminal, leave out the value to pick it, with the current one shown.
 
 **History.** `staff history list STAFFER` shows the sessions a staffer had before, along with its hires, dismissals, renames, and descriptions on this machine. `staff history add` records a session the staffer gave up some other way. An old session ID still reaches the staffer.
 
-**Staffers from other machines.** `staff local-folder assign`, `remove`, and `list-missing` give a staffer that lives on another machine a folder on this one, take it away, or list the staffers with none.
+**Staffers from other machines.** `staff local-folder assign`, `remove`, and `list-missing` give a staffer that lives on another machine a folder on this one, take it away, or list the staffers with none. A folder here does not put it under anyone here: it answers to the managers and device scope of the machine it lives on, and this machine's device scope may only give it a folder here or take that away. `staff list` gives each staffer's `answers_to` on the machine it lives on, and `--tree` notes where a staffer from elsewhere lives and whom it answers to.
 
 ## Open items
 
@@ -152,8 +151,6 @@ Tags limit what can be done to particular sessions; design.md §5 lists them and
 | `update-reminders` | `yes` (the default) or `no`: a reminder at your terminal, at most once a day, when a newer release is out. |
 | `when-away` | While you are away, a session that meets a decision only you can make either stops and waits (`wait`), or holds only what depends on you, writes the decision down where you will look, and carries on with the rest (`continue`). Unset means sessions ask. |
 | `state-files` | Who keeps a state file besides the open items, in what form, where, and how each is named, in the user's own words. Unset means no one: a manager's open items are its record. |
-| `compact-before-stop` | Whether `session stop` and `restart` compact a running staffer first: `always`, `never`, or `ask`. Unset means `ask`, at your terminal. |
-| `compact-at` | Past how many tokens of context the plugin compacts a busy staffer, between its turns; 300K until you choose, and 0 turns it off. |
 
 ## Installing and removing
 

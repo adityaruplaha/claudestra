@@ -12,6 +12,7 @@ import pytest
 
 from claudestra.actions import permissions as perm
 from claudestra.caller import Caller, Refused
+from claudestra.context import Context
 from claudestra.ops import trash as trash_ops
 from claudestra.runners import tmux as runner
 from claudestra.session import Session, Staffer
@@ -748,9 +749,9 @@ def test_a_local_folder_is_assigned_and_removed_only_for_a_staffer_that_lives_el
     c._subject = Caller("device", C, "d", 1)
     Staffer(B).remove_local_folder().perform()
     assert Staffer(B).staff_file.folder is None and Staffer(B).staff_file.folders == {"FAR": "~/x"}
-    home.staff_file(D, "only-here", {HERE: "~/v"})
+    home.staff_file(D, "only-here", {HERE: "~/v"})  # not yet filed, so it lives where its staff file says
     c.refresh()
-    with pytest.raises(Refused, match="would be left with none"):
+    with pytest.raises(Refused, match="lives on"):
         Staffer(D).remove_local_folder().perform()
 
 
@@ -761,3 +762,57 @@ def test_an_assigned_local_folder_is_undone(home: Home):
     action.perform()
     action.undo()
     assert Staffer(B).staff_file.folders == {"FAR": "~/x"}
+
+
+# --- residence: a staffer answers to the machine it lives on ------------------------------------------------
+
+
+def two_machines(home: Home, subject: Caller) -> Context:
+    """This machine with its device scope D and a specialist B living here in ~/w/sub; FAR with its device scope
+    C and a manager A over ~/w, which also has a folder here."""
+    from claudestra import portable
+
+    home.transcript(D, home.folder("dev"))
+    home.staff_file(D, "here-dev", {HERE: "~/dev"})
+    home.transcript(B, home.folder("w/sub"))
+    home.staff_file(B, "here-spec", {HERE: "~/w/sub"})
+    home.staff_file(C, "far-dev", {"FAR": "~/"})
+    home.staff_file(A, "far-mgr", {"FAR": "~/w", HERE: "~/w"})
+    home.trust(
+        f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable.machine_id()}\n"
+        "  FAR:\n    home: /far\n    machine_id: far-id\n"
+        f"sessions:\n  {A}:\n    scope: folder\n  {C}:\n    scope: device\n  {D}:\n    scope: device\n"
+    )
+    return Context.for_test(home.home, home.config, subject)
+
+
+def test_a_staffer_answers_to_the_machine_it_lives_on_not_one_it_has_a_folder_on(home: Home):
+    c = two_machines(home, HUMAN)
+    t, here = c.trust, c.model.sessions
+    far_mgr, spec = t.staff_file(A), t.staff_file(B)
+    assert t.home(far_mgr, here) == "FAR" and t.folder_on(far_mgr, "FAR") == Path("/far/w")
+    assert not Staffer(A).resident and Staffer(B).resident
+    assert t.boss(far_mgr, here).session == C and Staffer(A).managed_by == "far-dev (device scope)"
+    # A manager visiting with a folder here manages nothing here: the specialist answers to this machine's.
+    assert Staffer(B).managers == [] and t.boss(spec, here).session == D
+    assert [d.session for d in t.device_managers(here)] == [D]
+
+
+def test_a_device_scope_has_only_the_visitor_relation_over_a_staffer_living_elsewhere(home: Home):
+    dev = Caller("device", D, "here-dev", 1)
+    two_machines(home, dev)
+    assert perm.relation(dev, Session(A)) == perm.D_VISITOR
+    assert perm.relation(dev, Session(B)) == perm.D_UNMANAGED
+    with pytest.raises(Refused, match="relation to it is device over a visitor"):
+        Session(A).rename("other").authorize()  # its check would refuse first: no transcript here
+    with pytest.raises(Refused, match="relation to it is device over a visitor"):
+        Session(A).type("hello").authorize()
+    Staffer(A).assign_local_folder(home.folder("v")).perform()
+    assert Staffer(A).staff_file.folder == home.home / "v"
+
+
+def test_a_staffer_spawned_but_not_yet_filed_lives_where_its_staff_file_says(home: Home):
+    c = two_machines(home, HUMAN)
+    home.staff_file("eeeeeeee-5555-4555-8555-555555555555", "new", {HERE: "~/w/sub"})
+    c.refresh()
+    assert Staffer("eeeeeeee-5555-4555-8555-555555555555").resident

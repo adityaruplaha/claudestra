@@ -83,10 +83,26 @@ def add_history(file: Path, old: str, when: str, reason: str | None) -> None:
     update_staff_file(StaffFile(file, "", "", None, {}, ""), lambda raw: raw.setdefault("history", []).append(entry))
 
 
+def set_pending_rotation(file: Path, entry: dict | None) -> dict | None:
+    """Log the rotation a staffer's next start carries out in its staff file, or with None drop it. Returns the one
+    it replaces, or None."""
+    from ..trust import StaffFile, update_staff_file
+
+    before: dict = {}
+
+    def change(raw: dict) -> None:
+        before["was"] = raw.pop("pending_rotation", None)
+        if entry is not None:
+            raw["pending_rotation"] = entry
+
+    update_staff_file(StaffFile(file, "", "", None, {}, ""), change)
+    return before["was"]
+
+
 def rehome(config: Path, old: str, new: str, when: str | None = None, reason: str | None = None) -> str:
     """Move a staff file to another session's ID, for a rotate, adding the old session to its history (at the time
-    `when`) so that an ID written before still reaches the staffer. Returns the file's text before, which
-    `unrehome` puts back."""
+    `when`) so that an ID written before still reaches the staffer, and dropping the rotation it carries out.
+    Returns the file's text before, which `unrehome` puts back."""
     src, dst = staff_path(config, old), staff_path(config, new)
     if dst.exists():
         raise Refused(f"{dst} exists already")
@@ -94,6 +110,7 @@ def rehome(config: Path, old: str, new: str, when: str | None = None, reason: st
     src.rename(dst)
     if when is not None:
         add_history(dst, old, when, reason)
+    set_pending_rotation(dst, None)
     return before
 
 

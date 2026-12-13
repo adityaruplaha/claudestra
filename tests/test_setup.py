@@ -194,3 +194,16 @@ def test_a_broken_preferences_file_is_reported_and_written_afresh(home: Home, as
     assert f"{broken.name}: extra: is not a preference" in found
     assert any("'nonsense'" in p and "reads as not chosen" in p for p in found)
     assert prefs.load(home.config)[key] is None
+
+
+def test_a_retired_preference_is_ignored_reported_and_dropped_at_the_next_set(home: Home, as_him):
+    key = next(iter(prefs.PREFERENCES))
+    value = next(iter(prefs.PREFERENCES[key].choices))
+    retired = next(iter(prefs.RETIRED))
+    f = prefs.path(home.config)
+    f.write_text(f"{retired}: always\n{key}: {value}\n")
+    assert retired not in prefs.load(home.config) and prefs.load(home.config)[key] == value
+    [found] = prefs.problems(home.config)
+    assert found.startswith(f"{f.name}: {retired}: retired") and "next `claudestra preferences set` drops it" in found
+    assert run(app, [*home.cli_args(), "preferences", "set", key, value, "-y"]).exit_code == 0
+    assert retired not in f.read_text() and not prefs.problems(home.config)

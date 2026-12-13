@@ -56,9 +56,9 @@ test('the pinned claudestra is not reinstalled, and the guard goes back all the 
 
 test('it reads the preferences, and until the user has chosen every one, reminds them to run setup', async () => {
   const shown = (fanOut: string | null) =>
-    JSON.stringify({ 'fan-out-model': { value: fanOut }, 'compact-at': { value: 200_000 } })
+    JSON.stringify({ 'fan-out-model': { value: fanOut }, 'when-away': { value: 'wait' } })
   const s = standIns({ '/b/claudestra preferences list --json': { exitCode: 0, stdout: shown(null) } })
-  expect((await preferences(s.io, '/b/claudestra'))?.['compact-at']).toBe(200_000)
+  expect((await preferences(s.io, '/b/claudestra'))?.['when-away']).toBe('wait')
   expect(s.toasts.join()).toContain('claudestra setup')
   const t = standIns({ '/b/claudestra preferences list --json': { exitCode: 0, stdout: shown('same') } })
   await preferences(t.io, '/b/claudestra')

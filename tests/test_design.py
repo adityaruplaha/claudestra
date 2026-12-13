@@ -15,6 +15,7 @@ COLUMNS = {
     "D: unmanaged": perm.D_UNMANAGED,
     "D: managed": perm.D_MANAGED,
     "D: device": perm.D_DEVICE,
+    "D: visitor": perm.D_VISITOR,
     "D: off staff": perm.D_OTHER,
     "Login": perm.LOGIN_AUTOSTART,
 }

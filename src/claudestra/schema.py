@@ -117,15 +117,28 @@ class Rotation(BaseModel):
     reason: AsText = ""
 
 
+class PendingRotation(BaseModel):
+    """A rotation `staff rotate` logged, which the staffer's next start carries out: why, its brief, who logged it
+    and when."""
+
+    model_config = ConfigDict(frozen=True)
+    reason: Text
+    brief: AsText = ""
+    by: AsText = ""
+    logged: AsText = ""
+
+
 class StaffFile(BaseModel):
     """What a staffer's staff file says: its name, its folder on each machine (~ for that machine's home), what it
-    works on, and the sessions it had before. Its session is the file's name, and its autostart is trust.yaml's."""
+    works on, the sessions it had before, and a rotation waiting for its next start. Its session is the file's
+    name, and its autostart is trust.yaml's."""
 
     model_config = ConfigDict(frozen=True)
     name: Text
     folder: dict[str, str] = {}
     description: Text
     history: list[Rotation] = []
+    pending_rotation: PendingRotation | None = None
 
 
 STAFF_WORDING = {
@@ -133,6 +146,7 @@ STAFF_WORDING = {
     "folder": "folder must map hostnames to paths",
     "description": "description must say what the staffer works on",
     "history": "history must be a list of the sessions it had, each with its session ID",
+    "pending_rotation": "pending_rotation must give the reason for the rotation its next start carries out",
 }
 NOT_A_STAFFERS = {
     "session": "the session is the file name; drop the session key",

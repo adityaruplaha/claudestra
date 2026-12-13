@@ -69,7 +69,7 @@ class StaleConfig(AuditError):
 
 class LostStaffer(AuditError):
     """A staffer whose conversation is gone (model.lost_staffer). Not fixed by `audit --fix`, since the fix,
-    `claudestra staff rotate`, starts a session and needs a brief."""
+    `claudestra staff rotate` then `session start`, needs a brief."""
 
     report = "staff"
 

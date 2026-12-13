@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -163,6 +164,7 @@ class StaffFile:
     history: list[dict] = field(
         default_factory=list
     )  # the sessions it had before, oldest first: session, rotated, reason
+    pending_rotation: dict | None = None  # the rotation its next start carries out: reason, brief, by, logged
 
     @property
     def past_sessions(self) -> list[str]:
@@ -213,6 +215,7 @@ class Trust:
     permissions: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     session_tags: dict[str, frozenset[str]] = field(default_factory=dict)  # session ID -> its own tags
     version: int = VERSION  # the layout trust.yaml is written in
+    host: str = ""  # this machine's hostname, as it was loaded for
 
     @property
     def config(self) -> Path:
@@ -240,33 +243,85 @@ class Trust:
         trust.yaml, so rehiring it brings the scope back, but holds none while dismissed."""
         return self.scopes.get(sid) if sid and self.staff_file(sid) is not None else None
 
-    def device_managers(self) -> list[StaffFile]:
-        """The device-scope staffers that run on this host."""
-        return [m for m in self.staff if self.scope(m.session) == "device" and m.folder is not None]
+    # --- the chain of command, by residence ----------------------------------------------------------
+    # A staffer answers to managers on the machine it lives on, never to one where it only has a folder. These
+    # take `here`, the sessions with a transcript on this machine (the model's), since trust.yaml cannot say.
 
-    def managed_by(self, sf: StaffFile) -> str:
-        """Who the staffer answers to: its folder's managers, or with none, this host's device scope."""
-        if self.scope(sf.session) == "device":
-            return "the user"
-        if self.scope(sf.session) is None and (ms := self.managers_over(sf)):
-            return ", ".join(m.name for m in ms)
-        ds = [m.name for m in self.device_managers() if m.session != sf.session]
-        return (", ".join(ds) + " (device scope)") if ds else "the user (no device-scope manager on this machine)"
+    def home(self, sf: StaffFile, here: Collection[str]) -> str | None:
+        """The machine the staffer lives on: this one where its transcript is here; else the one other machine
+        its staff file names, or, naming this one alone, this one (a session just spawned, not yet filed).
+        None where its staff file names several other machines and none can be told apart."""
+        if sf.session in here:
+            return self.host
+        others = [str(h) for h in sf.folders if str(h).lower() != self.host.lower()]
+        if len(others) == 1:
+            return others[0]
+        return self.host if not others and sf.folders else None
 
-    def managers_over(self, sf: StaffFile) -> list[StaffFile]:
-        """The folder-scope staffers on this host whose folder holds the staffer's: its managers."""
-        return self.managers_of(sf.folder, sf.session) if sf.folder is not None else []
+    def resident(self, sf: StaffFile, here: Collection[str], host: str | None = None) -> bool:
+        """Whether the staffer lives on `host`, this machine by default."""
+        home = self.home(sf, here)
+        return home is not None and home.lower() == (host or self.host).lower()
 
-    def managers_of(self, folder: Path, but: str | None = None) -> list[StaffFile]:
-        """The folder-scope staffers on this host whose folder holds `folder`, other than session `but`."""
+    def folder_on(self, sf: StaffFile, host: str) -> Path | None:
+        """The staffer's folder on `host`, with ~ read as that machine's home; None where it has none there, or
+        trust.yaml does not give that machine's home."""
+        if host.lower() == self.host.lower():
+            return sf.folder
+        written = next((f for h, f in sf.folders.items() if str(h).lower() == host.lower()), None)
+        machine = self.machines.get(host.lower())
+        return expand(written, machine.home) if written and machine else None
+
+    def device_managers(self, here: Collection[str], host: str | None = None) -> list[StaffFile]:
+        """The device-scope staffers that live on `host`, this machine by default."""
+        return [m for m in self.staff if self.scope(m.session) == "device" and self.resident(m, here, host)]
+
+    def managers_of(
+        self, folder: Path, here: Collection[str], but: str | None = None, host: str | None = None
+    ) -> list[StaffFile]:
+        """The folder-scope staffers living on `host` (this machine by default) whose folder there holds `folder`,
+        other than session `but`."""
+        host = host or self.host
         return [
             m
             for m in self.staff
             if m.session != but
             and self.scope(m.session) == "folder"
-            and m.folder is not None
-            and folder.is_relative_to(m.folder)
+            and self.resident(m, here, host)
+            and (mf := self.folder_on(m, host)) is not None
+            and folder.is_relative_to(mf)
         ]
+
+    def managers_over(self, sf: StaffFile, here: Collection[str]) -> list[StaffFile]:
+        """The managers of a specialist: the folder-scope staffers on the machine it lives on whose folder there
+        holds its own. A staffer with a scope has none; it answers to its machine's device scope."""
+        host = self.home(sf, here)
+        if self.scope(sf.session) is not None or host is None or (folder := self.folder_on(sf, host)) is None:
+            return []
+        return self.managers_of(folder, here, sf.session, host)
+
+    def boss(self, sf: StaffFile, here: Collection[str]) -> StaffFile | None:
+        """The one the staffer answers to: its nearest manager, else the device scope of the machine it lives on;
+        None for a device scope, or with neither, which answers to the user."""
+        if self.scope(sf.session) == "device" or (host := self.home(sf, here)) is None:
+            return None
+        if over := self.managers_over(sf, here):
+            return max(over, key=lambda m: len(self.folder_on(m, host).parts))  # type: ignore[union-attr]
+        return next((d for d in self.device_managers(here, host) if d.session != sf.session), None)
+
+    def managed_by(self, sf: StaffFile, here: Collection[str]) -> str:
+        """Who the staffer answers to, in words: its managers, or with none the device scope of the machine it
+        lives on."""
+        if self.scope(sf.session) == "device":
+            return "the user"
+        if ms := self.managers_over(sf, here):
+            return ", ".join(m.name for m in ms)
+        host = self.home(sf, here)
+        ds = [m.name for m in self.device_managers(here, host) if m.session != sf.session] if host else []
+        if ds:
+            return ", ".join(ds) + " (device scope)"
+        where = "this machine" if host is not None and host.lower() == self.host.lower() else host or "its machine"
+        return f"the user (no device-scope manager on {where})"
 
     def protected_for(self, host: str, home: Path) -> list[Protection]:
         """Another machine's tagged folders, with ~ read as that machine's home."""
@@ -386,6 +441,7 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
                 dict(sf.folder),
                 sf.description,
                 [h.model_dump() for h in sf.history],
+                sf.pending_rotation.model_dump() if sf.pending_rotation else None,
             )
         )
 
@@ -414,6 +470,7 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
         permissions,
         session_tags,
         version,
+        host,
     )
 
 

@@ -107,6 +107,11 @@ class Compact(SessionAction):
         r = self.session.record
         if r is None:
             raise Refused(f"{self.session.id} has no transcript on this machine")
+        if (sf := self.context.trust.staff_file(self.session.id)) is not None and sf.pending_rotation:
+            raise Refused(
+                f"a rotation is pending for {sf.name!r}, so its conversation goes to the trash at its next start; "
+                f"`claudestra staff rotate {sf.name} --cancel` drops the rotation"
+            )
         self.pid = self.session.running_pid
         if self.pid is None:
             launch(self.session)  # refuses one whose folder is not known

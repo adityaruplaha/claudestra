@@ -238,18 +238,19 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'session_start',
-    description: "Start (resume) stopped sessions in claudestra's tmux, from the folders they are filed under.",
+    description:
+      "Start (resume) stopped sessions in claudestra's tmux, from the folders they are filed under. A staffer " +
+      'with a rotation pending is not resumed: its start carries the rotation out.',
     inputSchema: object({ sessions: SESSIONS }, ['sessions']),
     argv: i => ['session', 'start', '--yes', ...positionals(i.sessions)],
   },
   {
     name: 'session_stop',
     description:
-      "Stop sessions running in claudestra's tmux, keeping their conversations; a staffer may be compacted " +
-      "first, as the user's compact-before-stop says. `force` stops one in the middle of a turn.",
+      "Stop sessions running in claudestra's tmux, keeping their conversations. `force` stops one in the middle " +
+      'of a turn. To compact a staffer stopped mid-task, `session_compact` it first.',
     inputSchema: object({ sessions: SESSIONS, force: { type: 'boolean' } }, ['sessions']),
     argv: i => ['session', 'stop', '--yes', ...flag('--force', i.force), ...positionals(i.sessions)],
-    timeoutMs: LONG_MS,
   },
   {
     name: 'session_restart',
@@ -379,12 +380,13 @@ export const TOOLS: Tool[] = [
   {
     name: 'staff_rotate',
     description:
-      'Give a staffer a new session, keeping its staff entry, scope and autostart; the old session goes to ' +
-      'the trash. A running, idle staffer first brings its records up to date and is stopped, without ' +
-      'compacting. Give the brief (where its work stands) and why, for its history.',
+      'Log a rotation for a stopped staffer, which its next start carries out: a new session takes its place, ' +
+      'keeping its staff entry, scope and autostart, and the old one goes to the trash. Give the brief (where its ' +
+      'work stands) and why, for its history; logging again replaces it, and `cancel` drops it. A running ' +
+      'staffer is refused: stop it first.',
     inputSchema: object(
-      { staffer: STAFFER, prompt: { type: 'string' }, reason: { type: 'string' }, timeout: TIMEOUT },
-      ['staffer', 'prompt', 'reason'],
+      { staffer: STAFFER, prompt: { type: 'string' }, reason: { type: 'string' }, cancel: { type: 'boolean' } },
+      ['staffer'],
     ),
     argv: i => [
       'staff',
@@ -392,10 +394,9 @@ export const TOOLS: Tool[] = [
       '--yes',
       ...opt('--prompt', i.prompt),
       ...opt('--reason', i.reason),
-      ...waitFor(i.timeout),
+      ...flag('--cancel', i.cancel),
       ...positional(i.staffer),
     ],
-    timeoutMs: LONG_MS,
   },
   {
     name: 'staff_describe',

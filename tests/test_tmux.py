@@ -144,50 +144,12 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
         t.server.cmd("kill-server")
 
 
-@pytest.mark.parametrize(("choice", "compacted"), [("always", True), ("never", False), (None, False)])
-def test_stop_compacts_a_running_staffer_first_as_the_user_prefers(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him, choice, compacted
+def test_stop_only_stops_and_a_rotation_waits_for_the_restart_that_carries_it_out(
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
 ):
-    """`compact-before-stop`: always compacts a running staffer before `session stop` stops it, never does
-    not, and off a terminal an unchosen preference does not either, since asking is then the session's."""
-    from claudestra.actions import session_compact as compact_action
+    """`session stop` stops a running staffer with no compaction; `staff rotate` refuses it while it runs and
+    logs once it is stopped; `session restart` then begins its new session in place of resuming it."""
     from claudestra.actions import session_wait as wait
-    from claudestra.ops import compact as compact_ops
-    from claudestra.ops import preferences
-    from claudestra.session import Session
-
-    tr = home.transcript(A, home.folder("w"))
-    home.staff_file(A, "one", {HERE: "~/w"})
-    fake, sessions = _compacting_claude(home, tmp_path, tr)
-    monkeypatch.setattr(wait, "POLL", 0.1)
-    monkeypatch.setattr(compact_action, "ANSWER_WAIT", 1.0)
-    if choice:
-        preferences.save(home.config, "compact-before-stop", choice)
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
-    try:
-        Context.for_test(home.home, home.config, HUMAN)
-        Session(A).start(str(fake), socket).perform()
-        wait.Wait("it to come up", lambda: compact_ops.status(Context.current().fs, A) == "idle", 10).run()
-        r = run(app, [*home.cli_args(), "session", "stop", "one", "-y", "--socket", socket])
-        assert r.exit_code == 0, r.output
-        assert ("compact_boundary" in tr.read_text()) is compacted
-        assert (f"compacted {A}" in r.output) is compacted and "stopped" in r.output
-        assert t.window(A) is None and not list(sessions.glob("*.json"))
-    finally:
-        t.server.cmd("kill-server")
-
-
-def test_rotate_stops_an_idle_staffer_after_its_records_turn(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """A running, idle staffer is asked for its records turn alone, stopped once it ends with no compaction,
-    and rotated. One whose plugin is older, or one in the middle of a turn, is refused and left running."""
-    import json
-    import threading
-
-    from claudestra.actions import session_wait as wait
-    from claudestra.actions import staff_rotate
     from claudestra.ops import compact as compact_ops
     from claudestra.ops import trash as trash_ops
     from claudestra.session import Session
@@ -196,58 +158,27 @@ def test_rotate_stops_an_idle_staffer_after_its_records_turn(
     home.staff_file(A, "one", {HERE: "~/w"})
     fake, sessions = _compacting_claude(home, tmp_path, tr)
     monkeypatch.setattr(wait, "POLL", 0.1)
-    monkeypatch.setattr(staff_rotate, "ANSWER_WAIT", 2.0)
     socket = f"camtest-{uuid.uuid4().hex[:8]}"
     t = runner.Tmux(socket)
     try:
-        c = home.acting(HUMAN)
+        c = Context.for_test(home.home, home.config, HUMAN)
         Session(A).start(str(fake), socket).perform()
         wait.Wait("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 10).run()
-        pid = Session(A).running_pid
-        folder = compact_ops.requests()
-        folder.mkdir(parents=True)
-        marker = folder / f"{A}.plugin.json"
-
-        def rotate():
-            return c.staffer(A).rotate(str(fake), socket=socket, reason="stale", timeout=10)
-
-        marker.write_text(json.dumps({"pid": pid, "version": "0.5.1"}))
-        with pytest.raises(Refused, match="older than 0.5.2"):
-            rotate().perform()
-
-        marker.write_text(json.dumps({"pid": pid, "version": "0.5.2"}))
-        [live] = sessions.glob("*.json")
-        idle = live.read_text()
-        live.write_text(idle.replace('"idle"', '"busy"'))
-        with pytest.raises(Refused, match="session wait one"):
-            rotate().perform()
-        live.write_text(idle)
-
-        def plugin() -> None:
-            while not (req := folder / f"{A}.request.json").exists():
-                time.sleep(0.05)
-            body = json.loads(req.read_text())
-            assert body["records"] is True and body["compact"] is False
-            answer = folder / f"{A}.answer.json"
-            answer.write_text(json.dumps({"id": body["id"], "outcome": "recording"}))
-            time.sleep(0.3)  # the records turn
-            answer.write_text(json.dumps({"id": body["id"], "outcome": "recorded"}))
-
-        plans: list[list[str]] = []
-        th = threading.Thread(target=plugin)
-        th.start()
-        r = rotate()
-        out = r.perform(lambda plan: plans.append(plan) or True)
-        th.join()
-        assert any("bring its records up to date" in line for line in plans[0])
-        assert any(line.startswith("would stop") for line in plans[0])
-        assert "one brought its records up to date" in out and "stopped" in out and "started" in out
+        with pytest.raises(Refused, match="stop it first"):
+            c.staffer(A).rotate("b", "r").perform()
+        r = run(app, [*home.cli_args(), "session", "stop", "one", "-y", "--socket", socket])
+        assert r.exit_code == 0, r.output
+        assert "stopped" in r.output and "compact_boundary" not in tr.read_text()
+        assert t.window(A) is None and not list(sessions.glob("*.json"))
+        c.refresh()
+        c.staffer(A).rotate("pick it up", "done", recent_minutes=0).perform()
+        args = ["session", "restart", "one", "-y", "--socket", socket, "--claude", str(fake)]
+        r = run(app, [*home.cli_args(), *args])
+        assert r.exit_code == 0, r.output
         c.refresh()
         new = c.trust.named("one").session
-        assert new != A and A not in c.model.sessions and not tr.exists()
-        [(entry, mf)] = trash_ops.entries(c.fs)
+        assert new != A and A not in c.model.sessions and t.window(new) is not None
+        [(_, mf)] = trash_ops.entries(c.fs)
         assert mf["session_id"] == A and mf["reason"] == f"rotated to {new}"
-        [trashed] = entry.rglob(f"{A}.jsonl")
-        assert "compact_boundary" not in trashed.read_text()  # stopped with no compaction
     finally:
         t.server.cmd("kill-server")

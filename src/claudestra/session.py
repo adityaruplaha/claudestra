@@ -225,14 +225,23 @@ class Staffer(Session):
         return self.id in c.trust.autostart(c.machine.hostname)
 
     @property
+    def resident(self) -> bool:
+        """Whether it lives on this machine (`Trust.home`): its transcript is here, or, not yet filed, its staff
+        file names this machine alone. A staffer with only a folder here lives elsewhere."""
+        c = Context.current()
+        return c.trust.resident(self.staff_file, c.model.sessions)
+
+    @property
     def managers(self) -> list[Staffer]:
-        """The folder-scope staffers whose folder holds this one's."""
-        return [Staffer(m.session) for m in Context.current().trust.managers_over(self.staff_file)]
+        """The folder-scope staffers on the machine it lives on whose folder there holds its own."""
+        c = Context.current()
+        return [Staffer(m.session) for m in c.trust.managers_over(self.staff_file, c.model.sessions)]
 
     @property
     def managed_by(self) -> str:
-        """Who it answers to: its managers, or with none this machine's device scope."""
-        return Context.current().trust.managed_by(self.staff_file)
+        """Who it answers to: its managers, or with none the device scope of the machine it lives on."""
+        c = Context.current()
+        return c.trust.managed_by(self.staff_file, c.model.sessions)
 
     @property
     def launch(self) -> Launch:
@@ -255,17 +264,11 @@ class Staffer(Session):
         return Dismiss(self, socket)
 
     def rotate(
-        self,
-        claude: str,
-        prompt: str | None = None,
-        recent_minutes: float = 10.0,
-        socket: str | None = None,
-        reason: str | None = None,
-        timeout: float = 600.0,
+        self, prompt: str | None = None, reason: str | None = None, recent_minutes: float = 10.0, cancel: bool = False
     ):
         from .actions.staff_rotate import Rotate
 
-        return Rotate(self, claude, prompt, recent_minutes, socket, reason, timeout)
+        return Rotate(self, prompt, reason, recent_minutes, cancel)
 
     def add_history(self, session_id: str, at: str | None = None, reason: str | None = None):
         from .actions.staff_history_add import StaffHistoryAdd

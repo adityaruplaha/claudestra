@@ -29,7 +29,6 @@ from .ui import (
     Socket,
     claude_to_run,
     fail,
-    interactive,
     label,
     outcome,
     refused,
@@ -240,38 +239,11 @@ def lifecycle(
     ready = [s for s in sessions if changes.plan(name(s), steps(s)[0])]
     if not ready or not changes.confirm(f"{verb.capitalize()} {', '.join(name(s) for s in ready)}?"):
         return changes
-    compacting = do_stop and _compact_first(c)
     for s in ready:
-        if compacting and s.on_staff and s.running_pid is not None:
-            _compact(changes, name(s), s, socket)
         for action in steps(s):
             if not changes.run(name(s), action):
                 break
     return changes
-
-
-def _compact_first(c: Ctx) -> bool:
-    """Whether to compact a running staffer before stopping it: the user's `compact-before-stop`, asked at a
-    terminal where it is `ask` or not chosen; off a terminal, `ask` is the session's to put to the user first."""
-    from ..ops import preferences
-
-    try:
-        choice = preferences.load(c.trust.config).get("compact-before-stop")
-    except Refused:
-        choice = None
-    if choice in ("always", "never"):
-        return choice == "always"
-    return interactive() and not OPTIONS.yes and bool(questionary.confirm("Compact each running staffer first?").ask())
-
-
-def _compact(changes: Changes, name: str, s: Session, socket: str | None) -> None:
-    """Compact a running staffer before it stops, through claudestra's plugin; a refusal, such as a context too
-    small to be worth it, is said and the stop goes on, since compacting is there to save cost, not to guard."""
-    try:
-        for line in s.compact("", socket=socket).perform() or []:
-            changes.note(name, outcome(line))
-    except Refused as e:
-        changes.note(name, Text(f"not compacted  {name}: {e}", style="dim"))
 
 
 @session_app.command()

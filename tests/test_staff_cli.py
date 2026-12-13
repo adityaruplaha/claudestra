@@ -80,7 +80,30 @@ def test_staff_list_as_a_table_a_tree_and_json(home: Home, staffed):
     r = run(app, [*home.cli_args(), "staff", "list", "--json"])
     rows = {row["name"]: row for row in json.loads(r.output)}
     assert rows["worker"]["answers_to"] == A and rows["manager"]["answers_to"] == C
-    assert rows["device"]["answers_to"] is None and rows["far"]["folder"] is None and rows["far"]["answers_to"] is None
+    assert rows["device"]["answers_to"] is None and rows["far"]["folder"] is None
+    assert rows["far"]["answers_to"] == C  # its transcript is here, so it lives here, whatever folders it names
+
+
+def test_a_manager_with_a_folder_here_answers_to_the_device_scope_of_the_machine_it_lives_on(home: Home, as_him):
+    """A folder here makes a staffer a visitor, not one of this machine's: staff list names its own machine's
+    device scope as its boss, and the tree says where it lives."""
+    home.transcript(C, home.home)
+    home.staff_file(C, "here-dev", {HERE: "~/"})
+    home.staff_file(D, "far-dev", {"FAR": "~/"})
+    home.staff_file(A, "far-mgr", {"FAR": "~/w", HERE: "~/w"})
+    home.folder("w")
+    home.trust(
+        (home.config / "trust.yaml").read_text()
+        + "  FAR:\n    home: /far\n    machine_id: far-id\n"
+        + f"sessions:\n  {A}:\n    scope: folder\n  {C}:\n    scope: device\n  {D}:\n    scope: device\n"
+    )
+    rows = {row["name"]: row for row in json.loads(run(app, [*home.cli_args(), "staff", "list", "--json"]).output)}
+    assert rows["far-mgr"]["answers_to"] == D
+    r = run(app, [*home.cli_args(), "staff", "list", "--tree"])
+    assert r.exit_code == 0, r.output
+    line = next(ln for ln in r.output.splitlines() if "far-mgr" in ln)
+    assert "lives on FAR, answers to far-dev" in line
+    assert len(line) - len(line.lstrip("│├└─ ")) == len("├── ")  # at the root, not under here-dev
 
 
 def test_hire_asks_for_the_description_at_a_terminal(home: Home, as_him, at_terminal, monkeypatch):

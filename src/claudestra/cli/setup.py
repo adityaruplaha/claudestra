@@ -81,12 +81,12 @@ def setup(ctx: typer.Context) -> None:
         _do(c.enable_remote_control(), dry)
 
     c.refresh()
-    devices = c.trust.device_managers()
+    devices = c.trust.device_managers(c.model.sessions)
     if _step("a device-scope manager", ", ".join(d.name for d in devices) or None):
         _device_manager(c, dry)
         c.refresh()
 
-    for d in c.trust.device_managers():
+    for d in c.trust.device_managers(c.model.sessions):
         if (
             d.session not in c.trust.autostart(host)
             and questionary.confirm(f"Start {d.name} at login?", default=True).ask()

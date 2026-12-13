@@ -22,6 +22,7 @@ def session_info(fs: ClaudeFS, trust: Trust, m: Model, s: SessionRecord, host: s
         "names": s.names,
         "staffer": s.staff_file.name if s.staff_file else None,
         "scope": trust.scope(s.session_id),
+        "rotation_pending": _pending(s.staff_file),
         "homes": s.homes,
         "folder": tilde(s.folder, home) if s.folder else None,
         "tags": sorted(trust.tags(s.folder, s.homes[0], s.session_id)),
@@ -49,6 +50,12 @@ def session_info(fs: ClaudeFS, trust: Trust, m: Model, s: SessionRecord, host: s
     if s.staff_file and (why := transcript_problem(fs, host, s.session_id, s.staff_file.folder)):
         info["drop_in_problem"] = why
     return info
+
+
+def _pending(sf) -> dict | None:
+    """The rotation a staffer's next start carries out (`staff rotate`): why, who logged it and when."""
+    p = sf.pending_rotation if sf else None
+    return {k: p[k] for k in ("reason", "by", "logged")} if p else None
 
 
 def _grown(fs: ClaudeFS, s: SessionRecord) -> dict:

@@ -63,12 +63,12 @@ def test_rotating_in_a_tagged_folder_needs_no_trash_to_be_absent(home: Home):
     Context.current().refresh()
     Tags(home.folder("w"), add=["folder-bound"]).perform()
     c._subject = Caller("folder", B, "mgr", 1, folder=w)
-    Context.current().staffer(C).rotate("claude", "brief", reason="r").authorize()  # folder-bound alone: fine
+    Context.current().staffer(C).rotate("brief", "r").authorize()  # folder-bound alone: fine
     c._subject = HUMAN
     Tags(home.folder("w"), add=["no-trash"]).perform()
     c._subject = Caller("folder", B, "mgr", 1, folder=w)
     with pytest.raises(Refused, match="tagged no-trash is for the user"):
-        Context.current().staffer(C).rotate("claude", "brief", reason="r").authorize()
+        Context.current().staffer(C).rotate("brief", "r").authorize()
 
 
 def test_no_purge_keeps_an_entry_from_bulk_purges(home: Home):

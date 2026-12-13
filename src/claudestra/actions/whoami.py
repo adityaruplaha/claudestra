@@ -36,7 +36,12 @@ class Whoami(ReadOnlyAction):
             for v in VERBS
         }
         return Identity(
-            subject, c.restricted, c.chain, c.trust.managed_by(me) if me else None, may, _spawn_in(c, subject)
+            subject,
+            c.restricted,
+            c.chain,
+            c.trust.managed_by(me, c.model.sessions) if me else None,
+            may,
+            _spawn_in(c, subject),
         )
 
 

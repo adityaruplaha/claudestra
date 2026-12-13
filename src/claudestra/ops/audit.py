@@ -265,7 +265,8 @@ def staff(fs: ClaudeFS, m: Model) -> list[AuditError]:
         LostStaffer(
             sf.session,
             f"{sf.name!r}: its conversation is gone and cannot be resumed; "
-            f"`claudestra staff rotate {json.dumps(sf.name)}` gives it a new session, keeping its staff entry",
+            f"`claudestra staff rotate {json.dumps(sf.name)}` logs a rotation, and its next start gives it a new "
+            "session, keeping its staff entry",
         )
         for sf in m.lost_staff
     ]

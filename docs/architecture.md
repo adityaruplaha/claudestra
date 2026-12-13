@@ -69,7 +69,7 @@ Every command computes these objects from disk:
 - **Machine**: a hostname, and claudestra's derived machine ID. The ID is HMAC-SHA256 keyed by `/etc/machine-id` over claudestra's app ID, cut to a version-4 UUID, as `systemd-id128 machine-id --app-specific` computes it. claudestra never writes the raw `/etc/machine-id` anywhere that leaves the machine. `trust.yaml` pins each machine's derived ID next to its hostname, and claudestra changes nothing where the two disagree, so a renamed or cloned machine cannot pass as another.
 - **Session**: keyed by its ID. It holds only the ID and reads everything else when asked: its names (latest first, used as labels only and never trusted for authority), the slugs holding its transcript, its folder, its runs and jobs, and its stores. Its folder is the one it started in, if that is filed under its slug, and otherwise the one known folder filed there. Any of these finds it: the full ID, an 8+ character prefix, a Remote Control ID, a job's short ID, or its title.
 - **Run**: a live process hosting a session, keyed by pid and `procStart`. A session has at most one run; two runs mean a fork in progress.
-- **Staffer**: a session with a staff file. In the code it is `Staffer`, a subclass of `Session`, which adds what needs the staff file: its name on the staff, its folder on each machine, its scope, its managers, and whether it starts at login. A session can join or leave the staff at any time, so a staffer reads its staff file each time it is asked, and refuses once the file is gone.
+- **Staffer**: a session with a staff file. In the code it is `Staffer`, a subclass of `Session`, which adds what needs the staff file: its name on the staff, its folder on each machine, its scope, whether it lives on this machine (`resident`), its managers, and whether it starts at login. A session can join or leave the staff at any time, so a staffer reads its staff file each time it is asked, and refuses once the file is gone.
 
 Code that does not care whether a session is on the staff asks the context for a session (`Context.session`) and, where it matters, checks `on_staff` and fetches the staffer explicitly. Code that needs a staffer asks for one (`Context.staffer`), which refuses a session that is not on the staff.
 
@@ -93,7 +93,7 @@ Every command is an action, with a subject, a verb, and an object. The subject i
 3. Inside the lock, read the disk again, run `check` and `authorize` again, and refuse if the plan changed while the user was deciding.
 4. `run`, then read the disk again for whatever reads next.
 
-The lock is not waited on: a second claudestra that wants to change something is refused. An action changes this order only through flags, never by overriding `perform`. `changes = False`, for reading actions, skips the confirmation and the lock. `locks = False` skips the lock, for `attach`, whose process becomes tmux, and for `compact` of a running session and `staff rotate` of a running staffer, since the session may run claudestra while it updates its records (§6.8). Rotate then performs the rotation itself as a second action, which takes the lock and checks everything again once the staffer is stopped.
+The lock is not waited on: a second claudestra that wants to change something is refused. An action changes this order only through flags, never by overriding `perform`. `changes = False`, for reading actions, skips the confirmation and the lock. `locks = False` skips the lock, for `attach`, whose process becomes tmux, and for `compact` of a running session, since the session may run claudestra while it updates its records (§6.8).
 
 **Undoing.** An action that can be undone sets `reversible` and implements `undo()`. `Action.__init_subclass__` refuses, at import, an action that claims one without the other, or that declares no `who`. An operation that fails partway puts back what it did (`ops/common.Journal`, and for a transfer, on both machines) and reports it.
 
@@ -155,6 +155,8 @@ A rule can also carry `also` rules under their own keys, such as `rotate a staff
 
 A manager's folder is the one its staff file gives, counted only when its session is filed there and its process runs there. A specialist's folder counts when its session is filed there, or, for a spawned session whose transcript Claude Code has not written yet, when its staff file names a folder on this machine alone, so that a manager can stop and dismiss a spawn that never got going.
 
+A staffer lives on one machine (`Trust.home`): this one if its transcript is here, else the one other machine its staff file names, or, for that spawn not yet filed, this one when its staff file names no other. Who it answers to is worked out there, from its staff file's folders on that machine with that machine's home from `trust.yaml`: its managers are the folder-scope staffers living there whose folder holds its own, and with none, the device scope living there (`Trust.boss`, `Trust.managed_by`). So a staffer given a folder here by `staff local-folder assign` answers to no one here, and a manager visiting with a folder here manages nothing here. A device scope's relation to a staffer that lives elsewhere is `device over a visitor`, whatever its scope.
+
 ### 6.2 Staff files
 
 A staffer's staff file is `staff.d/<session ID>.yaml` in the config folder (`$XDG_CONFIG_HOME/claudestra/`), named by the full session ID, which appears nowhere else in it:
@@ -168,11 +170,16 @@ history:  # the sessions it had before, oldest first; only after a rotate
   - session: <an earlier session ID>
     rotated: <the exact time, ISO 8601 with its UTC offset>
     reason: <why>
+pending_rotation:  # only while a rotation waits for the staffer's next start
+  reason: <why>
+  brief: <the brief its new session is given>
+  by: <who logged it>
+  logged: <the exact time, ISO 8601 with its UTC offset>
 ```
 
 - `staff hire` writes a staff file with a header saying claudestra wrote it, and `session rename`, `session move`, `session send`, `fix-name`, `staff describe`, and `staff local-folder` change it. `claudestra config check` warns about a staff file claudestra did not write.
 - Dismissing moves the staff file to `staff-dismissed.d/` unchanged. The session and any scope it holds are untouched. Hiring a dismissed session moves the file back, with any new values written over it, and the scope comes back with it.
-- Rotating moves the staff file to the new session's ID unchanged, and moves the scope and any autostart entries in `trust.yaml` to the new ID. Managers are worked out from folders, so a rotated manager's staffers follow it with nothing rewritten. The new session starts in the staffer's folder with an opening prompt written from its staff file, followed by the brief. An old session with a transcript on this machine must be stopped, and goes to the trash.
+- `staff rotate` refuses a running staffer, and on a stopped one only writes `pending_rotation`, which `--cancel` removes; an older claudestra ignores the key. The staffer's next `session start` (which `restart` and `autostart` go through) carries the rotation out instead of resuming it, under the start's own rule, since who may rotate was settled when it was logged: it moves the staff file to the new session's ID, adding the old session to its history and dropping `pending_rotation`, and moves the scope and any autostart entries in `trust.yaml` to the new ID. Managers are worked out from folders, so a rotated manager's staffers follow it with nothing rewritten. The new session starts in the staffer's folder with an opening prompt written from its staff file, followed by the brief. An old session with a transcript on this machine goes to the trash. If the new session does not start, all of it is undone and the rotation stays pending.
 - A session ID resolves to the staffer whose staff file names it, either as its current session or in its history, so an ID written before a rotation, in an open item or anywhere else, still reaches the staffer. `staff history list` combines the history with the staffer's hires, dismissals, renames, and descriptions from claudestra's log, which each machine keeps separately. Dismissals and rehires are not recorded in the staff file, since they do not change the session ID.
 - A staffer's folder must be exactly the folder its session is filed under, with redirects followed, since resuming from any other folder forks the session (§3). Where the transcript records the folder the session started in, it must be that very folder, since folders can share a slug. Folders are compared by exact slug, `claudestra check` reports a mismatch as an error, and `start` refuses it.
 - `autostart` in `trust.yaml` decides whether a staffer starts at login, and an `autostart` key in a staff file is an error.
@@ -223,15 +230,15 @@ Tables show the last eight characters of a ULID, since the first ones encode the
 
 ### 6.8 Compaction
 
-The plugin handles compaction for staffers so that their records are up to date before the conversation is compacted (see usage.md for the behaviour). `plugin/hooks/compact.ts` holds the logic, separate from Claude Code's API so tests can stand in for it, and `plugin/hooks/register.ts` connects it to the `session.compact` and `turn.complete` hooks.
+The plugin handles compaction for staffers so that their records are up to date before the conversation is compacted (see usage.md for the behaviour). It never compacts on its own: Claude Code's automatic compaction keeps a busy staffer's context in bounds. `plugin/hooks/compact.ts` holds the logic, separate from Claude Code's API so tests can stand in for it, and `plugin/hooks/register.ts` connects it to the `session.compact` and `turn.complete` hooks.
 
 The plugin cannot tell an automatic compaction that can wait from one that cannot, because Claude Code reports its threshold, idle compaction, and a prompt that is already too long as the same trigger. It therefore never holds an automatic compaction, and instead adds a note at 90% of the automatic point. Claude Code also does not report a compaction the plugin started back to the plugin, so the plugin resets its own state after one.
 
 `session compact` reaches a running session through the plugin when the plugin is loaded there, and otherwise types `/compact` into the session, which needs it running in claudestra's tmux. The two communicate through files in `compact/` in claudestra's state folder:
 
 - the plugin writes `<session>.plugin.json`, naming the session's pid, once the pinned claudestra is installed;
-- claudestra writes `<session>.request.json`, with an id, the instructions, whether to update the records first, whether to compact however small the context, and, for `staff rotate`, `compact: false`, which asks for the records turn alone;
-- the plugin checks for a request every five seconds and answers in `<session>.answer.json`, under the same id, with either `compacting` or the reason it will not. To the records turn alone it answers `recording`, then `recorded` once the turn ends (or `skipped`, if it was interrupted), and rotate stops the session after that. Plugins before 0.5.2 do not know `compact: false`; the plugin's marker gives its version, and rotate refuses a running staffer whose plugin is older.
+- claudestra writes `<session>.request.json`, with an id, the instructions, whether to update the records first, whether to compact however small the context, and `compact: false`, which asks for the records turn alone, for a session about to be stopped;
+- the plugin checks for a request every five seconds and answers in `<session>.answer.json`, under the same id, with either `compacting` or the reason it will not. To the records turn alone it answers `recording`, then `recorded` once the turn ends (or `skipped`, if it was interrupted), after which the session is to be stopped. Plugins before 0.5.2 do not know `compact: false`; the plugin's marker gives its version (`ops/compact.records_alone`).
 
 If no answer arrives within 30 seconds, claudestra withdraws the request and types `/compact` instead. The plugin cannot delete files, so claudestra prunes the folder whenever it asks, removing markers whose process is gone and answers older than a day. Compacting a running session takes no lock, since the session may run claudestra while it updates its records. A stopped session is resumed in claudestra's tmux, compacted without the records turn regardless of its size, and stopped again.
 

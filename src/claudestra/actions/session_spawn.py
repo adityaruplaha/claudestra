@@ -77,7 +77,9 @@ class Spawn(SessionAction):
 
     def authorize(self) -> None:
         if relation_to_folder(self.subject, self.folder, self.session.id) == D_MANAGED:
-            managers = ", ".join(repr(m.name) for m in self.context.trust.managers_of(self.folder))
+            managers = ", ".join(
+                repr(m.name) for m in self.context.trust.managers_of(self.folder, self.context.model.sessions)
+            )
             raise Refused(
                 f"{managers} manages {self.folder}; ask it by message to spawn the specialist there, "
                 "so the work starts under the manager that will run it"

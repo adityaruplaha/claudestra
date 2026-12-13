@@ -55,8 +55,8 @@ RECORDS_ALONE = (0, 5, 2)  # the first plugin that gives the records turn withou
 
 
 def records_alone(sid: str, pid: int) -> bool:
-    """Whether the plugin loaded in the session's run with this pid gives the records turn alone, which
-    `staff rotate` asks for before it stops the session."""
+    """Whether the plugin loaded in the session's run with this pid gives the records turn alone, with no
+    compaction after it, for a session about to be stopped (`ask(..., compact=False)`)."""
     marker = _read(requests() / f"{sid}.plugin.json")
     if marker is None or marker.get("pid") != pid:
         return False

@@ -114,7 +114,7 @@ def lost_staffer(sf: StaffFile, host: str, sessions: dict[str, SessionRecord], r
     """Whether a staffer's conversation is gone: its staff file names a folder on this machine and on no
     other, so that it can live nowhere else, yet no transcript of its session is here and nothing runs it,
     as when Claude Code deletes a transcript left idle past its cleanup period. It cannot be resumed;
-    `claudestra staff rotate` gives it a new session."""
+    `claudestra staff rotate`, then a start, gives it a new session."""
     return (
         sf.folder is not None
         and all(str(h).lower() == host.lower() for h in sf.folders)

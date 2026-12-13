@@ -36,6 +36,7 @@ It consists of a command-line tool, `claudestra` (also installed as `clost`), an
 - You can do anything. By default, only you can grant or revoke scopes, purge the trash, move sessions between machines, attach to claudestra's tmux session, install the login unit, or turn Remote Control on. You can delegate some of these to a device scope (§4).
 - A manager runs its specialists. It can start, stop, compact, rename, and type into them, hire and dismiss specialists in its folder, and start new sessions there. A manager's folder counts only if its own session is filed and running there, so editing a staff file cannot extend its reach.
 - A device scope runs the machine. It can start, stop, compact, and move managers, and run any specialist that no manager covers. It can start a new session in any folder no manager covers; for a folder a manager covers, it asks that manager to start the session.
+- A staffer answers to the machine it lives on: the one holding its transcript, or for a session just spawned and not yet filed, the one machine its staff file names. A folder on another machine (`staff local-folder assign`) lets it be listed, moved or fetched there, but puts it under no one there: its managers and its device scope are those of the machine it lives on, and the other machine's device scope can only give it a folder there or take that folder away.
 - The login unit can only start the machine's autostart staffers at login.
 - A specialist cannot run other sessions. It reports to its manager.
 
@@ -57,38 +58,41 @@ Relations, where D stands for a device scope:
 | D: unmanaged | a device scope | a specialist no manager covers |
 | D: managed | a device scope | a specialist under a manager |
 | D: device | a device scope | another device scope |
+| D: visitor | a device scope | a staffer that lives on another machine |
 | D: off staff | a device scope | a session not on the staff |
 | Login | the login unit | an autostart staffer on this machine |
 
+The D: manager, D: unmanaged, D: managed and D: device relations hold only over a staffer that lives on the device scope's own machine (§3); over a staffer that lives elsewhere, with a folder here or not, a device scope's relation is D: visitor.
+
 **Actions on a session:**
 
-| Action | User | Manager | D: manager | D: unmanaged | D: managed | D: device | D: off staff | Login |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| session start | ✅ | ✅ | ✅ | ✅ | | | | ✅ |
-| session stop | ✅ | ✅ | ✅ | ✅ | | | | |
-| session compact | ✅ | ✅ | ✅ | ✅ | | | | |
-| session type | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | | |
-| session rename | ✅ | ✅ | ✅ | ✅ | ✅ | | | |
-| fix-name | ✅ | ✅ | ✅ | ✅ | ✅ | | | |
-| staff describe | ✅ | ✅ | | ✅ | | | | |
-| staff history add | ✅ | ✅ | | ✅ | | | | |
-| staff hire | ✅ | ✅ | | ✅ | | | | |
-| session spawn | ✅ | ✅ | | ✅ | | | | |
-| staff dismiss | ✅ | ✅ | | ✅ | | | | |
-| staff rotate | ✅ | ⚠️ | | ⚠️ | | | | |
-| session move | ✅ | | ✅ | | | | | |
-| trash add | ✅ | | | | | | ✅ | |
-| session send | ✅ | | | | | | | |
-| staff scope | ✅ | | | | | | | |
-| staff autostart | ✅ | | | | | | | |
-| rotate a staffer in trust.yaml | ✅ | | | | | | | |
-| restore a specialist | | | | | | | | |
-| open-items add | ✅ | | | | | | | |
-| open-items update | ✅ | | | | | | | |
-| open-items delete | ✅ | | | | | | | |
-| open-items reassign | ✅ | | | | | | | |
-| staff local-folder assign | ✅ | | ✅ | ✅ | ✅ | ✅ | | |
-| staff local-folder remove | ✅ | | ✅ | ✅ | ✅ | ✅ | | |
+| Action | User | Manager | D: manager | D: unmanaged | D: managed | D: device | D: visitor | D: off staff | Login |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| session start | ✅ | ✅ | ✅ | ✅ | | | | | ✅ |
+| session stop | ✅ | ✅ | ✅ | ✅ | | | | | |
+| session compact | ✅ | ✅ | ✅ | ✅ | | | | | |
+| session type | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | | | |
+| session rename | ✅ | ✅ | ✅ | ✅ | ✅ | | | | |
+| fix-name | ✅ | ✅ | ✅ | ✅ | ✅ | | | | |
+| staff describe | ✅ | ✅ | | ✅ | | | | | |
+| staff history add | ✅ | ✅ | | ✅ | | | | | |
+| staff hire | ✅ | ✅ | | ✅ | | | | | |
+| session spawn | ✅ | ✅ | | ✅ | | | | | |
+| staff dismiss | ✅ | ✅ | | ✅ | | | | | |
+| staff rotate | ✅ | ⚠️ | | ⚠️ | | | | | |
+| session move | ✅ | | ✅ | | | | | | |
+| trash add | ✅ | | | | | | | ✅ | |
+| session send | ✅ | | | | | | | | |
+| staff scope | ✅ | | | | | | | | |
+| staff autostart | ✅ | | | | | | | | |
+| rotate a staffer in trust.yaml | ✅ | | | | | | | | |
+| restore a specialist | | | | | | | | | |
+| open-items add | ✅ | | | | | | | | |
+| open-items update | ✅ | | | | | | | | |
+| open-items delete | ✅ | | | | | | | | |
+| open-items reassign | ✅ | | | | | | | | |
+| staff local-folder assign | ✅ | | | | | | ✅ | | |
+| staff local-folder remove | ✅ | | | | | | ✅ | | |
 
 ✅ allowed, ⚠️ allowed with the caveat noted below, blank refused.
 
@@ -96,6 +100,7 @@ Relations, where D stands for a device scope:
 - The `open-items` actions apply to the manager that owns the item, and allow that manager and you. Managers cannot change each other's items, even when one reports to the other.
 - For `staff hire` and `session spawn`, the columns give the relation the caller would have to the new staffer.
 - Rotating a staffer that has a scope or starts at login changes `trust.yaml`, so it follows the `rotate a staffer in trust.yaml` rule instead of the `staff rotate` rule.
+- `staff rotate` only logs a rotation, for a stopped staffer; its next start carries it out, so who may rotate is settled when the rotation is logged, and whoever starts the staffer needs only the `session start` rule.
 - `restore a specialist` is the rule `trash restore` applies to a manager, based on the folder the trashed session worked in. By default it allows no one.
 - Only you can start, stop, or rename a session that is not on the staff.
 
@@ -123,7 +128,7 @@ permissions:
     allow: [device-over-unmanaged, device-over-managed]
 ```
 
-The relation names are `user`, `manager`, `device-over-manager`, `device-over-unmanaged`, `device-over-managed`, `device-over-device`, `device-over-unstaffed`, and `login-over-autostart`. The kind names are `user` and `device`. Use `claudestra permissions allow`, `deny`, and `reset` to edit the section; only you can run them. `claudestra permissions list` marks every rule your config has changed.
+The relation names are `user`, `manager`, `device-over-manager`, `device-over-unmanaged`, `device-over-managed`, `device-over-device`, `device-over-visitor`, `device-over-unstaffed`, and `login-over-autostart`. The kind names are `user` and `device`. Use `claudestra permissions allow`, `deny`, and `reset` to edit the section; only you can run them. `claudestra permissions list` marks every rule your config has changed.
 
 The config has limits, so that no session can extend its own reach or act on the machine with your authority:
 

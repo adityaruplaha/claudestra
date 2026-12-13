@@ -134,20 +134,19 @@ def owner_problem(trust: Trust, sessions, sid: str) -> str | None:
 # --- the projects items belong to -------------------------------------------------------------------
 
 
-def manager_of(trust: Trust, sf: StaffFile) -> StaffFile | None:
-    """The manager whose project a specialist's work is: its nearest folder manager on this machine, or with
-    none, this machine's device scope. A sub-manager's project is its own, so the nearest is the one."""
-    if over := trust.managers_over(sf):
-        return max(over, key=lambda m: len(m.folder.parts))
-    return next((d for d in trust.device_managers() if d.session != sf.session), None)
+def manager_of(trust: Trust, sf: StaffFile, here) -> StaffFile | None:
+    """The manager whose project a specialist's work is: its nearest folder manager on the machine it lives on,
+    or with none, that machine's device scope (`Trust.boss`). A sub-manager's project is its own, so the nearest
+    is the one. `here` is the sessions with a transcript on this machine."""
+    return trust.boss(sf, here)
 
 
-def in_project(trust: Trust, owner: str, sid: str) -> bool:
+def in_project(trust: Trust, owner: str, sid: str, here) -> bool:
     """Whether the staffer `sid` is a specialist in manager `owner`'s project, here."""
     sf = trust.staffer_now(sid)
     if sf is None or trust.scope(sf.session) is not None or sf.folder is None:
         return False
-    m = manager_of(trust, sf)
+    m = manager_of(trust, sf, here)
     return m is not None and m.session == owner
 
 
