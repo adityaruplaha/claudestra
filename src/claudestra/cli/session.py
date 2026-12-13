@@ -273,7 +273,7 @@ def stop(
     socket: Socket = None,
 ) -> Changes:
     """Stop sessions running in claudestra's tmux; their conversations are kept. A running staffer first brings
-    its records up to date in a turn of its own; with --compact, or the user's `compact-at-stop` set to
+    its records up to date in a turn of its own; with --compact, or the user's `compact-when` set to
     `every-stop`, it is compacted after that turn."""
     return lifecycle(ctx.obj, sessions or [], force, socket, True, False, compact=compact or None, timeout=timeout)
 

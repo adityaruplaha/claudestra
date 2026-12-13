@@ -3,7 +3,7 @@
 A running staffer is first given a turn of its own, through claudestra's plugin, in which it brings its records
 (its open items, and its state file if it has one) up to date, and is stopped once that turn has ended, so that
 whatever comes next, a resume or a rotation, finds them current. Compacted at its stop (`--compact`, or every stop
-where the user's `compact-at-stop` is `every-stop`), it is compacted through `session compact` instead, whose
+where the user's `compact-when` is `every-stop`), it is compacted through `session compact` instead, whose
 compaction comes after the same records turn. A staffer in the middle of a turn is refused, since its records turn
 could not start; `force` stops it at once, with neither. One whose plugin is missing, or older than the records turn
 alone, is stopped with a note that its records were not brought up to date: the turn is there to keep records, not
@@ -81,7 +81,7 @@ class Stop(SessionAction):
     ):
         super().__init__(session)
         self.force, self.socket, self.timeout = force, socket, timeout
-        self.compact = compact  # None: as the user's `compact-at-stop` says
+        self.compact = compact  # None: as the user's `compact-when` says
         self.first: str | None = None  # what comes before the stop: "records", "compact" or "unrecorded"
 
     @property
@@ -93,7 +93,7 @@ class Stop(SessionAction):
         if self.compact is not None:
             return self.compact
         try:
-            return prefs.load(self.context.trust.config).get("compact-at-stop") == "every-stop"
+            return prefs.load(self.context.trust.config).get("compact-when") == "every-stop"
         except Refused:
             return False
 

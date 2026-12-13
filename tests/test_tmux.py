@@ -277,7 +277,7 @@ def test_stop_gives_a_running_staffer_its_records_turn_first(
 def test_stop_compacts_after_the_records_turn_when_asked_or_at_every_stop(
     home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him, how: str
 ):
-    """With --compact, or `compact-at-stop` set to `every-stop`, the plugin compacts it (its records turn comes
+    """With --compact, or `compact-when` set to `every-stop`, the plugin compacts it (its records turn comes
     first, inside the plugin's compaction), and then it is stopped."""
     from claudestra.ops import preferences as prefs
 
@@ -286,7 +286,7 @@ def test_stop_compacts_after_the_records_turn_when_asked_or_at_every_stop(
     try:
         _, tr, pid, _ = _running(home, tmp_path, monkeypatch, socket)
         if how == "preference":
-            prefs.save(home.config, "compact-at-stop", "every-stop")
+            prefs.save(home.config, "compact-when", "every-stop")
         plugin = _Plugin(A, pid, tr)
         try:
             r = _stop(home, socket, *(["--compact"] if how == "flag" else []))

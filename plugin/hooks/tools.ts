@@ -249,7 +249,7 @@ export const TOOLS: Tool[] = [
     description:
       "Stop sessions running in claudestra's tmux, keeping their conversations. A running staffer first brings " +
       'its records up to date in a turn of its own; `compact` compacts it after that turn (the default where the ' +
-      "user's `compact-at-stop` is `every-stop`). One in the middle of a turn is refused: `session_wait` for it " +
+      "user's `compact-when` is `every-stop`). One in the middle of a turn is refused: `session_wait` for it " +
       'first; `force` stops it at once with no records turn.',
     inputSchema: object({ sessions: SESSIONS, compact: { type: 'boolean' }, force: { type: 'boolean' } }, ['sessions']),
     argv: i => [

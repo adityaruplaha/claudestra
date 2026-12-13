@@ -78,6 +78,15 @@ def test_an_older_preferences_file_is_read_through_its_steps_and_changes_only_af
     assert prefs.load(home.config)["when-away"] == "continue"
 
 
+def test_a_renamed_preference_keeps_its_value_under_its_new_name(home: Home):
+    _trust(home, other=False)
+    p = prefs.path(home.config)
+    for old, new in migrate.RENAMED.items():
+        value = next(iter(prefs.PREFERENCES[new].choices))
+        p.write_text(f"version: 2\n{old}: {value}\n")
+        assert prefs.load(home.config)[new] == value and old not in prefs.load(home.config)
+
+
 def test_a_newer_preferences_file_is_neither_read_nor_put_aside(home: Home):
     p = prefs.path(home.config)
     p.write_text(f"version: {migrate.PREFERENCES.version + 1}\nwhen-away: wait\n")

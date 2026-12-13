@@ -133,7 +133,7 @@ TRUST = Layout("trust.yaml", "trust", 2, {1: _trust_1_to_2})
 # Preferences claudestra no longer has, and what took their place.
 RETIRED = {
     "compact-before-stop": "`session stop` brings a running staffer's records up to date first, and `--compact` or "
-    "`compact-at-stop` compacts it",
+    "`compact-when` compacts it",
     "compact-at": "Claude Code's own automatic compaction keeps a busy staffer's context in bounds",
 }
 
@@ -149,7 +149,21 @@ def _preferences_1_to_2(raw: dict) -> list[str]:
     return out
 
 
-PREFERENCES = Layout("preferences.yaml", "preferences", 2, {1: _preferences_1_to_2})
+# Preferences renamed, by their old names.
+RENAMED = {"compact-at-stop": "compact-when"}
+
+
+def _preferences_2_to_3(raw: dict) -> list[str]:
+    """The renamed preferences take their new names, keeping their values."""
+    out = []
+    for old, new in RENAMED.items():
+        if old in raw:
+            raw[new] = raw.pop(old)
+            out.append(f"{old}: renamed {new}")
+    return out
+
+
+PREFERENCES = Layout("preferences.yaml", "preferences", 3, {1: _preferences_1_to_2, 2: _preferences_2_to_3})
 
 # --- the staff files and the open items, each still in its first layout ---------------------------------------------
 

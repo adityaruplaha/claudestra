@@ -111,7 +111,7 @@ PREFERENCES: dict[str, Preference] = {
         max_length=1000,
         unset="no one; a manager's open items are its record",
     ),
-    "compact-at-stop": Choice(
+    "compact-when": Choice(
         "Is a running staffer compacted when it is stopped, after the turn in which it brings its records up to date?",
         {
             "when-asked": "only when the stop asks for it, with `session stop --compact`",
@@ -123,8 +123,8 @@ PREFERENCES: dict[str, Preference] = {
         "When does a manager give a staffer a new session (`claudestra staff rotate`) rather than resume its old one? "
         "claudestra never rotates a staffer on its own.",
         {
-            "task-done": "once its task is done and its records hold everything a successor needs, and when it is "
-            "brought back after a long time inactive: stop it, then rotate it",
+            "task-done": "once its task is done and its records hold everything a successor needs, stop it, then "
+            "rotate it; to bring it back after a long time inactive, rotate it, then start it",
             "when-told": "only when the user says so",
             "ask": "ask the user each time",
         },
@@ -133,7 +133,7 @@ PREFERENCES: dict[str, Preference] = {
         "Anything else about when staffers are stopped, compacted or rotated, in your own words?",
         max_length=2000,
         multiline=True,
-        unset="nothing beyond compact-at-stop and rotate-when",
+        unset="nothing beyond compact-when and rotate-when",
     ),
 }
 
