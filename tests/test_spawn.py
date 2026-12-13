@@ -47,7 +47,7 @@ def test_it_begins_a_session_under_a_chosen_id_with_its_name_and_prompt(home: Ho
     assert not list((home.config / "staff.d").iterdir())
 
 
-def test_staff_hires_it_first_and_needs_a_name_a_description_and_a_brief(home: Home, server):
+def test_staff_hires_it_first_by_hirings_rules_and_needs_a_name_a_description_and_a_brief(home: Home, server):
     socket, tmp, claude = server
     home.acting(HUMAN)
     with pytest.raises(Refused, match="--name"):
@@ -60,6 +60,10 @@ def test_staff_hires_it_first_and_needs_a_name_a_description_and_a_brief(home: H
     s.perform()
     staff = yaml.safe_load((home.config / "staff.d" / f"{s.session.id}.yaml").read_text())
     assert staff["name"] == "s" and staff["folder"] == {HERE: "~/w"} and staff["description"] == "works on w"
+    again = Spawn(home.folder("w"), claude, "brief", "s", True, "d", socket)  # hiring's own rules hold for a spawn
+    with pytest.raises(Refused, match="already named 's'"):
+        again.perform()
+    assert not (home.config / "staff.d" / f"{again.session.id}.yaml").exists()
 
 
 def test_a_failed_start_takes_the_staff_file_back(home: Home, server):

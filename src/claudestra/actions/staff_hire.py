@@ -4,7 +4,8 @@ The staff file is claudestra's to write, so hiring is the only way onto the staf
 dismissed is rehired from its old staff file, with whatever is given here written over it. Who may
 hire is worked out from the folder the staffer will work in, as the relation the subject would have
 to it once hired: the user; a manager, into its own folder; a device scope, where no manager holds the
-folder. A session never hires itself.
+folder. A session never hires itself. `session spawn` hires the session it is about to begin through this
+action too, as a new one: it has no transcript yet, and its folder is the one it is spawned in.
 """
 
 from __future__ import annotations
@@ -27,9 +28,17 @@ class Hire(SessionAction):
     needs: list[str] = ["slug-rule"]
     reversible = True
 
-    def __init__(self, session, name: str | None = None, folder: Path | None = None, description: str | None = None):
+    def __init__(
+        self,
+        session,
+        name: str | None = None,
+        folder: Path | None = None,
+        description: str | None = None,
+        new: bool = False,
+    ):
         super().__init__(session)
         self.name, self.folder, self.description = name, folder, description
+        self.new = new  # a session spawn is about to begin, which has no transcript yet
         self.plan: tuple[str, dict[str, str], str, Path] | None = None  # name, folders, description, folder here
         self.was_dismissed: str | None = None
 
@@ -37,7 +46,7 @@ class Hire(SessionAction):
         c, s = self.context, self.session
         if s.on_staff:
             raise Refused(f"{s.id} is on the staff already")
-        if not s.here:
+        if not s.here and not self.new:
             raise Refused(f"{s.id} has no transcript on this machine; hire it where it lives")
         old = staff_ops.dismissed(c.trust.config, s.id) or {}
         host, home = c.machine.hostname, c.fs.home
@@ -46,7 +55,7 @@ class Hire(SessionAction):
         if here is None:
             raise Refused(f"the folder {s.id} is filed under is not known; give it with --folder")
         here = given_folder(here)
-        if why := transcript_problem(c.fs, host, s.id, here):
+        if not self.new and (why := transcript_problem(c.fs, host, s.id, here)):
             raise Refused(f"it cannot work in {here}: {why}")
         folders[host] = tilde(here, home)
         name = check_name(self.name or old.get("name") or s.name or "")

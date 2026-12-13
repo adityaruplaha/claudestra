@@ -19,15 +19,14 @@ import uuid
 from pathlib import Path
 
 from ..caller import Refused
-from ..ops import staff as staff_ops
 from ..ops.common import log
 from ..ops.rename import check_name
 from ..portable import given_folder
 from ..runners import Launch
 from ..session import Session
-from ..trust import tilde
 from .base import SessionAction, tmux
 from .permissions import D_MANAGED, D_UNMANAGED, MANAGER, USER, ToFolder, relation_to_folder
+from .staff_hire import Hire
 
 
 class Spawn(SessionAction):
@@ -51,13 +50,13 @@ class Spawn(SessionAction):
         self.prompt = (prompt or "").strip() or None
         self.name = check_name(name) if name else None
         self.staff, self.description = staff, (description or "").strip()
+        self.hire: Hire | None = None  # how it is hired, when it is spawned onto the staff
 
     @property
     def folder_here(self) -> Path:
         return self.folder
 
     def check(self) -> None:
-        c = self.context
         if self.subject.kind != "human":
             self.staff = True  # a session's spawn is always hired, so that its spawner can run it
         if not self.folder.is_dir():
@@ -68,12 +67,10 @@ class Spawn(SessionAction):
             return
         if not self.name:
             raise Refused("a staffer needs a name, and a session's spawn is always a staffer; give one with --name")
-        if not self.description:
-            raise Refused("a staffer's description says what it works on; give one with --description")
         if not self.prompt:
             raise Refused("a staffer is spawned with its brief; give it with --prompt")
-        if clash := next((f for f in c.trust.staff if f.name == self.name), None):
-            raise Refused(f"the staffer {clash.session} is already named {self.name!r}; give another with --name")
+        self.hire = Hire(self.session, self.name, self.folder, self.description, new=True)
+        self.hire.check()
 
     def authorize(self) -> None:
         if relation_to_folder(self.subject, self.folder, self.session.id) == D_MANAGED:
@@ -85,6 +82,8 @@ class Spawn(SessionAction):
                 "so the work starts under the manager that will run it"
             )
         super().authorize()
+        if self.hire:
+            self.hire.authorize()
 
     @property
     def launch(self) -> Launch:
@@ -95,28 +94,24 @@ class Spawn(SessionAction):
 
         c = self.context
         out = [runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=True)]
-        if self.staff:
-            out.append(
-                f"hire {self.session.id} as {self.name!r}, working in {tilde(self.folder, c.fs.home)}: {self.description}"
-            )
+        if self.hire:
+            out += self.hire.describe()
         return out
 
     def run(self) -> str:
         from ..runners import tmux as runner
 
         c = self.context
-        if self.staff:  # first, so that the session is a staffer from its first turn
-            folders = {c.machine.hostname: tilde(self.folder, c.fs.home)}
-            staff_ops.hire(c.trust.config, self.session.id, self.name, folders, self.description)
-            log(self.subject, "hire", self.session.id, f"as {self.name!r}, spawned")
+        if self.hire:  # first, so that the session is a staffer from its first turn
+            self.hire.run()
         try:
             line = runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=False)
         except Exception:
-            if self.staff:
-                staff_ops.unhire(c.trust.config, self.session.id, None)
+            if self.hire:
+                self.hire.undo()
             raise
-        if self.staff and line.startswith("exited"):  # it never ran, so it is no staffer
-            staff_ops.unhire(c.trust.config, self.session.id, None)
+        if self.hire and line.startswith("exited"):  # it never ran, so it is no staffer
+            self.hire.undo()
             line += "; its hire is taken back"
         log(self.subject, "spawn", self.session.id, line)
         return f"{line}\nsession {self.session.id}"
