@@ -13,8 +13,8 @@ from __future__ import annotations
 
 from ..context import Context
 from ..ops.common import log
-from ..runners import Launch
-from ..vocabulary import Relation
+from ..runners import Launch, sentence
+from ..vocabulary import Outcome, Relation
 from .base import SessionAction, tmux
 from .permissions import Relations
 from .staff_rotate import Rotation
@@ -53,7 +53,8 @@ class Start(SessionAction):
         c = self.context
         if self.rotation is not None:
             return self.rotation.describe()
-        return [runner.start(c.fs, c.machine.hostname, tmux(self.socket), launch(self.session), self.claude, dry=True)]
+        would = runner.start(c.fs, c.machine.hostname, tmux(self.socket), launch(self.session), self.claude, dry=True)
+        return [sentence(would)]
 
     def run(self) -> str:
         from ..runners import tmux as runner
@@ -61,7 +62,8 @@ class Start(SessionAction):
         if self.rotation is not None:
             return self.rotation.run()
         c = self.context
-        line = runner.start(c.fs, c.machine.hostname, tmux(self.socket), launch(self.session), self.claude, dry=False)
-        if line.startswith(("started", "exited")):
-            log(self.subject, "start", self.session.id, line)
+        result = runner.start(c.fs, c.machine.hostname, tmux(self.socket), launch(self.session), self.claude, dry=False)
+        line = sentence(result)
+        if result.kind in (Outcome.STARTED, Outcome.UNCONFIRMED, Outcome.EXITED):
+            log(self.subject, "start", self.session.id, line, result.kind)
         return line

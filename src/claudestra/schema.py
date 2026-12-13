@@ -1,6 +1,6 @@
-"""The files claudestra keeps, as pydantic models of what is written in them: trust.yaml in each of its versions,
-a staff file, and preferences.yaml (docs/architecture.md §6). trust.py and ops/preferences.py read the files
-through these models and turn what they hold into what the rest of claudestra uses.
+"""The files claudestra keeps, as pydantic models of what is written in them: trust.yaml, the parts of a staff
+file, and preferences.yaml (docs/architecture.md §6). trust.py and ops/preferences.py read the files through these
+models; a staff file as a whole is `trust.StaffFile`, which also knows where it was read.
 
 A file is read entry by entry: `read` validates the whole, and where an entry fails, reports it, drops that entry
 and validates the rest again, so one bad entry never costs the others. What a failure says is claudestra's own
@@ -11,9 +11,19 @@ given, pydantic's message alone.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Any
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    ValidationError,
+    model_serializer,
+    model_validator,
+)
 
 from .claude_fs import UUID
 from .vocabulary import Scope, Tag
@@ -100,10 +110,35 @@ class Rotation(BaseModel):
     reason: AsText = ""
 
 
+def _given(v: Any) -> str | None:
+    """A setting as written: nothing, or an empty one, is not given."""
+    return (str(v).strip() or None) if v is not None else None
+
+
+Setting = Annotated[str | None, BeforeValidator(_given)]
+
+
+class LaunchSettings(BaseModel):
+    """How a session claudestra begins is launched: each field is an option `claude` takes under the field's
+    name, and one not given is left to claude's default. A command takes them, a pending rotation keeps them and
+    a runner passes them on, all as this one value."""
+
+    model_config = ConfigDict(frozen=True)
+    model: Setting = None  # the model it runs on
+
+    def options(self) -> list[str]:
+        """The options `claude` is given for them."""
+        return [word for name, value in self if value for word in (f"--{name.replace('_', '-')}", value)]
+
+
+CLAUDE_DEFAULTS = LaunchSettings()  # every setting left to claude
+
+
 class PendingRotation(BaseModel):
     """A rotation `staff rotate` logged, which the staffer's next start carries out: why, its brief, who logged it
-    and when, and the ID of the session it begins, chosen when it is logged so that every plan names the same one
-    (a rotation logged before 0.6.3 has none, and its start chooses one)."""
+    and when, the ID of the session it begins, chosen when it is logged so that every plan names the same one
+    (a rotation logged before 0.6.3 has none, and its start chooses one), and how that session is launched. The
+    launch settings are written beside the rest, each under its own name."""
 
     model_config = ConfigDict(frozen=True)
     reason: Text
@@ -111,20 +146,25 @@ class PendingRotation(BaseModel):
     by: AsText = ""
     logged: AsText = ""
     session: AsText = ""
-    model: AsText = ""  # the model the new session runs on; none, claude's default
+    launch: LaunchSettings = CLAUDE_DEFAULTS
+
+    @model_validator(mode="before")
+    @classmethod
+    def _gather(cls, raw: Any) -> Any:
+        if not isinstance(raw, dict) or "launch" in raw:
+            return raw
+        settings = LaunchSettings.model_fields.keys() & raw.keys()
+        return {k: v for k, v in raw.items() if k not in settings} | {"launch": {k: raw[k] for k in settings}}
+
+    @model_serializer(mode="wrap")
+    def _spread(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        out = handler(self)
+        return out | out.pop("launch")
 
 
-class StaffFile(BaseModel):
-    """What a staffer's staff file says: its name, its folder on each machine (~ for that machine's home), what it
-    works on, the sessions it had before, and a rotation waiting for its next start. Its session is the file's
-    name, and its autostart is trust.yaml's."""
-
-    model_config = ConfigDict(frozen=True)
-    name: Text
-    folder: dict[str, str] = {}
-    description: Text
-    history: list[Rotation] = []
-    pending_rotation: PendingRotation | None = None
+def written(part: Rotation | PendingRotation) -> dict[str, Any]:
+    """A part of a staff file as it is written: only the fields it has."""
+    return {k: v for k, v in part.model_dump().items() if v}
 
 
 STAFF_WORDING = {
@@ -167,7 +207,7 @@ def read[M: BaseModel](
                 loc = tuple(err["loc"])
                 named = entry(loc)
                 if err["type"] == "value_error":
-                    what = str(err["ctx"]["error"])
+                    what = str(err.get("ctx", {}).get("error", err["msg"]))
                 elif err["type"] == "extra_forbidden" and len(loc) == 1:
                     what = unknown
                 elif (own := wording.get(str(loc[0]) if loc else "")) is None:

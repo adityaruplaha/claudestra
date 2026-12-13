@@ -156,7 +156,7 @@ def apply(fs: ClaudeFS, host: str, caller: Caller, plan: MovePlan) -> None:
                 raw["linkScanPath"] = str(fs.transcript(plan.dest_slug, sid))
             atomic_write_text(p, json.dumps(raw))
         if plan.staff_file:
-            set_staff_folder(plan.staff_file, host, plan.dest_folder, fs.home)
+            set_staff_folder(plan.staff_file.file, host, plan.dest_folder, fs.home)
     except Exception as e:
         stuck = journal.undo()
         for f, copy in rewritten:

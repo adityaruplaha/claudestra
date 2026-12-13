@@ -25,11 +25,13 @@ from ..claude_fs import KEYED_STORES, UUID, ClaudeFS
 from ..errors import Refused
 from ..model import SessionRecord, stores
 from ..trust import MachineConf, Trust, expand, machine_problem, set_staff_folder
+from ..vocabulary import Transfer
 from . import memory as memory_ops
 from . import rewrite
 from . import trash as trash_ops
 from .common import (
     Journal,
+    LogEntry,
     log,
     refuse_if_running,
     refuse_link_conflicts,
@@ -304,7 +306,14 @@ def send(
         if bad := [r for r, h in want.items() if got.get(r) != h]:
             raise Refused(f"{len(bad)} files did not arrive intact (first: {bad[0]})")
         refuse_if_running(fs, s)  # again, just before the copy here goes
-        trash_ops.apply(fs, caller, trash_ops.Plan(s, st.items, 0), reason=f"sent to {t.hostname}", moved_to=t.hostname)
+        trash_ops.apply(
+            fs,
+            caller,
+            trash_ops.Plan(s, st.items, 0),
+            reason=f"sent to {t.hostname}",
+            moved_to=t.hostname,
+            moved_by=Transfer.SEND,
+        )
     except Exception as e:
         if pushed:  # whatever arrived goes to the far side's trash, so there is one home again
             try:
@@ -329,18 +338,14 @@ def send(
         if staging.exists():
             remove_tree(staging)
     if s.staff_file and dest_folder:
-        set_staff_folder(s.staff_file, t.hostname, Path(dest), t.home)
+        set_staff_folder(s.staff_file.file, t.hostname, Path(dest), t.home)
     if plan.memory:
         _send_memory(fs, t, s.session_id, plan.memory)
-    entry = {
-        "action": "send",
-        "session": s.session_id,
-        "from": f"{host}:{src}",
-        "to": f"{t.hostname}:{dest}",
-        "files": len(plan.files),
-    }
-    log(caller, "send", s.session_id, json.dumps(entry))
-    t.helper({"action": "log", "entry": {**entry, "caller": caller.describe()}})
+    moved = LogEntry(
+        action="send", session=s.session_id, source=f"{host}:{src}", to=f"{t.hostname}:{dest}", files=len(plan.files)
+    )
+    log(caller, "send", s.session_id, json.dumps(moved.written()))
+    t.helper({"action": "log", "entry": moved.model_copy(update={"caller": caller.describe()}).written()})
     return plan
 
 
@@ -440,6 +445,7 @@ def fetch(
                 "slug": homes[0],
                 "reason": f"fetched by {host}",
                 "moved_to": host,
+                "moved_by": Transfer.FETCH,
             }
         )
     except Exception as e:
@@ -452,15 +458,11 @@ def fetch(
     finally:
         if staging.exists():
             remove_tree(staging)
-    entry = {
-        "action": "fetch",
-        "session": sid,
-        "from": f"{t.hostname}:{src}",
-        "to": f"{host}:{dest}",
-        "files": len(plan.files),
-    }
-    log(caller, "fetch", sid, json.dumps(entry))
-    t.helper({"action": "log", "entry": {**entry, "caller": caller.describe()}})
+    moved = LogEntry(
+        action="fetch", session=sid, source=f"{t.hostname}:{src}", to=f"{host}:{dest}", files=len(plan.files)
+    )
+    log(caller, "fetch", sid, json.dumps(moved.written()))
+    t.helper({"action": "log", "entry": moved.model_copy(update={"caller": caller.describe()}).written()})
     if plan.memory:
         _fetch_memory(fs, t, sid, plan.memory)
     return plan

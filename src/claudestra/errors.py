@@ -11,3 +11,7 @@ class Refused(Exception):
 class Unchanged(Refused):
     """A change that is in place already, so there is nothing to do: reported as such, not as a failure. A
     refusal still, so that whatever catches refusals stops before it acts."""
+
+
+class NeedsDescription(Refused):
+    """A hire with nothing that says what the staffer works on, which a caller at a terminal may ask for."""

@@ -55,9 +55,9 @@ class SetStaffName(SessionAction):
     def run(self) -> None:
         st = self.staffer
         self.old = st.staff_name
-        set_staff_name(st.staff_file, st.name)
+        set_staff_name(st.staff_file.file, st.name)
         log(self.subject, "fix-name", st.id, f"{self.old!r} -> {st.name!r}")
 
     def undo(self) -> None:
-        set_staff_name(self.staffer.staff_file, self.old)
+        set_staff_name(self.staffer.staff_file.file, self.old)
         self.context.refresh()

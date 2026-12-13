@@ -14,7 +14,9 @@ from .context import Context
 from .errors import Refused
 from .model import Job, Run, SessionRecord, Stores, stores
 from .runners import Launch
+from .schema import CLAUDE_DEFAULTS, LaunchSettings
 from .trust import StaffFile
+from .vocabulary import Scope, Tag
 
 
 class Session:
@@ -106,7 +108,7 @@ class Session:
         return tmux(socket).window(self.id)
 
     @property
-    def tags(self) -> frozenset[str]:
+    def tags(self) -> frozenset[Tag]:
         """Its tags (docs/architecture.md §6.3): its own in trust.yaml, and those of every tagged folder it is under."""
         homes = self.homes
         return Context.current().trust.tags(self.folder, homes[0] if homes else None, self.id)
@@ -222,7 +224,7 @@ class Staffer(Session):
         return self.staff_file.name
 
     @property
-    def scope(self) -> str | None:
+    def scope(self) -> Scope | None:
         return Context.current().trust.scope(self.id)
 
     @property
@@ -275,11 +277,11 @@ class Staffer(Session):
         reason: str | None = None,
         recent_minutes: float = 10.0,
         cancel: bool = False,
-        model: str | None = None,
+        settings: LaunchSettings = CLAUDE_DEFAULTS,
     ):
         from .actions.staff_rotate import Rotate
 
-        return Rotate(self, prompt, reason, recent_minutes, cancel, model)
+        return Rotate(self, prompt, reason, recent_minutes, cancel, settings)
 
     def add_history(self, session_id: str, at: str | None = None, reason: str | None = None):
         from .actions.staff_history_add import StaffHistoryAdd

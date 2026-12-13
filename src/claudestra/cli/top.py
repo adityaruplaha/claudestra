@@ -184,15 +184,8 @@ def log(
     for col in ("at", "action", "session", "by", "detail"):
         t.add_column(col, no_wrap=col in ("at", "action", "session"), style="dim" if col == "at" else None)
     for e in entries:
-        subject = str(e.get("subject", ""))
-        t.add_row(
-            str(e.get("at", ""))[:19].replace("T", " "),
-            str(e.get("action", "")),
-            c.name_of(subject) or subject[:8],
-            str(e.get("caller", "")),
-            str(e.get("detail", "")),
-        )
-    return Shown(entries, [t])
+        t.add_row(e.at[:19].replace("T", " "), e.action, c.name_of(e.subject) or e.subject[:8], e.caller, e.detail)
+    return Shown([e.written() for e in entries], [t])
 
 
 @app.command()

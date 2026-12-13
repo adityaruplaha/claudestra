@@ -68,7 +68,7 @@ class Rename(SessionAction):
         title = s.transcript.parent / s.id / "custom-title.json"
         runner.rename_in_window(c.fs, tmux(self.socket), s.id, title, self.window, self.new)
         if st:
-            set_staff_name(st.staff_file, self.new)
+            set_staff_name(st.staff_file.file, self.new)
         log(self.subject, "rename", s.id, f"{self.old!r} -> {self.new!r} (typed into {self.window.id})")
 
     def undo(self) -> None:
@@ -81,5 +81,5 @@ class Rename(SessionAction):
         self.run()
         self.context.refresh()
         if staff_name is not None and (st := self.staffer) is not None:
-            set_staff_name(st.staff_file, staff_name)
+            set_staff_name(st.staff_file.file, staff_name)
             self.context.refresh()

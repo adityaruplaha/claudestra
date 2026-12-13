@@ -42,10 +42,10 @@ class RemoveLocalFolder(SessionAction):
         st, host = self.staffer, self.context.machine.hostname
         self.old, gone = dict(st.staff_file.folders), st.staff_file.folder
         kept = {h: f for h, f in self.old.items() if str(h).lower() != host.lower()}
-        update_staff_file(st.staff_file, lambda raw: raw.__setitem__("folder", kept))
+        update_staff_file(st.staff_file.file, lambda raw: raw.__setitem__("folder", kept))
         log(self.subject, "local-folder remove", st.id, tilde(gone, self.context.fs.home))
 
     def undo(self) -> None:
         old = self.old
-        update_staff_file(self.staffer.staff_file, lambda raw: raw.__setitem__("folder", old))
+        update_staff_file(self.staffer.staff_file.file, lambda raw: raw.__setitem__("folder", old))
         self.context.refresh()

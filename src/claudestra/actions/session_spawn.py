@@ -22,9 +22,10 @@ from ..errors import Refused
 from ..ops.common import log
 from ..ops.rename import check_name
 from ..portable import given_folder
-from ..runners import Launch
+from ..runners import Launch, sentence
+from ..schema import CLAUDE_DEFAULTS, LaunchSettings
 from ..session import Session
-from ..vocabulary import Kind, Relation
+from ..vocabulary import Kind, Outcome, Relation
 from .base import SessionAction, tmux
 from .permissions import ToFolder, relation_to_folder
 from .staff_hire import Hire
@@ -44,13 +45,13 @@ class Spawn(SessionAction):
         staff: bool = False,
         description: str | None = None,
         socket: str | None = None,
-        model: str | None = None,
+        settings: LaunchSettings = CLAUDE_DEFAULTS,
     ):
         super().__init__(Session(str(uuid.uuid4())))
         self.folder = given_folder(folder)
         self.claude, self.socket = claude, socket
         self.prompt = (prompt or "").strip() or None
-        self.model = (model or "").strip() or None
+        self.settings = settings
         self.name = check_name(name) if name else None
         self.staff, self.description = staff, (description or "").strip()
         self.hire: Hire | None = None  # how it is hired, when it is spawned onto the staff
@@ -96,14 +97,14 @@ class Spawn(SessionAction):
             self.folder,
             new=True,
             prompt=self.prompt,
-            model=self.model,
+            settings=self.settings,
         )
 
     def describe(self) -> list[str]:
         from ..runners import tmux as runner
 
         c = self.context
-        out = [runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=True)]
+        out = [sentence(runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=True))]
         if self.hire:
             out += self.hire.describe()
         return out
@@ -115,13 +116,14 @@ class Spawn(SessionAction):
         if self.hire:  # first, so that the session is a staffer from its first turn
             self.hire.run()
         try:
-            line = runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=False)
+            result = runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=False)
         except Exception:
             if self.hire:
                 self.hire.undo()
             raise
-        if self.hire and line.startswith("exited"):  # it never ran, so it is no staffer
+        line = sentence(result)
+        if self.hire and result.kind is Outcome.EXITED:  # it never ran, so it is no staffer
             self.hire.undo()
             line += "; its hire is taken back"
-        log(self.subject, "spawn", self.session.id, line)
+        log(self.subject, "spawn", self.session.id, line, result.kind)
         return f"{line}\nsession {self.session.id}"

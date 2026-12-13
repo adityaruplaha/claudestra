@@ -31,6 +31,7 @@ from ..audit_errors import (
 from ..claude_fs import KEYED_STORES, MESSAGE_TYPES, UUID, ClaudeFS, prompt_text
 from ..model import Model
 from ..trust import Trust
+from ..vocabulary import Awaited
 
 
 def forks(fs: ClaudeFS, m: Model) -> list[AuditError]:
@@ -295,7 +296,7 @@ def open_items(fs: ClaudeFS, m: Model, trust: Trust) -> list[AuditError]:
         for i in items:
             for k in ("held_by", "waiting_on"):
                 v = i.get(k)
-                if v and v not in items_ops.WAITS and trust.staffer_now(v) is None:
+                if v and v not in Awaited and trust.staffer_now(v) is None:
                     out.append(
                         StrayItems(
                             i["id"], f"item {i.get('title', '')!r} of {sf.name!r}: {k} {v}, which is not on the staff"

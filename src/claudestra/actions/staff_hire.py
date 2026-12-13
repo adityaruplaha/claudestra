@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..caller import transcript_problem
-from ..errors import Refused
+from ..errors import NeedsDescription, Refused
 from ..ops import staff as staff_ops
 from ..ops.common import log
 from ..ops.rename import check_name
@@ -65,7 +65,7 @@ class Hire(SessionAction):
             raise Refused(f"the staffer {clash.session} is already named {name!r}; give another with --name")
         description = (self.description or old.get("description") or "").strip()
         if not description:
-            raise Refused("a staffer's description says what it works on; give one with --description")
+            raise NeedsDescription("a staffer's description says what it works on; give one with --description")
         self.plan = (name, folders, description, here)
 
     @property

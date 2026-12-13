@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import layouts, schema
 from .claude_fs import UUID
@@ -55,22 +56,22 @@ def tilde(p: str | Path | None, home: Path) -> str:
     return "~" + s[len(h) :] if s == h or s.startswith(h + "/") else s
 
 
-def update_staff_file(sf: StaffFile, change) -> None:
-    """Rewrite a staffer's staff file through `change(raw)`, keeping its leading comment lines, atomically."""
-    text = sf.file.read_text()
+def update_staff_file(file: Path, change: Callable[[dict], None]) -> None:
+    """Rewrite the staff file at `file` through `change(raw)`, keeping its leading comment lines, atomically."""
+    text = file.read_text()
     raw = yaml.safe_load(text) or {}
     change(raw)
     head = "".join(line for line in text.splitlines(keepends=True) if line.startswith("#"))
-    atomic_write_text(sf.file, head + yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=100))
+    atomic_write_text(file, head + yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=100))
 
 
-def set_staff_name(sf: StaffFile, name: str) -> None:
-    """Change only the `name:` line of a staffer's staff file, so its diff is that one line.
+def set_staff_name(file: Path, name: str) -> None:
+    """Change only the `name:` line of the staff file at `file`, so its diff is that one line.
 
     The rest of the file is left as its staffer wrote it. A staff file with no single top-level
     `name:` line on its own is rewritten whole instead, through update_staff_file.
     """
-    text = sf.file.read_text()
+    text = file.read_text()
     lines = text.splitlines(keepends=True)
     at = [i for i, line in enumerate(lines) if line.startswith("name:")]
     if len(at) == 1:
@@ -78,13 +79,13 @@ def set_staff_name(sf: StaffFile, name: str) -> None:
         lines[at[0]] = f"name: {json.dumps(name, ensure_ascii=False)}\n"
         new = "".join(lines)
         if (yaml.safe_load(new) or {}).get("name") == name:
-            atomic_write_text(sf.file, new)
+            atomic_write_text(file, new)
             return
-    update_staff_file(sf, lambda raw: raw.__setitem__("name", name))
+    update_staff_file(file, lambda raw: raw.__setitem__("name", name))
 
 
-def set_staff_folder(sf: StaffFile, host: str, folder: Path, home: Path) -> None:
-    """Set the staffer's folder for `host` (matched without regard to case) in its staff file."""
+def set_staff_folder(file: Path, host: str, folder: Path, home: Path) -> None:
+    """Set the staffer's folder for `host` (matched without regard to case) in the staff file at `file`."""
 
     def change(raw: dict) -> None:
         folders = raw.get("folder") or {}
@@ -92,27 +93,38 @@ def set_staff_folder(sf: StaffFile, host: str, folder: Path, home: Path) -> None
         folders[key] = tilde(folder, home)
         raw["folder"] = folders
 
-    update_staff_file(sf, change)
+    update_staff_file(file, change)
 
 
-@dataclass
-class StaffFile:
-    """A staff file as read: what a staffer says about itself, with its folder on this host."""
+class StaffFile(BaseModel):
+    """A staffer's staff file, from where it is read to where it is written: what it says (its name, its folder on
+    each machine, what it works on, the sessions it had before, and a rotation waiting for its next start), and
+    where it was read, which it does not say itself. Its session is the file's name, and its autostart is
+    trust.yaml's."""
 
-    file: Path
-    name: str
-    session: str
-    folder: Path | None  # on this host; None if it does not run here
-    folders: dict[str, str]  # every host's, as written
-    description: str
-    history: list[dict] = field(
-        default_factory=list
-    )  # the sessions it had before, oldest first: session, rotated, reason
-    pending_rotation: dict | None = None  # the rotation its next start carries out: reason, brief, by, logged
+    model_config = ConfigDict(frozen=True)
+    name: schema.Text
+    folders: dict[str, str] = Field(default={}, alias="folder")  # every machine's, as written, ~ for its home
+    description: schema.Text
+    history: list[schema.Rotation] = []  # the sessions it had before, oldest first
+    pending_rotation: schema.PendingRotation | None = None  # the rotation its next start carries out
+    file: Path = Field(exclude=True)
+    host: str = Field(exclude=True)  # the machine it was read on
+    home: Path = Field(exclude=True)  # the home folder there
+
+    @property
+    def session(self) -> str:
+        return self.file.stem
+
+    @property
+    def folder(self) -> Path | None:
+        """Its folder on the machine it was read on; None if it does not run there."""
+        written = next((f for h, f in self.folders.items() if h.lower() == self.host.lower()), None)
+        return expand(written, self.home) if written else None
 
     @property
     def past_sessions(self) -> list[str]:
-        return [h["session"] for h in self.history]
+        return [h.session for h in self.history]
 
 
 @dataclass
@@ -155,8 +167,8 @@ class Trust:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     dismissed: set[str] = field(default_factory=set)  # session IDs with a file in staff-dismissed.d/
-    # What differs from the built-in permission rules: verb -> {"allow": [...], "deny": [...]} (docs/design.md §4)
-    permissions: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    # What differs from the built-in permission rules, by verb (docs/design.md §4)
+    permissions: dict[str, schema.Permission] = field(default_factory=dict)
     session_tags: dict[str, frozenset[Tag]] = field(default_factory=dict)  # session ID -> its own tags
     version: int = VERSION  # the layout trust.yaml is written in
     host: str = ""  # this machine's hostname, as it was loaded for
@@ -327,7 +339,7 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
     protected: list[Protection] = []
     protected_raw: dict[str, list[tuple[str, frozenset[Tag]]]] = {}
     machines: dict[str, MachineConf] = {}
-    permissions: dict[str, dict[str, list[str]]] = {}
+    permissions: dict[str, schema.Permission] = {}
     session_tags: dict[str, frozenset[Tag]] = {}
     version = VERSION
     if trust_file.is_file():
@@ -348,15 +360,17 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
                     session_tags[sid] = frozenset(entry.tags)
             for h, mc in read.machines.items():
                 folders = [(p.folder, frozenset(p.tags)) for p in mc.protected]
-                machines[h.lower()] = MachineConf(h, Path(mc.home), mc.ssh, mc.machine_id, list(mc.autostart))
+                machines[h.lower()] = MachineConf(
+                    hostname=h, home=Path(mc.home), ssh=mc.ssh, machine_id=mc.machine_id, autostart=list(mc.autostart)
+                )
                 protected_raw[h] = folders
                 if h.lower() == host.lower():
                     protected = [Protection(expand(f, home), f, tags) for f, tags in folders]
-            permissions = {verb: {k: v for k, v in p.model_dump().items() if v} for verb, p in read.permissions.items()}
+            permissions = dict(read.permissions)
     else:
         warnings.append(f"no {trust_file}: no session may act on another; the user can, from a terminal")
 
-    staff = []
+    staff: list[StaffFile] = []
     for f in sorted((config / STAFF).glob("*.yaml")):
         where = f"{STAFF}/{f.name}"
         raw = _load_yaml(f, where, errors)
@@ -373,21 +387,9 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
             errors.append(str(e))
             continue
         own = {k: v for k, v in own.items() if k not in schema.NOT_A_STAFFERS and k != "version"}
-        if (sf := schema.read(schema.StaffFile, own, where, errors, schema.STAFF_WORDING, lambda loc: ())) is None:
-            continue
-        folder = next((v for h, v in sf.folder.items() if h.lower() == host.lower()), None)
-        staff.append(
-            StaffFile(
-                f,
-                sf.name,
-                f.stem,
-                expand(folder, home) if folder else None,
-                dict(sf.folder),
-                sf.description,
-                [h.model_dump() for h in sf.history],
-                sf.pending_rotation.model_dump() if sf.pending_rotation else None,
-            )
-        )
+        own |= {"file": f, "host": host, "home": home}  # where it is read, which it does not say itself
+        if (sf := schema.read(StaffFile, own, where, errors, schema.STAFF_WORDING, lambda loc: ())) is not None:
+            staff.append(sf)
 
     for label, values in (("name", [a.name for a in staff]),):
         for v in sorted({v for v in values if values.count(v) > 1}):
@@ -402,19 +404,19 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
         if sid not in on_staff and sid not in dismissed:
             errors.append(f"trust.yaml: {sid} has {scope} scope but no staff file; hire it, or revoke the scope")
     return Trust(
-        scopes,
-        protected,
-        protected_raw,
-        staff,
-        machines,
-        trust_file,
-        errors,
-        warnings,
-        dismissed,
-        permissions,
-        session_tags,
-        version,
-        host,
+        scopes=scopes,
+        protected=protected,
+        protected_raw=protected_raw,
+        staff=staff,
+        machines=machines,
+        trust_file=trust_file,
+        errors=errors,
+        warnings=warnings,
+        dismissed=dismissed,
+        permissions=permissions,
+        session_tags=session_tags,
+        version=version,
+        host=host,
     )
 
 

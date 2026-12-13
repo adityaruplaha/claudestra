@@ -19,7 +19,7 @@ from ..claude_fs import ClaudeFS
 from ..errors import Refused
 from ..model import SessionRecord, stores
 from ..trust import Trust
-from ..vocabulary import Tag
+from ..vocabulary import Tag, Transfer
 from .common import (
     guard,
     log,
@@ -68,6 +68,7 @@ def apply(
     reason: str | None = None,
     moved_to: str | None = None,
     rotated_to: str | None = None,
+    moved_by: Transfer | None = None,
 ) -> Path:
     refuse_if_running(fs, plan.session)  # again: the user may have resumed it while the plan was shown
     try:
@@ -81,6 +82,7 @@ def apply(
             moved_to,
             plan.tags,
             rotated_to,
+            moved_by,
         )
     except FileExistsError as e:
         raise Refused(str(e)) from None
@@ -149,6 +151,17 @@ def moved_to(manifest: dict | None) -> str | None:
     return m.group(1) if m else None
 
 
+def moved_by(manifest: dict | None) -> Transfer | None:
+    """Which command moved a trashed copy's session on, a send from here or a fetch from there: as the manifest
+    records it, or as the reason written before manifests recorded it says."""
+    if not manifest:
+        return None
+    if (how := manifest.get("moved_by")) in Transfer:
+        return Transfer(how)
+    m = re.match(r"(sent to|fetched by) ", str(manifest.get("reason") or ""))
+    return {"sent to": Transfer.SEND, "fetched by": Transfer.FETCH}[m.group(1)] if m else None
+
+
 def rotated_to(manifest: dict | None) -> str | None:
     """The session that took a rotated staffer's place, for the old session its rotation trashed: as the manifest
     records it, or as the reason written before manifests recorded it says."""
@@ -163,17 +176,10 @@ def rotated_to(manifest: dict | None) -> str | None:
 def why(manifest: dict | None) -> str | None:
     """Why the entry is in the trash, when something other than `trash add` put it there: for a copy left behind,
     the machine its session moved to and whether a send from here or a fetch from there moved it."""
-    reason = str((manifest or {}).get("reason") or "") or None
     if host := moved_to(manifest):
-        how = (
-            " by send"
-            if (reason or "").startswith("sent ")
-            else " by fetch"
-            if (reason or "").startswith("fetched ")
-            else ""
-        )
-        return f"moved to {host}{how}"
-    return reason
+        how = moved_by(manifest)
+        return f"moved to {host}" + (f" by {how}" if how else "")
+    return str((manifest or {}).get("reason") or "") or None
 
 
 def removed_at(manifest: dict | None) -> str | None:

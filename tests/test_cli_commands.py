@@ -20,6 +20,7 @@ from claudestra.ops import common, preferences, transfer
 from claudestra.ops import trash as trash_ops
 from claudestra.proctree import ClaudeProc, Proc
 from claudestra.session import Session
+from claudestra.vocabulary import Outcome
 
 from conftest import HERE, HUMAN, A, Answer, B, Home, aged, far_side, run
 
@@ -338,6 +339,24 @@ def test_the_log_says_who_did_it_and_is_the_one_claudestra_wrote(home: Home, as_
     r = run(app, [*home.cli_args(), "log", "--json"])
     assert r.exit_code == 0 and json.loads(r.stdout) == written
     assert [(e["action"], e["subject"], e["caller"]) for e in written] == [("trash", A, HUMAN.describe())]
+
+
+def test_the_log_reads_every_line_ever_written_to_it(home: Home, as_him):
+    """A line holds what its writer knew: one written by the other machine's side of a transfer has fields of its
+    own and no time, and each is shown as it was written. What is not an entry is passed over."""
+    aged(home.transcript(A, home.folder("w")))
+    far = {"caller": "user", "action": "send", "session": A, "from": "a:/x", "to": "b:/y", "files": 3}
+    plain = {"at": "2026-12-01T10:00:00+08:00", "caller": "user", "action": "hire", "subject": A, "detail": "as 'one'"}
+    common.STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (common.STATE_DIR / "log").write_text("\n".join([json.dumps(far), "not an entry", "[1]", json.dumps(plain)]) + "\n")
+    common.log(HUMAN, "stop", A, "stopped   one", Outcome.STOPPED)
+    r = run(app, [*home.cli_args(), "log", "--json"])
+    shown = json.loads(r.stdout)
+    assert shown[:2] == [far, plain] and shown[2]["outcome"] == "stopped" and len(shown) == 3
+    assert [e["action"] for e in json.loads(run(app, [*home.cli_args(), "log", A, "--json"]).stdout)] == [
+        "hire",
+        "stop",
+    ]
 
 
 def test_a_plan_that_changed_since_it_was_shown_is_not_run(home: Home, as_him, monkeypatch: pytest.MonkeyPatch):

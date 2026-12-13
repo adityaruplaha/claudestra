@@ -8,6 +8,7 @@ from claudestra import checks
 from claudestra.caller import transcript_problem
 from claudestra.claude_fs import ClaudeFS
 from claudestra.ops import audit
+from claudestra.ops import staff as staff_ops
 from claudestra.portable import slug
 from claudestra.trust import load
 
@@ -198,3 +199,27 @@ def test_a_bad_entry_says_which_field_and_why_and_costs_no_other(home: Home):
     assert "(scope: Input should be 'device' or 'folder')" in scope
     assert any(e.startswith("trust.yaml: sessions: not-a-session-id: must be a session ID") for e in t.errors)
     assert list(t.machines) == ["other"] and not t.scopes
+
+
+def test_a_staff_file_is_read_whole_and_written_back_as_it_was(home: Home):
+    """What a staff file says is read as it is typed, its history and the rotation it has pending included, with the
+    launch settings written beside the rest of the rotation, and writing it again gives the same file."""
+    past = "77777777-7777-4777-8777-777777777777"
+    f = home.staff_file(
+        A,
+        "one",
+        {HOST: "~/w", "other": "~/elsewhere"},
+        f"history:\n- session: {past}\n  rotated: 2026-11-21T14:05:00+08:00\n  reason: gone\n"
+        "pending_rotation:\n  reason: a new start\n  brief: carry on\n  model: some-model\n",
+    )
+    _, t, _ = home.setup()
+    [sf] = t.staff
+    assert not t.errors and (sf.session, sf.file, sf.folder) == (A, f, home.home / "w")
+    assert sf.folders == {HOST: "~/w", "other": "~/elsewhere"} and sf.past_sessions == [past]
+    assert sf.history[0].reason == "gone" and t.staffer_now(past) is sf
+    pending = sf.pending_rotation
+    assert pending is not None and (pending.reason, pending.brief, pending.session) == ("a new start", "carry on", "")
+    assert pending.launch.model == "some-model" and pending.launch.options() == ["--model", "some-model"]
+    f.write_text(staff_ops.rewritten(sf))
+    assert home.setup()[1].staff == [sf]
+    assert "model: some-model" in f.read_text() and "launch" not in f.read_text() and "session: ''" not in f.read_text()

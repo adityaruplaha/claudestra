@@ -17,6 +17,7 @@ from ..actions.session_list import List
 from ..errors import Refused
 from ..ops import claude_version
 from ..portable import given_folder
+from ..schema import LaunchSettings
 from ..session import Session
 from ..trust import tilde
 from ..vocabulary import Kind
@@ -487,7 +488,14 @@ def spawn(
     caller = c.act(["pid-files", "proc-start", "remote-control"])
     folder = SPAWN_IN.get(folder)
     action = c.spawn(
-        folder, claude_to_run(caller.kind, claude, socket), prompt, name, staff, description, socket, model
+        folder,
+        claude_to_run(caller.kind, claude, socket),
+        prompt,
+        name,
+        staff,
+        description,
+        socket,
+        LaunchSettings(model=model),
     )
     changes = Changes()
     changes.one(name or str(folder), action, show=new_session_line)

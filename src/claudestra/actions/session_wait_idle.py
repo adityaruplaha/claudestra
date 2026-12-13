@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import time
 
+from ..claude_fs import IDLE
 from ..errors import Refused
 from ..ops import compact as compact_ops
+from ..vocabulary import Rest
 from .base import ReadOnlyAction
 from .session_wait import POLL
 
@@ -18,17 +20,19 @@ class WaitIdle(ReadOnlyAction):
         super().__init__(sessions)
         self.seconds = seconds
 
-    def run(self) -> dict[str, str]:
+    def run(self) -> dict[str, Rest]:
         """Each session's state when it was done: idle, or stopped."""
         fs = self.context.fs
         deadline = time.monotonic() + self.seconds
-        done: dict[str, str] = {}
+        done: dict[str, Rest] = {}
         while True:
             for s in self.object:
                 if s.id not in done:
                     st = compact_ops.status(fs, s.id)
-                    if st is None or st == "idle":
-                        done[s.id] = "stopped" if st is None else "idle"
+                    if st is None:
+                        done[s.id] = Rest.STOPPED
+                    elif st == IDLE:
+                        done[s.id] = Rest.IDLE
             if len(done) == len(self.object):
                 return done
             if time.monotonic() >= deadline:

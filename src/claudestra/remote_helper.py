@@ -92,7 +92,14 @@ def trash(args: dict) -> dict:
     items = [(rel, safe(rel)) for rel in args["stores"] if (ROOT / rel).exists() or (ROOT / rel).is_symlink()]
     return {
         "entry": trash_into(
-            ROOT, sid, items, args.get("slug"), args.get("title"), args.get("reason"), args.get("moved_to")
+            ROOT,
+            sid,
+            items,
+            args.get("slug"),
+            args.get("title"),
+            args.get("reason"),
+            args.get("moved_to"),
+            moved_by=args.get("moved_by"),
         ).name
     }
 

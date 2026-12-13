@@ -7,7 +7,7 @@ from dataclasses import asdict
 from ..caller import transcript_problem
 from ..claude_fs import ClaudeFS
 from ..model import Model, SessionRecord
-from ..trust import VERSION, Trust, tilde
+from ..trust import VERSION, StaffFile, Trust, tilde
 from . import metrics
 from . import staff as staff_ops
 
@@ -52,10 +52,10 @@ def session_info(fs: ClaudeFS, trust: Trust, m: Model, s: SessionRecord, host: s
     return info
 
 
-def _pending(sf) -> dict | None:
+def _pending(sf: StaffFile | None) -> dict | None:
     """The rotation a staffer's next start carries out (`staff rotate`): why, who logged it and when."""
     p = sf.pending_rotation if sf else None
-    return {k: p[k] for k in ("reason", "by", "logged")} if p else None
+    return {"reason": p.reason, "by": p.by, "logged": p.logged} if p else None
 
 
 def _grown(fs: ClaudeFS, s: SessionRecord) -> dict:

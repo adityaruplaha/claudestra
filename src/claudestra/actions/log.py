@@ -3,9 +3,7 @@ when. Every changing action writes a line to it (ops/common.log); this reads the
 
 from __future__ import annotations
 
-import json
-
-from ..ops import common
+from ..ops.common import LogEntry, read_log
 from .base import ReadOnlyAction
 
 
@@ -16,17 +14,6 @@ class Log(ReadOnlyAction):
         super().__init__(session_id)
         self.last = last
 
-    def run(self) -> list[dict]:
-        try:
-            lines = (common.STATE_DIR / "log").read_text().splitlines()
-        except OSError:
-            return []
-        entries = []
-        for line in lines:
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(e, dict) and (self.object is None or e.get("subject") == self.object):
-                entries.append(e)
+    def run(self) -> list[LogEntry]:
+        entries = [e for e in read_log() if self.object is None or e.subject == self.object]
         return entries[-self.last :]

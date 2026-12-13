@@ -320,12 +320,14 @@ def test_send_then_fetch_round_trip(home: Home, tmp_path: Path):
     assert json.loads(landed.read_text())["cwd"] == str(far_home / "dest")
     [(_, left)] = trash_ops.entries(fs)  # the copy left here records where the session went
     assert left["moved_to"] == lt.hostname and trash_ops.moved_to(left) == lt.hostname
+    assert trash_ops.why(left) == f"moved to {lt.hostname} by send"
 
     fs, t, _ = home.setup()
     transfer.fetch(fs, HOST, machines, t, HUMAN, A, lt, None, home.home / "work", t.staff[0].folders, False)
     assert json.loads(tr.read_text())["cwd"] == str(home.home / "work") and not landed.exists()
     [far_entry] = (far_home / ".claude" / portable.TRASH).iterdir()  # and the one a fetch leaves there
     assert portable.read_manifest(far_entry)["moved_to"] == HOST
+    assert trash_ops.why(portable.read_manifest(far_entry)) == f"moved to {HOST} by fetch"
 
 
 def test_send_and_fetch_copy_memory_only_when_asked_adding_what_is_missing(home: Home, tmp_path: Path):

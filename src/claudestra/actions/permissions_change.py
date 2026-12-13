@@ -7,11 +7,13 @@ from __future__ import annotations
 
 from ..errors import Refused, Unchanged
 from ..ops import trust_file
+from ..schema import Permission
 from ..vocabulary import Kind, Relation
 from .base import Action
 from .permissions import Kinds, Relations, grantable_slugs, matrix
 
 MODES = ("allow", "deny", "reset")
+UNSET = Permission()  # an action whose rule trust.yaml leaves at its default
 
 
 def default_slugs(rule) -> set[str]:
@@ -48,11 +50,11 @@ class ChangePermissions(Action):
             raise Refused(f"no action {self.key!r}; `claudestra permissions list` lists them")
         if self.key == self.verb:
             raise Refused("who may change the permissions is fixed: the user")
-        entry = current.get(self.key, {})
+        entry = current.get(self.key, UNSET)
         if self.mode == "reset":
-            if not entry:
+            if entry == UNSET:
                 raise Unchanged(f"{self.key} has its default rule already")
-            if self.slug is not None and self.slug not in entry.get("allow", []) + entry.get("deny", []):
+            if self.slug is not None and self.slug not in entry.allow + entry.deny:
                 raise Unchanged(f"{self.key}: nothing about {self.slug} differs from the default")
             return
         if self.slug is None:
@@ -60,18 +62,18 @@ class ChangePermissions(Action):
         may_add, may_take = grantable_slugs(rule)
         default = default_slugs(rule)
         if self.mode == "allow":
-            if self.slug in entry.get("deny", []):
+            if self.slug in entry.deny:
                 return  # undoing a deny
-            if self.slug in default or self.slug in entry.get("allow", []):
+            if self.slug in default or self.slug in entry.allow:
                 raise Unchanged(f"{self.key}: {self.slug} is allowed it already")
             if self.slug not in may_add:
                 raise Refused(
                     f"{self.key} cannot be allowed to {self.slug}; it can be given {', '.join(sorted(may_add)) or 'nothing'}"
                 )
         else:
-            if self.slug in entry.get("allow", []):
+            if self.slug in entry.allow:
                 return  # undoing an allow
-            if self.slug not in default or self.slug in entry.get("deny", []):
+            if self.slug not in default or self.slug in entry.deny:
                 raise Unchanged(f"{self.key}: {self.slug} is not allowed it")
             if self.slug not in may_take:
                 raise Refused(
@@ -85,9 +87,8 @@ class ChangePermissions(Action):
         if self.mode == "reset":
             what = f"{self.slug} on {self.key}" if self.slug else self.key
             return [f"trust.yaml: {what} back to the default"]
-        entry = self.context.trust.permissions.get(self.key, {})
-        opposite = "deny" if self.mode == "allow" else "allow"
-        if self.slug in entry.get(opposite, []):
+        entry = self.context.trust.permissions.get(self.key, UNSET)
+        if self.slug in (entry.deny if self.mode == "allow" else entry.allow):
             return [f"trust.yaml: {self.key}: {self.slug} back to the default, which {self.mode}s it"]
         return [f"trust.yaml: {self.key}: {self.mode} {self.slug}, unlike the default"]
 

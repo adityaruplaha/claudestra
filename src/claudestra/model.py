@@ -34,8 +34,8 @@ class Run:
     pid: int
     proc_start: str
     session_id: str
-    kind: str  # interactive, background, ...
-    status: str | None
+    kind: str  # in Claude Code's words (interactive, background, ...), which are its own to add to
+    status: str | None  # in Claude Code's words (`claude_fs.IDLE`, `BUSY`, ...)
     cwd: str | None
     name: str | None
     bridge_id: str | None
@@ -48,7 +48,7 @@ class Job:
 
     short: str
     session_id: str | None
-    state: str | None
+    state: str | None  # in the supervisor's words (running, working, blocked, ...)
     cwd: str | None
     folder: Path  # the job's folder under ~/.claude/jobs/
 

@@ -15,11 +15,13 @@ The records turn runs claudestra inside the staffer, so a stop that gives one ta
 
 from __future__ import annotations
 
+from ..claude_fs import IDLE
 from ..errors import Refused
 from ..ops import compact as compact_ops
 from ..ops import preferences as prefs
 from ..ops.common import log, refuse_if_recent
-from ..vocabulary import Relation
+from ..runners import sentence
+from ..vocabulary import Outcome, Relation
 from .base import SessionAction, Workflow, tmux
 from .permissions import Relations
 from .session_wait import Wait
@@ -112,7 +114,7 @@ class Stop(SessionAction):
         w = s.window(self.socket)
         if w is None or w.dead:
             return  # running outside claudestra's tmux, or exited: the stop itself says so
-        if compact_ops.status(self.context.fs, s.id) != "idle":
+        if compact_ops.status(self.context.fs, s.id) != IDLE:
             raise Refused(
                 f"{self.label!r} is in the middle of a turn; wait for it with `claudestra session wait {self.label}`, "
                 "then stop it, or pass --force to stop it now without bringing its records up to date"
@@ -132,7 +134,7 @@ class Stop(SessionAction):
         fs, sid = self.context.fs, self.session.id
 
         def idle() -> bool:
-            return compact_ops.status(fs, sid) == "idle"
+            return compact_ops.status(fs, sid) == IDLE
 
         return Workflow(
             [
@@ -164,7 +166,7 @@ class Stop(SessionAction):
             "unrecorded": lambda: [f"note: {self.unrecorded}"],
         }.get(self.first or "", list)()
         stop = runner.stop(self.context.fs, tmux(self.socket), self.session.id, self.label, dry=True, force=self.force)
-        return [*before, stop]
+        return [*before, sentence(stop)]
 
     def run(self) -> str:
         from ..runners import tmux as runner
@@ -176,7 +178,10 @@ class Stop(SessionAction):
             out += [line for line in self._records().run() if isinstance(line, str)]
         elif self.first == "unrecorded":
             out.append(f"not recorded  {self.unrecorded}")
-        line = runner.stop(self.context.fs, tmux(self.socket), self.session.id, self.label, dry=False, force=self.force)
-        if line.startswith(("stopped", "cleared")):
-            log(self.subject, "stop", self.session.id, line)
+        result = runner.stop(
+            self.context.fs, tmux(self.socket), self.session.id, self.label, dry=False, force=self.force
+        )
+        line = sentence(result)
+        if result.kind in (Outcome.STOPPED, Outcome.CLEARED):
+            log(self.subject, "stop", self.session.id, line, result.kind)
         return "\n".join([*out, line])

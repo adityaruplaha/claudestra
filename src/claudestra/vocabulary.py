@@ -133,3 +133,39 @@ class ItemState(StrEnum):
     OPEN = "open"
     WAITING = "waiting"
     BLOCKED = "blocked"
+
+
+class Awaited(StrEnum):
+    """What an open item waits on, where that is not a staffer, which is written as its session's ID."""
+
+    USER = "user"
+    UPSTREAM = "upstream"
+
+
+class Rest(StrEnum):
+    """How a session `session wait` waited for came to rest."""
+
+    IDLE = "idle"  # running, with its turn ended
+    STOPPED = "stopped"  # not running
+
+
+class Transfer(StrEnum):
+    """The command that moved a session to another machine, as the trash entry it left behind records it."""
+
+    SEND = "send"
+    FETCH = "fetch"
+
+
+class Outcome(StrEnum):
+    """How a start or a stop ended, or would. The value is how claudestra's log writes it."""
+
+    RUNNING = "running"
+    WOULD_START = "would start"
+    STARTED = "started"
+    EXITED = "exited"
+    UNCONFIRMED = "started, unconfirmed"
+    NOT_HERE = "not here"
+    WOULD_CLEAR = "would clear"
+    CLEARED = "cleared"
+    WOULD_STOP = "would stop"
+    STOPPED = "stopped"

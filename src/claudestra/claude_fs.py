@@ -20,6 +20,11 @@ from pathlib import Path
 from . import portable
 from .portable import ALIASES, read_json
 
+# A run's status as Claude Code writes it in its pid file. The words are Claude Code's, which may add to them, so a
+# status is a plain string everywhere; these are the two claudestra acts on.
+IDLE = "idle"  # its turn has ended, and it waits for a prompt
+BUSY = "busy"  # it is in the middle of a turn
+
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 # The Claude Code versions whose files this module has been checked against.
 KNOWN_VERSIONS = ("2.1.295", "2.1.296", "2.1.300", "2.1.301", "2.1.302", "2.1.345", "2.1.346")

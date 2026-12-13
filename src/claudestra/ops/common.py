@@ -14,12 +14,17 @@ import json
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .. import portable
 from ..caller import Caller
 from ..claude_fs import ClaudeFS
 from ..errors import Refused
 from ..model import SessionRecord
+from ..schema import AsText
+from ..vocabulary import Outcome
 
 STATE_DIR = portable.state_dir(Path.home())
 LIVE_JOB_STATES = ("running", "working", "blocked")
@@ -39,17 +44,52 @@ def locked() -> Iterator[None]:
         yield
 
 
-def log(caller: Caller, action: str, subject: str, detail: str = "") -> None:
-    portable.log_line(
-        STATE_DIR,
-        {
-            "at": portable.now_local(),
-            "caller": caller.describe(),
-            "action": action,
-            "subject": subject,
-            "detail": detail,
-        },
+class LogEntry(BaseModel):
+    """One line of claudestra's log: when, who did what to which session, and what came of it. A line holds only
+    what its writer knew, so every field may be absent, and whatever else a line holds is kept. The last four
+    fields are a transfer's, which it writes in the log of the machine at its other end."""
+
+    model_config = ConfigDict(frozen=True, extra="allow", populate_by_name=True)
+    at: AsText = ""  # local time, to the second, with its UTC offset
+    caller: AsText = ""  # who did it, as `Caller.describe` says
+    action: AsText = ""
+    subject: AsText = ""  # the session it was done to, by its ID, or a trash entry's name
+    detail: AsText = ""  # a sentence for a person; nothing reads it
+    outcome: Outcome | None = None  # how a start or a stop ended
+    session: str | None = None  # the session a transfer moved
+    source: str | None = Field(default=None, validation_alias="from", serialization_alias="from")  # host:folder
+    to: str | None = None  # host:folder
+    files: int | None = None  # how many it copied
+
+    def written(self) -> dict[str, Any]:
+        """The line as it is written: the fields it has."""
+        return self.model_dump(mode="json", by_alias=True, exclude_unset=True, exclude_none=True)
+
+
+def log(caller: Caller, action: str, subject: str, detail: str = "", outcome: Outcome | None = None) -> None:
+    """Add a line to claudestra's log."""
+    entry = LogEntry(
+        at=portable.now_local(),
+        caller=caller.describe(),
+        action=action,
+        subject=subject,
+        detail=detail,
+        outcome=outcome,
     )
+    portable.log_line(STATE_DIR, entry.written())
+
+
+def read_log() -> list[LogEntry]:
+    """Every line of claudestra's log on this machine, oldest first. A line that is not an entry is passed over."""
+    try:
+        lines = (STATE_DIR / "log").read_text().splitlines()
+    except OSError:
+        return []
+    entries = []
+    for line in lines:
+        with contextlib.suppress(ValueError, ValidationError):
+            entries.append(LogEntry.model_validate(json.loads(line)))
+    return entries
 
 
 def backup_dir(what: str, session_id: str) -> Path:
@@ -112,24 +152,12 @@ def refuse_if_recent(
 def stopped_since_written(s: SessionRecord) -> bool:
     """Whether claudestra's log on this machine has it stopping the session (or clearing its window once it had
     exited) no earlier than the last write to its transcript. The log keeps whole seconds."""
+    stops = (e for e in reversed(read_log()) if e.subject == s.session_id and e.action == "stop")
+    last = next((e for e in stops if e.outcome in (Outcome.STOPPED, Outcome.CLEARED)), None)
     try:
-        lines = (STATE_DIR / "log").read_text().splitlines()
-    except OSError:
+        return last is not None and _dt.datetime.fromisoformat(last.at).timestamp() >= int(s.mtime)
+    except ValueError:
         return False
-    for line in reversed(lines):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(e, dict) or e.get("subject") != s.session_id or e.get("action") != "stop":
-            continue
-        if not str(e.get("detail", "")).startswith(("stopped", "cleared")):
-            continue
-        try:
-            return _dt.datetime.fromisoformat(e["at"]).timestamp() >= int(s.mtime)
-        except (KeyError, TypeError, ValueError):
-            return False
-    return False
 
 
 def move_path(src: Path, dst: Path) -> None:

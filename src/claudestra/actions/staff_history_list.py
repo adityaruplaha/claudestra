@@ -5,8 +5,8 @@ those are what happened on this machine. Anyone's."""
 
 from __future__ import annotations
 
+from ..ops.common import read_log
 from .base import ReadOnlyAction
-from .log import Log
 
 EVENTS = ("hire", "dismiss", "rename", "describe", "fix-name", "staff history add")
 
@@ -17,13 +17,10 @@ class StaffHistoryList(ReadOnlyAction):
     def run(self) -> list[dict]:
         sf = self.context.staffer(self.object).staff_file
         sessions = {sf.session, *sf.past_sessions}
-        rows = [
-            {"at": h.get("rotated"), "event": "rotated", "session": h["session"], "detail": h.get("reason")}
-            for h in sf.history
-        ]
+        rows = [{"at": h.rotated, "event": "rotated", "session": h.session, "detail": h.reason} for h in sf.history]
         rows += [
-            {"at": e.get("at"), "event": e["action"], "session": e["subject"], "detail": e.get("detail") or None}
-            for e in Log(None, last=10**9).run()
-            if e.get("subject") in sessions and e.get("action") in EVENTS
+            {"at": e.at or None, "event": e.action, "session": e.subject, "detail": e.detail or None}
+            for e in read_log()
+            if e.subject in sessions and e.action in EVENTS
         ]
         return sorted(rows, key=lambda r: r["at"] or "")

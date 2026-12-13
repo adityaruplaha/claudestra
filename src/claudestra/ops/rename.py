@@ -62,5 +62,5 @@ def write(fs: ClaudeFS, caller: Caller, s: SessionRecord, name: str) -> None:
         json.dumps({"customTitle": name}, ensure_ascii=False, separators=(",", ":")),
     )
     if s.staff_file:
-        set_staff_name(s.staff_file, name)
+        set_staff_name(s.staff_file.file, name)
     log(caller, "rename", sid, f"{s.name!r} -> {name!r}")

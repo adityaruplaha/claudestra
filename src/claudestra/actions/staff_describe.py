@@ -47,9 +47,9 @@ class Describe(SessionAction):
     def run(self) -> None:
         st = self.staffer
         self.old = st.staff_file.description
-        update_staff_file(st.staff_file, lambda raw: raw.__setitem__("description", self.description))
+        update_staff_file(st.staff_file.file, lambda raw: raw.__setitem__("description", self.description))
         log(self.subject, "describe", st.id, f"{self.old!r} -> {self.description!r}")
 
     def undo(self) -> None:
-        update_staff_file(self.staffer.staff_file, lambda raw: raw.__setitem__("description", self.old))
+        update_staff_file(self.staffer.staff_file.file, lambda raw: raw.__setitem__("description", self.old))
         self.context.refresh()

@@ -14,6 +14,7 @@ from claudestra.actions.session_spawn import Spawn
 from claudestra.caller import Caller
 from claudestra.errors import Refused
 from claudestra.runners import tmux as runner
+from claudestra.schema import LaunchSettings
 
 from conftest import HERE, HUMAN, A, Home
 
@@ -51,7 +52,9 @@ def test_it_begins_a_session_under_a_chosen_id_with_its_name_and_prompt(home: Ho
 def test_it_begins_on_the_model_given(home: Home, server):
     socket, tmp, claude = server
     home.acting(HUMAN)
-    s = Spawn(home.folder("w"), claude, "look", "helper", socket=socket, model="claude-fable-5-2")
+    s = Spawn(
+        home.folder("w"), claude, "look", "helper", socket=socket, settings=LaunchSettings(model="claude-fable-5-2")
+    )
     assert "started" in s.perform()
     assert argv(tmp)[6:] == ["--model", "claude-fable-5-2", "look"]
 

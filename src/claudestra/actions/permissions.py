@@ -22,6 +22,7 @@ from ..caller import Caller, filed_under, transcript_problem
 from ..context import Context
 from ..errors import Refused
 from ..portable import given_folder
+from ..schema import Permission
 from ..vocabulary import Kind, Relation, Scope, Tag
 
 
@@ -196,8 +197,8 @@ SESSION_GRANTABLE = frozenset(Relation.named()) - {Relation.USER, Relation.LOGIN
 
 def overrides(verb: str) -> tuple[frozenset[str], frozenset[str]]:
     """What trust.yaml's `permissions` adds to the verb's rule and takes from it, as slugs."""
-    o = Context.current().trust.permissions.get(verb, {})
-    return frozenset(o.get("allow", ())), frozenset(o.get("deny", ()))
+    o = Context.current().trust.permissions.get(verb, Permission())
+    return frozenset(o.allow), frozenset(o.deny)
 
 
 def configured[V: (Relation, Kind)](verb: str, default: frozenset[V], grantable: frozenset[V]) -> frozenset[V]:
@@ -217,14 +218,10 @@ class Rule(Protocol):
         """Refuse, saying why, unless the action's subject may take it."""
 
 
-def _session(obj):
-    """The session an action acts on: its object, or the session its object names (a session ID)."""
-    return obj if hasattr(obj, "on_staff") else Context.current().session(obj)
-
-
 @dataclass(frozen=True)
 class Relations:
-    """An action on a session: the subject's relations to it that may take it, and those the config may add.
+    """An action on a session, which it gives as its `session`: the subject's relations to it that may take it, and
+    those the config may add.
     `key` names the rule in the config where it is not the action's verb (a rule an action applies besides
     its own, such as rotating a staffer that trust.yaml names)."""
 
@@ -237,7 +234,7 @@ class Relations:
 
     def require(self, action) -> None:
         verb = self.key or action.verb
-        require_on_session(verb, action.subject, _session(action.object), self.effective(verb))
+        require_on_session(verb, action.subject, action.session, self.effective(verb))
 
 
 @dataclass(frozen=True)
@@ -248,8 +245,8 @@ class ToFolder(Relations):
 
     def require(self, action) -> None:
         verb = self.key or action.verb
-        rel = relation_to_folder(action.subject, action.folder_here, _session(action.object).id)
-        require_on_session(verb, action.subject, _session(action.object), self.effective(verb), rel)
+        rel = relation_to_folder(action.subject, action.folder_here, action.session.id)
+        require_on_session(verb, action.subject, action.session, self.effective(verb), rel)
 
 
 @dataclass(frozen=True)
@@ -315,7 +312,7 @@ def grantable_slugs(rule: Rule) -> tuple[set[str], set[str]]:
     return set(), set()
 
 
-def permission_problems(permissions: dict[str, dict[str, list[str]]]) -> list[str]:
+def permission_problems(permissions: dict[str, Permission]) -> list[str]:
     """What in trust.yaml's `permissions` claudestra cannot apply: an action it does not know, a relation the
     rule cannot be given or have taken, and the user taken from anything. Such an entry is ignored."""
     rules = matrix()
@@ -326,13 +323,13 @@ def permission_problems(permissions: dict[str, dict[str, list[str]]]) -> list[st
             out.append(f"trust.yaml: permissions: {verb}: no such action; `claudestra permissions list` lists them")
             continue
         may_add, may_take = grantable_slugs(rule)
-        for slug in entry.get("allow", []):
+        for slug in entry.allow:
             if slug not in may_add:
                 out.append(
                     f"trust.yaml: permissions: {verb}: {slug} cannot be allowed it; it can be given "
                     + (", ".join(sorted(may_add)) or "nothing")
                 )
-        for slug in entry.get("deny", []):
+        for slug in entry.deny:
             if slug not in may_take:
                 out.append(
                     f"trust.yaml: permissions: {verb}: {slug} cannot be denied it"

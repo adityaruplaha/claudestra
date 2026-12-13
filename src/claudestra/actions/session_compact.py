@@ -15,6 +15,7 @@ it brings its records up to date.
 
 from __future__ import annotations
 
+from ..claude_fs import IDLE
 from ..errors import Refused
 from ..ops import compact as compact_ops
 from ..ops.common import log
@@ -150,7 +151,7 @@ class Compact(SessionAction):
                 return compact_ops.BOUNDARY in fh.read()
 
         def idle() -> bool:
-            return compact_ops.status(c.fs, s.id) == "idle"
+            return compact_ops.status(c.fs, s.id) == IDLE
 
         waits = [
             Wait("the compaction to be recorded", compacted, self.timeout),

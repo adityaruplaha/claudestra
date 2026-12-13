@@ -18,6 +18,7 @@ import typer
 from rich.console import Console
 from rich.text import Text
 
+from ..claude_fs import BUSY
 from ..errors import Refused
 from ..model import SessionRecord
 from ..trust import tilde
@@ -99,7 +100,7 @@ def state(s: SessionRecord) -> str:
 def state_text(s: SessionRecord) -> Text:
     if not s.runs:
         return Text(state(s), style="dim")
-    return Text(state(s), style="bold yellow" if any(r.status == "busy" for r in s.runs) else "green")
+    return Text(state(s), style="bold yellow" if any(r.status == BUSY for r in s.runs) else "green")
 
 
 def where(s: SessionRecord, home: Path) -> str:

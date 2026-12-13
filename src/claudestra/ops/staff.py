@@ -9,6 +9,7 @@ import yaml
 
 from ..errors import Refused
 from ..portable import atomic_write_text
+from ..schema import PendingRotation, Rotation, written
 from ..trust import DISMISSED, STAFF, STAFF_HEADER, StaffFile, update_staff_file
 
 
@@ -35,25 +36,25 @@ def emit(
     name: str,
     folders: dict[str, str],
     description: str,
-    history: list[dict] | None = None,
-    pending_rotation: dict | None = None,
+    history: list[Rotation] | None = None,
+    pending_rotation: PendingRotation | None = None,
 ) -> str:
     """A staff file in claudestra's layout: the header, then name, folder per machine, description, the sessions
     it had before, each with only the fields it has, and a rotation pending."""
     raw: dict = {"name": name, "folder": dict(folders), "description": description}
     if history:
-        raw["history"] = [{k: v for k, v in h.items() if v} for h in history]
+        raw["history"] = [written(h) for h in history]
     if pending_rotation:
-        raw["pending_rotation"] = {k: v for k, v in pending_rotation.items() if v}
+        raw["pending_rotation"] = written(pending_rotation)
     return STAFF_HEADER + yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=100)
 
 
-def unwritten(staff: list) -> list:
+def unwritten(staff: list[StaffFile]) -> list[StaffFile]:
     """The staff files claudestra did not write, by their missing header: `config migrate` rewrites them."""
     return [sf for sf in staff if not sf.file.read_text().startswith(STAFF_HEADER)]
 
 
-def rewritten(sf) -> str:
+def rewritten(sf: StaffFile) -> str:
     """A staff file as claudestra would write it, from what it says; comments and keys no staff file holds go."""
     return emit(sf.name, sf.folders, sf.description, sf.history, sf.pending_rotation)
 
@@ -83,24 +84,24 @@ def unhire(config: Path, sid: str, was_dismissed: str | None) -> None:
     staff_path(config, sid).unlink()
 
 
-def add_history(file: Path, old: str, when: str, reason: str | None) -> None:
+def add_history(file: Path, entry: Rotation) -> None:
     """Add a session the staffer had before to the end of its staff file's history."""
-    entry = {"session": old, "rotated": when, **({"reason": reason} if reason else {})}
-    update_staff_file(StaffFile(file, "", "", None, {}, ""), lambda raw: raw.setdefault("history", []).append(entry))
+    update_staff_file(file, lambda raw: raw.setdefault("history", []).append(written(entry)))
 
 
-def set_pending_rotation(file: Path, entry: dict | None) -> dict | None:
+def set_pending_rotation(file: Path, entry: PendingRotation | None) -> PendingRotation | None:
     """Log the rotation a staffer's next start carries out in its staff file, or with None drop it. Returns the one
     it replaces, or None."""
-    before: dict = {}
+    before: list[PendingRotation] = []
 
     def change(raw: dict) -> None:
-        before["was"] = raw.pop("pending_rotation", None)
+        if (was := raw.pop("pending_rotation", None)) is not None:
+            before.append(PendingRotation.model_validate(was))
         if entry is not None:
-            raw["pending_rotation"] = entry
+            raw["pending_rotation"] = written(entry)
 
-    update_staff_file(StaffFile(file, "", "", None, {}, ""), change)
-    return before["was"]
+    update_staff_file(file, change)
+    return before[0] if before else None
 
 
 def rehome(config: Path, old: str, new: str, when: str | None = None, reason: str | None = None) -> str:
@@ -113,7 +114,7 @@ def rehome(config: Path, old: str, new: str, when: str | None = None, reason: st
     before = src.read_text()
     src.rename(dst)
     if when is not None:
-        add_history(dst, old, when, reason)
+        add_history(dst, Rotation(session=old, rotated=when, reason=reason or ""))
     set_pending_rotation(dst, None)
     return before
 

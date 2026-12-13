@@ -20,6 +20,7 @@ from claudestra.caller import Caller
 from claudestra.context import Context
 from claudestra.errors import Refused
 from claudestra.ops import trash as trash_ops
+from claudestra.schema import Permission
 from claudestra.session import Session
 from claudestra.vocabulary import Relation, Scope
 
@@ -168,9 +169,9 @@ def test_purging_moved_copies_and_restoring_specialists_can_be_delegated(home: H
 def test_check_reports_entries_it_cannot_apply():
     problems = perm.permission_problems(
         {
-            "session stop": {"allow": ["user-x"], "deny": ["user"]},
-            "nope": {"allow": ["device"]},
-            "session send": {"allow": ["manager"]},
+            "session stop": Permission(allow=["user-x"], deny=["user"]),
+            "nope": Permission(allow=["device"]),
+            "session send": Permission(allow=["manager"]),
         }
     )
     assert any("stop: user-x cannot be allowed" in p for p in problems)

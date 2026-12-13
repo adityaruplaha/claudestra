@@ -24,6 +24,7 @@ start's own rule.
 from __future__ import annotations
 
 import uuid
+from pathlib import Path
 
 from .. import portable
 from ..errors import Refused, Unchanged
@@ -32,9 +33,10 @@ from ..ops import staff as staff_ops
 from ..ops import trash as trash_ops
 from ..ops import trust_file
 from ..ops.common import log
-from ..runners import Launch
+from ..runners import Launch, sentence
+from ..schema import CLAUDE_DEFAULTS, LaunchSettings, PendingRotation
 from ..trust import tilde
-from ..vocabulary import Kind, Relation, Tag
+from ..vocabulary import Kind, Outcome, Relation, Tag
 from .base import SessionAction, tmux
 from .permissions import Relations, on_this_machine, require_user_if_tagged
 
@@ -66,17 +68,17 @@ class Rotate(SessionAction):
         reason: str | None = None,
         recent_minutes: float = 10.0,
         cancel: bool = False,
-        model: str | None = None,
+        settings: LaunchSettings = CLAUDE_DEFAULTS,
     ):
         super().__init__(staffer)
-        self.model = (model or "").strip() or None
+        self.settings = settings
         self.reason = (reason or "").strip() or None
         self.brief = (prompt or "").strip() or None
         self.recent_minutes, self.cancel = recent_minutes, cancel
         self.new = str(uuid.uuid4())  # the session its start begins, named in every plan from now on
         self.plan: trash_ops.Plan | None = None
-        self.file = None  # the staff file written, once it is
-        self.replaced: dict | None = None  # the rotation pending before, for an undo
+        self.file: Path | None = None  # the staff file written, once it is
+        self.replaced: PendingRotation | None = None  # the rotation pending before, for an undo
 
     @property
     def staffer(self):
@@ -121,7 +123,7 @@ class Rotate(SessionAction):
     def describe(self) -> list[str]:
         sf = self.staffer.staff_file
         pending = sf.pending_rotation
-        since = f" since {pending['logged'] or '?'}, by {pending['by'] or '?'} ({pending['reason']})" if pending else ""
+        since = f" since {pending.logged or '?'}, by {pending.by or '?'} ({pending.reason})" if pending else ""
         if self.cancel:
             return [f"drop the rotation pending for {sf.name!r}{since}"]
         old = (
@@ -131,7 +133,8 @@ class Rotate(SessionAction):
         )
         out = [
             f"log a rotation for {sf.name!r}, carried out at its next start: {old}, "
-            f"a new session {self.new} begun with the brief" + (f", on {self.model}" if self.model else "")
+            f"a new session {self.new} begun with the brief"
+            + (f", on {self.settings.model}" if self.settings.model else "")
         ]
         if pending:
             out.append(f"it replaces the rotation pending{since}")
@@ -143,16 +146,16 @@ class Rotate(SessionAction):
         entry = (
             None
             if self.cancel
-            else {
-                "reason": self.reason,
-                "brief": self.brief or "",
-                "by": self.subject.describe(),
-                "logged": portable.now_local(),
-                "session": self.new,
-                **({"model": self.model} if self.model else {}),
-            }
+            else PendingRotation(
+                reason=self.reason or "",
+                brief=self.brief or "",
+                by=self.subject.describe(),
+                logged=portable.now_local(),
+                session=self.new,
+                launch=self.settings,
+            )
         )
-        self.replaced = staff_ops.set_pending_rotation(self.file, entry)
+        self.replaced = staff_ops.set_pending_rotation(sf.file, entry)
         if self.cancel:
             log(self.subject, "rotate", self.staffer.id, f"{sf.name!r}: the pending rotation dropped")
             return f"no rotation is pending for {sf.name!r} now"
@@ -173,20 +176,24 @@ class Rotation:
     def __init__(self, start, staffer, claude: str, socket: str | None = None):
         self.start, self.staffer = start, staffer
         self.claude, self.socket = claude, socket
-        self.new = self.pending.get("session") or str(uuid.uuid4())  # chosen when it was logged
+        self.new = self.pending.session or str(uuid.uuid4())  # chosen when it was logged
         self.plan: trash_ops.Plan | None = None
         self.entry = None  # the old session's trash entry, once trashed
         self.rehomed: str | None = None  # the staff file's text before, once moved
         self.items_moved = False
-        self.trust_before: str | None | bool = False  # False: trust.yaml not changed
+        self.trust_changed = False
+        self.trust_before: str | None = None  # trust.yaml's text before it was changed; None where it had no file
 
     @property
     def context(self):
         return self.start.context
 
     @property
-    def pending(self) -> dict:
-        return self.staffer.staff_file.pending_rotation or {}
+    def pending(self) -> PendingRotation:
+        pending = self.staffer.staff_file.pending_rotation
+        if pending is None:
+            raise Refused(f"no rotation is pending for {self.staffer.staff_name!r}")
+        return pending
 
     def check(self) -> None:
         """What a start checks before it carries the rotation out: a folder to begin the new session in, and an
@@ -215,24 +222,20 @@ class Rotation:
             f"and answer to {st.managed_by}.{scope} Load the claudestra:cli and claudestra:coordination skills; "
             "`claudestra whoami` says what you may do."
         )
-        brief = self.pending.get("brief")
+        brief = self.pending.brief
         return opening + (f"\n\n{brief}" if brief else "")
 
     @property
     def launch(self) -> Launch:
         sf = self.staffer.staff_file
-        return Launch(
-            self.new, sf.name, sf.folder, new=True, prompt=self.prompt, model=self.pending.get("model") or None
-        )
+        return Launch(self.new, sf.name, sf.folder, new=True, prompt=self.prompt, settings=self.pending.launch)
 
     def describe(self) -> list[str]:
         from ..runners import tmux as runner
 
         c, st = self.context, self.staffer
         sf = st.staff_file
-        out = [
-            f"carry out the rotation pending for {sf.name!r} ({self.pending.get('reason')}), in place of resuming it"
-        ]
+        out = [f"carry out the rotation pending for {sf.name!r} ({self.pending.reason}), in place of resuming it"]
         if p := self.plan:
             out.append(f"trash {st.id} ({p.session.name or '-'}): {len(p.items)} stores, {p.bytes / 1e6:.2f} MB")
         else:
@@ -240,7 +243,8 @@ class Rotation:
         out.append(f"staff file of {sf.name!r}: {st.id}.yaml to {self.new}.yaml")
         if in_trust(c, st.id):
             out.append(f"trust.yaml: {st.id}'s scope, tags and autostart to {self.new}")
-        out.append(runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=True))
+        would = runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=True)
+        out.append(sentence(would))
         return out
 
     def run(self) -> str:
@@ -248,7 +252,7 @@ class Rotation:
 
         c, st, subject = self.context, self.staffer, self.start.subject
         old, name = st.id, st.staff_name
-        reason = self.pending.get("reason")
+        reason = self.pending.reason
         rewrites_trust = in_trust(c, old)
         try:
             launch = self.launch  # its prompt is read from the staff file while it is still the old one's
@@ -262,15 +266,17 @@ class Rotation:
             c.refresh()
             if rewrites_trust:
                 self.trust_before = trust_file.change(c.trust.trust_file, self._renamer(old, self.new), c.name_of)
+                self.trust_changed = True
             log(subject, "rotate", self.new, f"{name!r}, replacing {old}")
-            line = runner.start(c.fs, c.machine.hostname, tmux(self.socket), launch, self.claude, dry=False)
+            result = runner.start(c.fs, c.machine.hostname, tmux(self.socket), launch, self.claude, dry=False)
         except Exception:
             self.undo()
             raise
-        if line.startswith("exited"):  # it never ran, so the staffer is put back as it was, its rotation pending
+        line = sentence(result)
+        if result.kind is Outcome.EXITED:  # it never ran, so the staffer is put back as it was, its rotation pending
             self.undo()
             return f"{line}; the rotation is undone and still pending"
-        log(subject, "spawn", self.new, line)
+        log(subject, "spawn", self.new, line, result.kind)
         return f"{line}\nsession {self.new}"
 
     @staticmethod
@@ -299,9 +305,9 @@ class Rotation:
                 )
         except Exception as e:  # noqa: BLE001 - the rest is put back regardless
             failed.append(f"the new session {self.new}: {e}")
-        if self.trust_before is not False:
+        if self.trust_changed:
             trust_file.restore(c.trust.trust_file, self.trust_before)
-            self.trust_before = False
+            self.trust_changed = False
         if self.items_moved:
             items_ops.follow(c.trust.config, self.new, old)
             self.items_moved = False

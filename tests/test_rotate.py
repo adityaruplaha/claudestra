@@ -21,7 +21,9 @@ from claudestra.ops import audit
 from claudestra.ops import trash as trash_ops
 from claudestra.ops.common import log
 from claudestra.runners import tmux as runner
+from claudestra.schema import LaunchSettings
 from claudestra.session import Session
+from claudestra.vocabulary import Outcome
 
 from conftest import HERE, HUMAN, A, B, C, Home, aged, run
 
@@ -94,8 +96,8 @@ def test_rotate_only_logs_and_the_next_start_carries_it_out(home: Home, server):
     with pytest.raises(Refused, match="--reason"):
         staffer(B).rotate("b").perform()
     assert "rotation is pending" in staffer(B).rotate("pick up the tests", "r").perform()
-    assert pending(B)["reason"] == "r" and pending(B)["brief"] == "pick up the tests"
-    assert pending(B)["by"] and "T" in pending(B)["logged"]
+    assert pending(B).reason == "r" and pending(B).brief == "pick up the tests"
+    assert pending(B).by and "T" in pending(B).logged
     assert c.trust.named("spec").session == B and not (tmp / "argv").exists()  # nothing else has changed
 
     plans: list[list[str]] = []
@@ -122,7 +124,7 @@ def test_logging_again_replaces_it_and_cancel_drops_it(home: Home):
     plans: list[list[str]] = []
     staffer(A).rotate("second", "two", recent_minutes=0).perform(lambda plan: plans.append(plan) or True)
     assert any(line.startswith("it replaces the rotation pending since") for line in plans[0])
-    assert pending(A)["brief"] == "second"
+    assert pending(A).brief == "second"
     with pytest.raises(Refused, match="rotation is pending .* goes to the trash"):  # compacting it is wasted
         Session(A).compact("claude").perform()
     action = staffer(A).rotate(cancel=True)
@@ -130,7 +132,7 @@ def test_logging_again_replaces_it_and_cancel_drops_it(home: Home):
     assert pending(A) is None
     action.undo()  # logging and dropping can both be undone
     Context.current().refresh()
-    assert pending(A)["brief"] == "second"
+    assert pending(A).brief == "second"
 
 
 def test_a_running_staffer_or_one_that_may_live_elsewhere_is_refused(home: Home, monkeypatch: pytest.MonkeyPatch):
@@ -236,7 +238,7 @@ def test_a_failed_start_puts_everything_back_and_leaves_the_rotation_pending(hom
     with pytest.raises(Refused, match="claude is not at"):
         Session(A).start("/nowhere/claude", socket).perform()
     c.refresh()
-    assert old.exists() and [sf.session for sf in c.trust.staff] == [A] and pending(A)["reason"] == "r"
+    assert old.exists() and [sf.session for sf in c.trust.staff] == [A] and pending(A).reason == "r"
     assert (home.config / "trust.yaml").read_text() == before and tr.exists()
     assert not trash_ops.entries(c.fs)
 
@@ -250,7 +252,7 @@ def test_every_plan_names_the_session_its_start_begins(home: Home, server):
     c = home.acting(HUMAN)
     plans: list[list[str]] = []
     staffer(A).rotate(reason="r").perform(lambda plan: plans.append(plan) or True)
-    chosen = pending(A)["session"]
+    chosen = pending(A).session
     assert f"a new session {chosen} begun" in plans[0][0]
     Session(A).start(claude, socket).perform(lambda plan: plans.append(plan) and False)  # declined
     out = Session(A).start(claude, socket).perform(lambda plan: plans.append(plan) or True)
@@ -267,9 +269,12 @@ def test_a_session_claudestra_stopped_after_its_last_write_is_not_held_back_as_r
     home.acting(HUMAN)
     with pytest.raises(Refused, match="written 0 min ago"):
         staffer(A).rotate(reason="r").perform()
-    log(HUMAN, "stop", A, "stopped   s (pid 1)")
+    log(HUMAN, "start", A, "exited    s at once", Outcome.EXITED)  # not a stop, whatever its words
+    with pytest.raises(Refused, match="written 0 min ago"):
+        staffer(A).rotate(reason="r").perform()
+    log(HUMAN, "stop", A, "stopped   s", Outcome.STOPPED)
     staffer(A).rotate(reason="r").perform()
-    assert pending(A)["reason"] == "r"
+    assert pending(A).reason == "r"
     staffer(A).rotate(cancel=True).perform()
     tr.write_text(tr.read_text())  # written again after the stop: it may be open somewhere
     os.utime(tr, (time.time() + 2, time.time() + 2))
@@ -285,7 +290,9 @@ def test_a_rotation_may_begin_its_new_session_on_another_model(home: Home, serve
     home.staff_file(A, "s", {HERE: "~/w"})
     home.acting(HUMAN)
     plans: list[list[str]] = []
-    staffer(A).rotate(reason="r", model="claude-fable-5-2").perform(lambda plan: plans.append(plan) or True)
-    assert pending(A)["model"] == "claude-fable-5-2" and plans[0][0].endswith(", on claude-fable-5-2")
+    staffer(A).rotate(reason="r", settings=LaunchSettings(model="claude-fable-5-2")).perform(
+        lambda plan: plans.append(plan) or True
+    )
+    assert pending(A).launch.model == "claude-fable-5-2" and plans[0][0].endswith(", on claude-fable-5-2")
     Session(A).start(claude, socket).perform()
     assert argv(tmp)[6:8] == ["--model", "claude-fable-5-2"]

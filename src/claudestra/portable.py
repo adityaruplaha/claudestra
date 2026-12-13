@@ -162,7 +162,9 @@ def move_into(src: Path, dst: Path) -> None:
     shutil.move(str(src), str(dst))
 
 
-MANIFEST = "manifest.json"  # in each trash entry: {session_id, slug, title, removed_at, moves: [{from, to}], reason?}
+MANIFEST = (
+    "manifest.json"  # in each trash entry: {session_id, slug, title, removed_at, moves: [{from, to}], reason?, ...}
+)
 
 
 def read_manifest(entry: Path):
@@ -184,11 +186,12 @@ def trash_into(
     moved_to=None,
     tags=(),
     rotated_to=None,
+    moved_by=None,
 ) -> Path:
     """Move a session's stores into a new trash entry: <root>/session-trash/<stamp>-<id>/stores/<label>,
     with a manifest.json listing every move. The manifest is written even when a move fails part way,
     so what did move can be restored. `items` is (label, path) pairs. `moved_to` is the machine the
-    session went on to, for the copy a send or a fetch leaves behind; `rotated_to`, the session that took a
+    session went on to, for the copy a send or a fetch leaves behind, and `moved_by` which of the two it was; `rotated_to`, the session that took a
     rotated staffer's place. `tags` are the session's, as trust.yaml
     gave them when it was trashed, so a purge can honour no-purge after its folder is gone."""
     entry = root / TRASH / f"{stamp()}-{session_id}"
@@ -211,6 +214,8 @@ def trash_into(
             manifest["reason"] = reason
         if moved_to:
             manifest["moved_to"] = moved_to
+        if moved_by:
+            manifest["moved_by"] = moved_by
         if rotated_to:
             manifest["rotated_to"] = rotated_to
         if tags:

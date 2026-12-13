@@ -7,6 +7,7 @@ from __future__ import annotations
 from ..claude_fs import UUID
 from ..errors import Refused, Unchanged
 from ..ops import trust_file
+from ..session import Session
 from ..vocabulary import Kind, Relation, Scope
 from .base import Action
 from .permissions import Relations, on_this_machine, require_kind
@@ -26,6 +27,11 @@ class StaffScope(Action):
         super().__init__(session_id)
         self.scope = scope
         self.before: str | None = None
+
+    @property
+    def session(self) -> Session:
+        """The staffer it is about, which its rule asks the subject's relation to."""
+        return self.context.session(self.object)
 
     def check(self) -> None:
         c, sid = self.context, self.object

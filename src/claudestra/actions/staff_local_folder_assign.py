@@ -68,10 +68,10 @@ class AssignLocalFolder(SessionAction):
     def run(self) -> None:
         st, c = self.staffer, self.context
         self.old = dict(st.staff_file.folders)
-        set_staff_folder(st.staff_file, c.machine.hostname, self.folder, c.fs.home)
+        set_staff_folder(st.staff_file.file, c.machine.hostname, self.folder, c.fs.home)
         log(self.subject, "local-folder assign", st.id, tilde(self.folder, c.fs.home))
 
     def undo(self) -> None:
         old = self.old
-        update_staff_file(self.staffer.staff_file, lambda raw: raw.__setitem__("folder", old))
+        update_staff_file(self.staffer.staff_file.file, lambda raw: raw.__setitem__("folder", old))
         self.context.refresh()

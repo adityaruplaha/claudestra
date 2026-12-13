@@ -15,6 +15,7 @@ from claudestra.caller import Caller
 from claudestra.context import Context
 from claudestra.errors import Refused, Unchanged
 from claudestra.ops import trash as trash_ops
+from claudestra.schema import Permission
 from claudestra.session import Session
 from claudestra.vocabulary import Scope
 
@@ -122,7 +123,7 @@ def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: 
     Context.current().refresh()
     t = Context.current().trust
     assert t.version == 1 and t.tags(home.home / "lab" / "x") == {"folder-bound", "no-trash"}
-    assert t.permissions == {"tags": {"allow": ["device"]}}
+    assert t.permissions == {"tags": Permission(allow=["device"])}
     with pytest.raises(Refused, match="config migrate"):
         StaffScope(A, Scope.FOLDER).perform()
     m = ConfigMigrate()

@@ -12,6 +12,7 @@ from ..claude_fs import UUID
 from ..errors import Refused
 from ..ops import staff as staff_ops
 from ..ops.common import log
+from ..schema import Rotation
 from ..vocabulary import Relation
 from .base import SessionAction
 from .permissions import Relations
@@ -61,7 +62,7 @@ class StaffHistoryAdd(SessionAction):
     def run(self) -> None:
         sf = self.staffer.staff_file
         self.before = sf.file.read_text()
-        staff_ops.add_history(sf.file, self.old, self.at, self.reason)
+        staff_ops.add_history(sf.file, Rotation(session=self.old, rotated=self.at, reason=self.reason))
         log(self.subject, "staff history add", sf.session, f"{self.old} at {self.at}: {self.reason}")
 
     def undo(self) -> None:

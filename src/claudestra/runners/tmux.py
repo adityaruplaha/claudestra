@@ -25,9 +25,24 @@ import libtmux
 
 from .. import portable
 from ..caller import filed_under, transcript_problem
-from ..claude_fs import ClaudeFS
+from ..claude_fs import BUSY, ClaudeFS
 from ..errors import Refused
-from . import TMUX_SESSION, Launch
+from . import (
+    TMUX_SESSION,
+    Cleared,
+    Exited,
+    Launch,
+    NotHere,
+    Running,
+    Started,
+    StartResult,
+    Stopped,
+    StopResult,
+    Unconfirmed,
+    WouldClear,
+    WouldStart,
+    WouldStop,
+)
 
 DESKTOP_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE")
 HOLD = "sleep 2147483647"  # a window's placeholder until its options are set
@@ -138,12 +153,12 @@ def drop_claude_env() -> None:
         del os.environ[k]
 
 
-def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bool) -> str:
+def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bool) -> StartResult:
     """Resume the session in a window of its own, named by its session ID. Who may is the action's to
     decide (actions/start.py); this checks only that it can be done."""
     w = t.window(launch.session)
     if w and not w.dead:
-        return f"running   {launch.name}"
+        return Running(launch.name)
     if pid := portable.running_pid(fs.sessions, fs.proc, launch.session):
         raise Refused(
             f"{launch.name!r} is already running outside claudestra's tmux (pid {pid}); resuming it would fork it"
@@ -162,13 +177,13 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bo
 
     if launch.new:
         argv = [claude, "--session-id", launch.session, "--name", launch.name, "--remote-control", launch.name]
-        argv += ["--model", launch.model] if launch.model else []
+        argv += launch.settings.options()
         argv += [launch.prompt] if launch.prompt else []
     else:
         argv = [claude, "--resume", launch.session, "--remote-control", launch.name]
     env = {v: os.environ[v] for v in DESKTOP_VARS if os.environ.get(v)}
     if dry:
-        return f"would start  {launch.name}  in {launch.folder}:  {shlex.join(argv)}"
+        return WouldStart(launch.name, launch.folder, tuple(argv))
     drop_claude_env()
     if w:
         wid = w.id
@@ -195,7 +210,10 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bo
             window_command=HOLD,
             attach=False,
         )
-        wid = t.window(launch.session).id
+        made = t.window(launch.session)
+        if made is None:
+            raise Refused(f"tmux made no window for {launch.name!r}")
+        wid = made.id
     for opt, val in (("remain-on-exit", "on"), ("automatic-rename", "off"), ("allow-rename", "off")):
         t.run("set-option", "-w", "-t", wid, opt, val)
     t.run("set-option", "-w", "-t", wid, OPTION, launch.session)  # found by this from now on
@@ -219,30 +237,28 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bo
     deadline = time.monotonic() + STARTUP_WAIT
     while time.monotonic() < deadline:
         if pid := portable.running_pid(fs.sessions, fs.proc, launch.session):
-            return f"started   {launch.name} (pid {pid})"
+            return Started(launch.name, pid)
         if (now := t.window(launch.session)) and now.dead:
-            return f"exited    {launch.name} at once (status {now.status}); its window is kept for `claudestra session attach`"
+            return Exited(launch.name, now.status)
         time.sleep(0.25)
-    return f"started   {launch.name}; no session file after {STARTUP_WAIT:g}s, so `claudestra session list` may show it stopped for a moment"
+    return Unconfirmed(launch.name, STARTUP_WAIT)
 
 
-def stop(fs: ClaudeFS, t: Tmux, sid: str, name: str, dry: bool, force: bool) -> str:
+def stop(fs: ClaudeFS, t: Tmux, sid: str, name: str, dry: bool, force: bool) -> StopResult:
     """Stop the session's window: two Ctrl-Cs, then SIGTERM. Who may is the action's to decide."""
     w = t.window(sid)
     if not w:
-        if pid := portable.running_pid(fs.sessions, fs.proc, sid):
-            return f"not here  {name} (it runs outside claudestra's tmux, pid {pid}; stop it there)"
-        return f"not here  {name}"
+        return NotHere(name, portable.running_pid(fs.sessions, fs.proc, sid))
     if w.dead:
         if dry:
-            return f"would clear  {name} (it had exited, status {w.status})"
+            return WouldClear(name, w.status)
         t.run("kill-window", "-t", w.id)
-        return f"cleared   {name} (it had exited, status {w.status})"
+        return Cleared(name, w.status)
     pf = fs.live_pid_file(w.pid) if w.pid else None
-    if pf and pf.get("status") == "busy" and not force:
+    if pf and pf.get("status") == BUSY and not force:
         raise Refused(f"{name!r} is in the middle of a turn; wait, or pass --force")
     if dry:
-        return f"would stop  {name} (pid {w.pid})"
+        return WouldStop(name, w.pid)
     # Claude Code exits on a second Ctrl-C; the conversation is kept and can be resumed.
     for _ in range(2):
         t.run("send-keys", "-t", w.id, "C-c")
@@ -260,7 +276,7 @@ def stop(fs: ClaudeFS, t: Tmux, sid: str, name: str, dry: bool, force: bool) -> 
         raise Refused(f"{name!r} (pid {now.pid}) did not exit; its window is left as it was")
     if now:
         t.run("kill-window", "-t", now.id)
-    return f"stopped   {name}"
+    return Stopped(name)
 
 
 def running_window(fs: ClaudeFS, t: Tmux, session_id: str) -> tuple[int | None, Window | None]:
@@ -272,7 +288,7 @@ def running_window(fs: ClaudeFS, t: Tmux, session_id: str) -> tuple[int | None, 
 def ready(fs: ClaudeFS, t: Tmux, w: Window, sid: str) -> None:
     """Refuse a window whose session is mid-turn, or whose prompt holds unsent text."""
     pf = fs.live_pid_file(w.pid) if w.pid else None
-    if pf and pf.get("status") == "busy":
+    if pf and pf.get("status") == BUSY:
         raise Refused(f"{sid} is in the middle of a turn; wait for it to finish")
     if typed := t.unsent(w.id):
         raise Refused(f"{sid}'s prompt holds unsent text ({typed[:60]!r}); send or clear it first")

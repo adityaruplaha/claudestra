@@ -12,8 +12,9 @@ from rich.text import Text
 from ..actions.staff_autostart import StaffAutostart
 from ..actions.staff_scope import StaffScope
 from ..context import Context
-from ..errors import Refused
+from ..errors import NeedsDescription, Refused
 from ..ops import preferences as prefs
+from ..schema import LaunchSettings
 from ..vocabulary import Scope
 from . import listing, select
 from .base import Ctx, Group, refusing, staff_app
@@ -171,10 +172,12 @@ def hire(
     action = s.hire(name, folder, description)
     try:
         action.check()
-    except Refused as e:
-        if description or "description" not in str(e):
+    except NeedsDescription as e:
+        if description:
             raise fail(f"refused: {e}") from None
         action.description = DESCRIPTION.get()
+    except Refused as e:
+        raise fail(f"refused: {e}") from None
     changes = Changes()
     changes.one(s.name or s.id, action, said="hired; `claudestra staff dismiss` takes it off the staff")
     return changes
@@ -225,7 +228,9 @@ def rotate(
     c: Ctx = ctx.obj
     c.act(["pid-files", "proc-start"])
     st = c.staffer(STAFFER.get(staffer))
-    action = st.rotate(prompt, None if cancel else REASON.get(reason), recent_minutes, cancel, model)
+    action = st.rotate(
+        prompt, None if cancel else REASON.get(reason), recent_minutes, cancel, LaunchSettings(model=model)
+    )
     changes = Changes()
     changes.one(st.staff_file.name, action)
     return changes

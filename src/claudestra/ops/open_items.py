@@ -23,9 +23,9 @@ from ..claude_fs import UUID
 from ..errors import Refused
 from ..portable import atomic_write_text
 from ..trust import StaffFile, Trust
+from ..vocabulary import Awaited
 
 DIR = "open-items.d"
-WAITS = ("user", "upstream")  # or a staffer, by session ID
 FIELDS = ("id", "title", "description", "state", "waiting_on", "held_by", "where")
 HEADER = "# Written by `claudestra open-items`; change it with that command.\n"
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -156,8 +156,8 @@ def resolve_wait(trust: Trust, value: str | None) -> str | None:
     """`waiting_on` as written: user, upstream, a staffer's session ID (given by name or ID), or none."""
     if value in (None, "", "none", "-"):
         return None
-    if value in WAITS:
-        return value
+    if value in Awaited:
+        return Awaited(value)
     sf = trust.named(value) or trust.staffer_now(value)
     if sf is None:
         raise Refused(f"waiting on {value!r}: give user, upstream, none, or a staffer's name")

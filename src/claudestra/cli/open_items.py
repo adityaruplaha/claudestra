@@ -18,7 +18,7 @@ from ..actions.open_items_search import OpenItemsSearch
 from ..actions.open_items_update import OpenItemUpdate
 from ..ops import open_items as items_ops
 from ..session import Session
-from ..vocabulary import Kind
+from ..vocabulary import Awaited, Kind
 from . import listing, select
 from .base import Ctx, open_items_app, refusing
 from .output import Changes, Shown
@@ -51,7 +51,7 @@ def _rows(c, found: list[tuple[str, dict]], owners: bool, empty: str) -> Shown:
 
 
 def _wait(c, value: str | None) -> Text:
-    return Text(value, style="magenta") if value in items_ops.WAITS else listing.staffer_name(c, value)
+    return Text(value, style="magenta") if value in Awaited else listing.staffer_name(c, value)
 
 
 def _whose(c: Ctx, session: str | None, everything: bool) -> tuple[str | None, bool]:

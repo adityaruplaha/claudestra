@@ -20,6 +20,7 @@ from .claude_fs import ClaudeFS
 from .errors import Refused
 from .model import Machine, Model, build
 from .proctree import ClaudeProc, claude_chain
+from .schema import CLAUDE_DEFAULTS, LaunchSettings
 from .trust import CONFIG_ENV, Trust, load, machine_problem, tilde
 from .vocabulary import Kind, Scope
 
@@ -268,11 +269,11 @@ class Context:
         staff: bool = False,
         description=None,
         socket=None,
-        model=None,
+        settings: LaunchSettings = CLAUDE_DEFAULTS,
     ):
         from .actions.session_spawn import Spawn
 
-        return Spawn(folder, claude, prompt, name, staff, description, socket, model)
+        return Spawn(folder, claude, prompt, name, staff, description, socket, settings)
 
     def install_completion(self, shell=None):
         from .actions.install_completion import InstallCompletion
