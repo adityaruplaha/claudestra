@@ -199,7 +199,14 @@ CopyMemory = Annotated[
         help="Also copy the project's auto-memory, adding what the destination lacks, overwriting nothing.",
     ),
 ]
-Force = Annotated[bool, typer.Option("--force", help="Stop a session even in the middle of a turn.")]
+Force = Annotated[
+    bool,
+    typer.Option("--force", help="Stop a session at once, even in the middle of a turn, with no records turn first."),
+]
+CompactAtStop = Annotated[
+    bool, typer.Option("--compact", help="Compact a running staffer after its records turn, before it stops.")
+]
+StopTimeout = Annotated[float, typer.Option(help="Seconds to wait for a records turn or a compaction.")]
 
 
 ClaudePath = Annotated[

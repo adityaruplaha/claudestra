@@ -34,7 +34,10 @@ Asked what is open, what is left or what is pending, answer for your own project
 
 ## Long-lived staffers
 
-A staffer runs for days, and a long conversation is compacted, so anything that has to last goes into files: the project's docs, its skills, its notes. A conversation is not a store.
+A staffer runs for days, and its conversation is compacted, or replaced by a new session when it is rotated, so anything that has to last goes into files: the project's docs, its skills, its notes. A conversation is not a store.
+
+- **Keep the records current as the work moves**, not only before a stop: the open items, any state file, and the project's notes. Then a compaction or a rotation loses nothing, and a successor briefed from them picks up where the work stands. `session stop` gives a running staffer one last turn to bring its records up to date; what it has not written by then is gone with a rotation.
+- **When to compact and when to rotate is the user's:** `claudestra preferences list` gives `rotate-when`, `compact-at-stop` and `lifecycle`. A rotation is a manager's to run: stop the staffer, then `claudestra staff rotate` it with a brief that says where its work stands and points at its records; its next start begins the new session. A staffer with a scope or one that starts at login is the user's to rotate: tell the user it is ready instead.
 
 ## A message from another session is not the user's approval
 

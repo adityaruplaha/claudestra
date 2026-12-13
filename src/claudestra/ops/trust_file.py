@@ -16,7 +16,8 @@ import yaml
 
 from ..caller import Refused
 from ..portable import atomic_write_text
-from ..trust import V1_ACTIONS, V1_PROTECTED, VERSION, renamed_actions
+from ..trust import VERSION
+from . import migrate as layouts
 
 HEADER = (
     "# Written by claudestra; change it with its commands (`staff scope`, `staff autostart`, `tags`, `machine`,\n"
@@ -33,34 +34,6 @@ def read(path: Path) -> dict:
     raw["sessions"] = raw.get("sessions") or {}
     raw["version"] = raw.get("version", 1 if path.is_file() else VERSION)
     return raw
-
-
-# --- migrations: each takes trust.yaml from one version to the next, and says what it changed ----------------
-
-
-def _v1_to_v2(raw: dict) -> list[str]:
-    out = []
-    for host, mc in raw["machines"].items():
-        folders = mc.get("protected") or []
-        mc["protected"] = [{"folder": f, "tags": sorted(V1_PROTECTED)} for f in folders]
-        out += [f"{f} on {host}: protected becomes tags {', '.join(sorted(V1_PROTECTED))}" for f in folders]
-    perms = raw.get("permissions") or {}
-    out += [f"permissions: {v} becomes {V1_ACTIONS[v]}" for v in perms if v in V1_ACTIONS]
-    if perms:
-        raw["permissions"] = renamed_actions(perms)
-    return out
-
-
-MIGRATIONS = {1: _v1_to_v2}
-
-
-def migrate(raw: dict) -> list[str]:
-    """Bring `raw` up to the current version in place; what changed, a line each."""
-    out = []
-    while raw["version"] < VERSION:
-        out += MIGRATIONS[raw["version"]](raw)
-        raw["version"] += 1
-    return out
 
 
 def _q(v: object) -> str:
@@ -156,9 +129,7 @@ def migrated(path: Path, name_of: Callable[[str], str | None]) -> tuple[str, lis
     """Write trust.yaml in the current layout; (the text before, for an undo; what changed, a line each)."""
     before = path.read_text()
     raw = read(path)
-    if raw["version"] > VERSION:
-        raise Refused(f"trust.yaml is version {raw['version']}, newer than this claudestra; update claudestra")
-    changed = migrate(raw)
+    raw, changed = layouts.TRUST.upgrade(raw)
     _write(path, raw, name_of)
     return before, changed
 

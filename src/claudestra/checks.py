@@ -22,7 +22,7 @@ from .claude_fs import (
     claude_agents,
 )
 from .model import Machine
-from .ops import guard, remote_control, unit
+from .ops import guard, migrate, remote_control, unit
 from .trust import Trust, load, machine_problem
 
 # A warning is reported and blocks nothing: what it reports is worth a look, not a reason to refuse.
@@ -320,8 +320,27 @@ def check_remote_control(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machin
     return Result("remote-control", PASS, f"on for every session, by {remote_control.effective(fs)[1]}")
 
 
+def check_config_sync(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -> Result:
+    """Every other machine trust.yaml names has left its record in the config folder, as it does once it runs
+    claudestra with the folder synced (ops/migrate.py). Permissions, open items and migrations all rely on the
+    folder being the same on every machine."""
+    others = sorted(m.hostname for m in trust.machines.values() if m.hostname.lower() != machine.hostname.lower())
+    if not others:
+        return Result("config-sync", NA, "trust.yaml names no other machine")
+    missing = [h for h in others if migrate.read_record(trust.config, h) is None]
+    if missing:
+        return Result(
+            "config-sync",
+            WARN,
+            f"no record from {', '.join(missing)} in the config folder: it has not run claudestra since 0.6.0, or the "
+            "config folder is not synced between the machines, which permissions, open items and migrations rely on",
+        )
+    seen = ", ".join(f"{h} ({migrate.read_record(trust.config, h).get('claudestra', '?')})" for h in others)  # type: ignore[union-attr]
+    return Result("config-sync", PASS, f"records from {seen}")
+
+
 # The checks that read the config, given it by run() so that --home and --config reach them.
-NEEDS_CONFIG = ("machine", "login-unit", "guard", "remote-control")
+NEEDS_CONFIG = ("machine", "login-unit", "guard", "remote-control", "config-sync")
 
 
 CHECKS: dict[str, Callable[..., Result]] = {
@@ -329,6 +348,7 @@ CHECKS: dict[str, Callable[..., Result]] = {
     "login-unit": check_login_unit,
     "guard": check_guard,
     "remote-control": check_remote_control,
+    "config-sync": check_config_sync,
     "versions": check_versions,
     "pid-files": check_pid_files,
     "proc-start": check_proc_start,

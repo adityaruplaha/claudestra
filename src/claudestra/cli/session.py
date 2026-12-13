@@ -24,9 +24,11 @@ from .output import Changes, Shown
 from .ui import (
     OPTIONS,
     ClaudePath,
+    CompactAtStop,
     CopyMemory,
     Force,
     Socket,
+    StopTimeout,
     claude_to_run,
     fail,
     label,
@@ -218,6 +220,8 @@ def lifecycle(
     do_start: bool,
     autostart: bool = False,
     claude: str | None = None,
+    compact: bool | None = None,
+    timeout: float = 600.0,
 ) -> Changes:
     caller = c.act(["pid-files", "proc-start", "slug-rule"])
     if caller.kind == "login" and not (autostart and do_start and not do_stop):
@@ -228,7 +232,9 @@ def lifecycle(
     verb = "restart" if do_stop and do_start else "stop" if do_stop else "start"
 
     def steps(s: Session) -> list:
-        return ([s.stop(force, socket)] if do_stop else []) + ([s.start(exe, socket)] if do_start else [])
+        return ([s.stop(force, socket, compact, timeout)] if do_stop else []) + (
+            [s.start(exe, socket)] if do_start else []
+        )
 
     def name(s: Session) -> str:
         return c.name_of(s.id) or s.id
@@ -262,10 +268,14 @@ def stop(
     ctx: typer.Context,
     sessions: STOPPABLE.arg = None,
     force: Force = False,
+    compact: CompactAtStop = False,
+    timeout: StopTimeout = 600.0,
     socket: Socket = None,
 ) -> Changes:
-    """Stop sessions running in claudestra's tmux; their conversations are kept."""
-    return lifecycle(ctx.obj, sessions or [], force, socket, True, False)
+    """Stop sessions running in claudestra's tmux; their conversations are kept. A running staffer first brings
+    its records up to date in a turn of its own; with --compact, or the user's `compact-at-stop` set to
+    `every-stop`, it is compacted after that turn."""
+    return lifecycle(ctx.obj, sessions or [], force, socket, True, False, compact=compact or None, timeout=timeout)
 
 
 @session_app.command()
@@ -274,10 +284,14 @@ def restart(
     sessions: RESTARTABLE.arg = None,
     claude: ClaudePath = None,
     force: Force = False,
+    compact: CompactAtStop = False,
+    timeout: StopTimeout = 600.0,
     socket: Socket = None,
 ) -> Changes:
-    """Stop, then start."""
-    return lifecycle(ctx.obj, sessions or [], force, socket, True, True, claude=claude)
+    """Stop, then start; the stop is `session stop`'s, records turn included."""
+    return lifecycle(
+        ctx.obj, sessions or [], force, socket, True, True, claude=claude, compact=compact or None, timeout=timeout
+    )
 
 
 @session_app.command("type")

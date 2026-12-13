@@ -296,7 +296,7 @@ done
         assert Staffer(A).staff_file.name == "[x] two"
         assert t.window(A) is not None  # named by its session ID, so the rename does not lose it
         c._subject = HUMAN
-        assert Session(A).stop(socket=socket).perform().startswith("stopped")
+        assert Session(A).stop(socket=socket).perform().splitlines()[-1].startswith("stopped")
     finally:
         t.server.cmd("kill-server")
 

@@ -247,16 +247,27 @@ export const TOOLS: Tool[] = [
   {
     name: 'session_stop',
     description:
-      "Stop sessions running in claudestra's tmux, keeping their conversations. `force` stops one in the middle " +
-      'of a turn. To compact a staffer stopped mid-task, `session_compact` it first.',
-    inputSchema: object({ sessions: SESSIONS, force: { type: 'boolean' } }, ['sessions']),
-    argv: i => ['session', 'stop', '--yes', ...flag('--force', i.force), ...positionals(i.sessions)],
+      "Stop sessions running in claudestra's tmux, keeping their conversations. A running staffer first brings " +
+      'its records up to date in a turn of its own; `compact` compacts it after that turn (the default where the ' +
+      "user's `compact-at-stop` is `every-stop`). One in the middle of a turn is refused: `session_wait` for it " +
+      'first; `force` stops it at once with no records turn.',
+    inputSchema: object({ sessions: SESSIONS, compact: { type: 'boolean' }, force: { type: 'boolean' } }, ['sessions']),
+    argv: i => [
+      'session', 'stop', '--yes', ...waitFor(undefined), ...flag('--compact', i.compact), ...flag('--force', i.force),
+      ...positionals(i.sessions),
+    ],
+    timeoutMs: LONG_MS,
   },
   {
     name: 'session_restart',
-    description: "Stop and start sessions in claudestra's tmux. `force` stops one in the middle of a turn.",
-    inputSchema: object({ sessions: SESSIONS, force: { type: 'boolean' } }, ['sessions']),
-    argv: i => ['session', 'restart', '--yes', ...flag('--force', i.force), ...positionals(i.sessions)],
+    description:
+      "Stop and start sessions in claudestra's tmux; the stop is `session_stop`'s, records turn included. A staffer " +
+      'with a rotation pending starts its new session instead of resuming.',
+    inputSchema: object({ sessions: SESSIONS, compact: { type: 'boolean' }, force: { type: 'boolean' } }, ['sessions']),
+    argv: i => [
+      'session', 'restart', '--yes', ...waitFor(undefined), ...flag('--compact', i.compact), ...flag('--force', i.force),
+      ...positionals(i.sessions),
+    ],
     timeoutMs: LONG_MS,
   },
   {

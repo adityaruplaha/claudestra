@@ -22,6 +22,7 @@ from ..caller import Refused
 from ..claude_fs import UUID
 from ..portable import atomic_write_text
 from ..trust import StaffFile, Trust
+from . import migrate
 
 DIR = "open-items.d"
 STATES = ("open", "waiting", "blocked")
@@ -56,6 +57,8 @@ def read(config: Path, sid: str) -> list[dict]:
     if not p.is_file():
         return []
     raw = yaml.safe_load(p.read_text()) or {}
+    if isinstance(raw, dict):
+        raw, _ = migrate.OPEN_ITEMS.upgrade(raw, str(p))  # a newer layout is refused, naming the update
     items = raw.get("items") if isinstance(raw, dict) else None
     if not isinstance(items, list) or not all(isinstance(i, dict) and isinstance(i.get("id"), str) for i in items):
         raise Refused(f"{p} is not a list of items under `items`; fix it by hand first")

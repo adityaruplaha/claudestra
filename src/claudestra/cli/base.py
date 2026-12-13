@@ -167,6 +167,7 @@ def main(
     ui.OPTIONS.yes, ui.OPTIONS.dry = yes, dry
     c = Context(home, config)
     ctx.obj = Ctx()
+    _keep_record(c)
     if c.restricted and not _asks_for_help():
         # First, before any output, and on stderr so a command's --json stays clean.
         ui.err.print(Text(Context.RESTRICTED, style="bold yellow"))
@@ -180,6 +181,18 @@ def main(
             out.print(ctx.get_help())
             raise typer.Exit(0)
         return menu(ctx)
+
+
+def _keep_record(c: Context) -> None:
+    """This machine's record in the config folder of what it runs and reads, rewritten only when that changed, so
+    that another machine sharing the folder knows before it migrates. Never in the way of a command."""
+    from ..ops import migrate
+
+    try:
+        if c.trust.trust_file.is_file():
+            migrate.keep_record(c.trust.config, c.machine.hostname, importlib.metadata.version("claudestra"))
+    except Exception:  # noqa: BLE001 - a record is never worth a failed command
+        return
 
 
 def _asks_for_help() -> bool:

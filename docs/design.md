@@ -42,6 +42,8 @@ It consists of a command-line tool, `claudestra` (also installed as `clost`), an
 
 Reading a session's conversation through claudestra, with `summary` or `peek`, follows the same chain: you, the session itself, anyone above it, and its peers can read it. A specialist's peers are the other specialists under the same manager, a manager's are the other managers on its machine, and a device scope's are the other machines' device scopes. Only you and the device scope can read a session that is not on the staff. This limits what claudestra itself hands out; a session can still open a transcript file directly.
 
+A staffer outlasts its sessions through its records, not its conversation. Stopping a running staffer first gives it a turn in which it brings its records up to date, and compacting it is a choice made at the stop (`--compact`, or your `compact-at-stop` preference), never a default. claudestra never rotates a staffer on its own: a manager stops it, then logs a rotation, which the staffer's next start carries out. When to rotate rather than resume is your `rotate-when` preference, and anything else about stopping, compacting and rotating is your `lifecycle`.
+
 When a session starts a new session, claudestra adds the new one to the staff along with its brief, so the starting session can manage it. Only you can start a session that is not on the staff. New sessions always start in your default permission mode, not in the mode of the session that started them, so a session running with permissions bypassed cannot pass that on.
 
 ## 4. Permissions
@@ -151,12 +153,14 @@ The config has limits, so that no session can extend its own reach or act on the
 
 claudestra reads Claude Code's files (transcripts, session and job files, and settings) on your machine, and only when you or a session run one of its commands. It never sends them to anyone else; the only time they leave the machine is when you move a session to another of your machines with `session send` or `session fetch`. [privacy.md](privacy.md) lists every case where claudestra uses the network.
 
+With more than one machine, the config folder is meant to be synced between them: permissions, open items and migrations rely on every machine seeing the same config, and each file in it is written by one machine only. Every config file records its layout's version; claudestra reads older layouts, writes only the current one, and migrates a file only when you run `config migrate` at your terminal, never to a layout another machine sharing the folder cannot yet read.
+
 claudestra logs every change it makes. It writes:
 
 - a session's files, when it moves or trashes the session, including the working folder recorded in the transcript when it moves one;
 - the title of a stopped session when renaming it;
 - keystrokes into a session running in its tmux session;
-- its config folder, `~/.config/claudestra/`: `trust.yaml`, the staff files, open items, and your preferences;
+- its config folder, `~/.config/claudestra/`: `trust.yaml`, the staff files, open items, your preferences, and each machine's record of the layouts it reads;
 - its state folder, `~/.local/state/claudestra/`: its log, its lock, and backups of files it rewrites;
 - your Claude Code settings, `~/.claude/settings.json`, only to install the guard and to turn on Remote Control. It adds entries and leaves the rest of the file alone;
 - a shell completion script, plus one marked line in your shell's startup file to load it;

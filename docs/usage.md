@@ -36,7 +36,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 
 `clost session list` shows every session on this machine, staffers first, with its state, folder, and last activity, and how far its conversation has grown: the transcript's size, the context in use at its last response, how many times it was compacted and how long ago the last was, and its age. These are numbers only; a session that has grown large or old is one to consider rotating (`staff rotate`). `session show` adds what the transcript grew by since the last compaction, along with the Claude Code versions it ran, the folders it worked in, its cost, its subagents, and the messages it received by origin.
 
-**Starting and stopping.** `start`, `stop`, and `restart` run sessions in claudestra's own tmux session, with Remote Control on. With several sessions, each plan is shown before a single question. `stop` refuses a session in the middle of a turn unless you pass `--force`. A session you started yourself, outside claudestra's tmux, is listed but never stopped. `stop` only stops: to compact a staffer stopped in the middle of its work, `session compact` it first, while it runs. `start`, `restart` and `autostart` of a staffer with a rotation pending carry the rotation out instead of resuming it (Rotating, below).
+**Starting and stopping.** `start`, `stop`, and `restart` run sessions in claudestra's own tmux session, with Remote Control on. With several sessions, each plan is shown before a single question. A running staffer is first given a turn of its own, through claudestra's plugin, in which it brings its records (its open items, and its state file if it has one) up to date, and is stopped once that turn ends; a staffer whose plugin is missing or too old for that turn is stopped anyway, with a note that its records were not brought up to date. `--compact` compacts it after the same records turn, before it stops, and so does every stop where the `compact-at-stop` preference is `every-stop`. `stop` refuses a session in the middle of a turn, since its records turn cannot start; `session wait` for it, or pass `--force` to stop it at once with no records turn. A session you started yourself, outside claudestra's tmux, is listed but never stopped. `restart` stops as `stop` does. `start`, `restart` and `autostart` of a staffer with a rotation pending carry the rotation out instead of resuming it (Rotating, below).
 
 **Watching a session.**
 
@@ -58,7 +58,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 `clost session compact SESSION` compacts a session's conversation.
 
 - For a running session with claudestra's plugin loaded, claudestra asks the plugin, which has the session update its records first. Without the plugin, claudestra types `/compact` into the session, which must be running in claudestra's tmux.
-- For a stopped session, claudestra starts it, compacts it, and stops it again. This is discouraged, because it means paying to cache the conversation twice; compact a staffer stopped in the middle of its work before stopping it instead.
+- For a stopped session, claudestra starts it, compacts it, and stops it again. This is discouraged, because it means paying to cache the conversation twice; compact a staffer as you stop it instead (`session stop --compact`).
 - A context under 100K tokens is refused, since compacting it saves little. `--force` compacts it anyway.
 
 For staffers, the plugin also looks after compaction; it never compacts a staffer on its own, leaving that to Claude Code's automatic compaction:
@@ -135,9 +135,11 @@ Tags limit what can be done to particular sessions; design.md §5 lists them and
 
 `clost session list` shows each session's tags, including the ones it inherits from its folders.
 
-## Updating trust.yaml
+## Updating the config
 
-`trust.yaml` records the version of its layout. When an update to claudestra changes the layout, the first command you run at a terminal shows what a migration would change and asks whether to do it now. You can also run `clost config migrate` yourself. It also rewrites, in claudestra's layout, any staff file claudestra did not write, such as one written by hand or by an early claudestra; the comments in such a file are dropped, and the plan says which files have them. Until `trust.yaml` is migrated, claudestra reads it as it is but refuses to change it, and an older claudestra on another machine refuses a newer `trust.yaml` and asks you to update it.
+Each config file records the version of its layout: `trust.yaml`, the staff files, `preferences.yaml` and the open-items files. When an update to claudestra changes a layout, the first command you run at a terminal shows what a migration would change and asks whether to do it now. You can also run `clost config migrate` yourself. It also rewrites, in claudestra's layout, any staff file claudestra did not write, such as one written by hand or by an early claudestra; the comments in such a file are dropped, and the plan says which files have them. Until a file is migrated, claudestra reads it as it is but refuses to change it, and an older claudestra on another machine refuses a newer file and asks you to update it.
+
+With more than one machine, update claudestra on every machine before you migrate. Each machine leaves a record in the config folder of which layouts it reads, and `config migrate` refuses while another machine's record says it could not read the result, or no record has arrived from it: update claudestra there, run any command there, and let the folder sync.
 
 ## Preferences
 
@@ -151,6 +153,9 @@ Tags limit what can be done to particular sessions; design.md §5 lists them and
 | `update-reminders` | `yes` (the default) or `no`: a reminder at your terminal, at most once a day, when a newer release is out. |
 | `when-away` | While you are away, a session that meets a decision only you can make either stops and waits (`wait`), or holds only what depends on you, writes the decision down where you will look, and carries on with the rest (`continue`). Unset means sessions ask. |
 | `state-files` | Who keeps a state file besides the open items, in what form, where, and how each is named, in the user's own words. Unset means no one: a manager's open items are its record. |
+| `compact-at-stop` | `when-asked` (the default): a running staffer is compacted at its stop only with `session stop --compact`. `every-stop`: every stop compacts it, after its records turn. |
+| `rotate-when` | When a manager gives a staffer a new session rather than resuming its old one: `task-done` (once its task is done and its records hold everything a successor needs, and when it is brought back after a long time inactive), `when-told` (only when you say so), or `ask`. claudestra never rotates on its own: a manager stops the staffer, then runs `staff rotate`. Unset means sessions ask. |
+| `lifecycle` | Anything else about when staffers are stopped, compacted or rotated, in your own words. |
 
 ## Installing and removing
 
@@ -169,4 +174,4 @@ The plugin installs the guard and completion whenever a session starts.
 
 ## Configuration
 
-claudestra keeps everything in `$XDG_CONFIG_HOME/claudestra/` (normally `~/.config/claudestra/`): `trust.yaml`, the staff files in `staff.d/`, the open items in `open-items.d/`, `preferences.yaml`, and the guard. Paths that differ between machines are recorded for each machine, so you can sync the folder between them, for example with Syncthing. Change it only through claudestra's commands; the guard refuses a session's tool calls into it.
+claudestra keeps everything in `$XDG_CONFIG_HOME/claudestra/` (normally `~/.config/claudestra/`): `trust.yaml`, the staff files in `staff.d/`, the open items in `open-items.d/`, `preferences.yaml`, and the guard. Paths that differ between machines are recorded for each machine, so the folder can be the same on all of them. **With more than one machine, sync the folder between them**, for example with Syncthing: who may act on which session, each manager's open items, and migrations all rely on every machine seeing the same config. Each machine writes its own files in it (its record in `machines.d/`, the open items of the managers living on it), so syncing never has two machines writing one file. `clost doctor` warns when another machine in `trust.yaml` has left no record there, which usually means the folder is not synced. Change it only through claudestra's commands; the guard refuses a session's tool calls into it.

@@ -18,12 +18,13 @@ import yaml
 
 from . import schema
 from .claude_fs import UUID
+from .ops import migrate
 from .portable import atomic_write_text, slug
 
 SCOPES = ("device", "folder")
-# trust.yaml's layout version (docs/architecture.md §6.1). An older one is read, and `claudestra config migrate` brings it
-# up to date at the user's terminal; a newer one is refused, since this claudestra cannot read it.
-VERSION = 2
+# trust.yaml's layout version (ops/migrate.py). An older one is read through its steps, and `claudestra config migrate`
+# brings it up to date at the user's terminal; a newer one is refused, since this claudestra cannot read it.
+VERSION = migrate.TRUST.version
 # What a tag on a folder or a session refuses (docs/design.md §5). A session's tags are its own and its folders'.
 TAGS = {
     "machine-bound": "never sent or fetched to another machine",
@@ -32,55 +33,6 @@ TAGS = {
     "no-purge": "its trash entry is deleted only when named",
 }
 LEAVES_MACHINE = frozenset({"machine-bound", "folder-bound"})
-V1_PROTECTED = frozenset({"folder-bound", "no-trash"})  # what a protected folder meant in version 1
-# Version 2 names each action as its command is typed (docs/design.md §4); version 1's names, as `permissions` wrote
-# them, and what each became. Two that became one share their allows and denies.
-V1_ACTIONS = {
-    "start": "session start",
-    "stop": "session stop",
-    "type": "session type",
-    "attach": "session attach",
-    "compact": "session compact",
-    "spawn": "session spawn",
-    "move": "session move",
-    "rename": "session rename",
-    "send": "session send",
-    "fetch": "session fetch",
-    "hire": "staff hire",
-    "dismiss": "staff dismiss",
-    "rotate": "staff rotate",
-    "describe": "staff describe",
-    "local-folder assign": "staff local-folder assign",
-    "local-folder remove": "staff local-folder remove",
-    "trust grant": "staff scope",
-    "trust revoke": "staff scope",
-    "trust autostart": "staff autostart",
-    "trust protect": "tags",
-    "trust tag": "tags",
-    "trash": "trash add",
-    "restore": "trash restore",
-    "purge": "trash purge",
-    "guard": "install guard",
-    "completion": "install completion",
-    "install": "install login-unit",
-    "remote-control": "install remote-control",
-    "trust machine": "machine",
-    "trust migrate": "config migrate",
-    "trust permissions": "permissions",
-    "preferences": "preferences set",
-}
-
-
-def renamed_actions(permissions: dict[str, dict[str, list[str]]]) -> dict[str, dict[str, list[str]]]:
-    """Version 1's `permissions` under version 2's names."""
-    out: dict[str, dict[str, list[str]]] = {}
-    for verb, entry in permissions.items():
-        into = out.setdefault(V1_ACTIONS.get(verb, verb), {})
-        for k, slugs in entry.items():
-            into[k] = list(dict.fromkeys([*into.get(k, []), *slugs]))
-    return out
-
-
 STAFF = "staff.d"  # a staffer's staff file, <session ID>.yaml, written by claudestra
 DISMISSED = "staff-dismissed.d"  # a dismissed staffer's staff file, as it was; rehiring moves it back
 STAFF_HEADER = (
@@ -375,6 +327,8 @@ def _load_yaml(path: Path, label: str, errors: list[str]) -> dict:
 
 
 def load(host: str, home: Path, config: Path | None = None) -> Trust:
+    from .caller import Refused  # caller itself reads trust.yaml
+
     config = config or config_dir()
     errors: list[str] = []
     warnings: list[str] = []
@@ -388,32 +342,27 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
     version = VERSION
     if trust_file.is_file():
         raw = _load_yaml(trust_file, "trust.yaml", errors)
-        version = raw.get("version", 1)
-        if (model := schema.TRUST.get(version) if isinstance(version, int) else None) is None:
-            errors.append(
-                f"trust.yaml is version {version}, and this claudestra reads up to version {VERSION}; update claudestra"
-            )
-        elif read := schema.read(
-            model, {**raw, "version": version}, "trust.yaml", errors, schema.TRUST_WORDING, schema.in_section
+        try:
+            version = migrate.TRUST.version_of(raw)
+            raw, _ = migrate.TRUST.upgrade(raw)  # an older layout is read as the current one, in memory
+        except Refused as e:
+            errors.append(str(e))
+            raw = None
+        if raw is not None and (
+            read := schema.read(schema.Trust, raw, "trust.yaml", errors, schema.TRUST_WORDING, schema.in_section)
         ):
             for sid, entry in read.sessions.items():
                 if entry.scope:
                     scopes[sid] = entry.scope
-                if tags := getattr(entry, "tags", None):
-                    session_tags[sid] = frozenset(tags)
+                if entry.tags:
+                    session_tags[sid] = frozenset(entry.tags)
             for h, mc in read.machines.items():
-                folders = (
-                    [(f, V1_PROTECTED) for f in mc.protected]
-                    if version == 1
-                    else [(p.folder, frozenset(p.tags)) for p in mc.protected]
-                )
+                folders = [(p.folder, frozenset(p.tags)) for p in mc.protected]
                 machines[h.lower()] = MachineConf(h, Path(mc.home), mc.ssh, mc.machine_id, list(mc.autostart))
                 protected_raw[h] = folders
                 if h.lower() == host.lower():
                     protected = [Protection(expand(f, home), f, tags) for f, tags in folders]
             permissions = {verb: {k: v for k, v in p.model_dump().items() if v} for verb, p in read.permissions.items()}
-            if version == 1:
-                permissions = renamed_actions(permissions)
     else:
         warnings.append(f"no {trust_file}: no session may act on another; the user can, from a terminal")
 
@@ -428,7 +377,12 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
         for key, why in schema.NOT_A_STAFFERS.items():
             if key in raw:
                 errors.append(f"{where}: {why}")
-        own = {k: v for k, v in raw.items() if k not in schema.NOT_A_STAFFERS}
+        try:
+            own, _ = migrate.STAFF.upgrade(raw, where)
+        except Refused as e:
+            errors.append(str(e))
+            continue
+        own = {k: v for k, v in own.items() if k not in schema.NOT_A_STAFFERS and k != "version"}
         if (sf := schema.read(schema.StaffFile, own, where, errors, schema.STAFF_WORDING, lambda loc: ())) is None:
             continue
         folder = next((v for h, v in sf.folder.items() if h.lower() == host.lower()), None)

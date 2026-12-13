@@ -28,10 +28,7 @@ def value_of(key: str, token: str | None = None):
     pref = prefs.PREFERENCES[key]
     if isinstance(pref, prefs.Choice):
         return select.OneOf(pref.choices, "a value", pref.question).get(token)
-    default = str(pref.default) if isinstance(pref, prefs.Number) else ""
-    return refusing(
-        lambda: prefs.parse(key, select.Text(f"{pref.question} ({pref.takes})", "a value", default).get(token))
-    )
+    return refusing(lambda: select.Text(f"{pref.question} ({pref.takes})", "a value").get(token))
 
 
 @preferences_app.command("list")
@@ -57,12 +54,10 @@ def set_(
     key: KEY.arg = None,
     value: Annotated[
         str | None,
-        typer.Argument(
-            help="One of its choices, or a number or text; picked or typed at a terminal.", show_default=False
-        ),
+        typer.Argument(help="One of its choices, or text; picked or typed at a terminal.", show_default=False),
     ] = None,
 ) -> Changes:
-    """Set one preference: to one of its choices, or for a number or text, to what is typed."""
+    """Set one preference: to one of its choices, or for text, to what is typed."""
     key = KEY.get(key)
     chosen = value_of(key, value)
     changes = Changes()

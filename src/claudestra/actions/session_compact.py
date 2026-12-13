@@ -29,7 +29,7 @@ READY_WAIT = 120.0  # seconds for the resumed session to come up idle
 ANSWER_WAIT = 30.0  # seconds for the plugin to take up a request before /compact is typed instead
 STARTUP_WARNING = (
     "warning: this starts the session only to compact it, which pays to cache its context twice; "
-    "compact a staffer before you stop it instead"
+    "compact a staffer as you stop it instead (`claudestra session stop --compact`)"
 )
 
 
@@ -176,7 +176,7 @@ class Compact(SessionAction):
 
     def run(self) -> list[str]:
         results = self.workflow().run()
-        out = [r for r in results if isinstance(r, str)]
+        out = [line for r in results if isinstance(r, str) for line in r.splitlines()]
         out.insert(1 if self.pid is None else 0, f"compacted {self.session.id}")
         log(self.subject, "compact", self.session.id, "; ".join(out))
         return out

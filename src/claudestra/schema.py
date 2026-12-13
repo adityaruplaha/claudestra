@@ -35,10 +35,6 @@ class Permission(_Strict):
     deny: list[str] = []
 
 
-class SessionV1(_Strict):
-    scope: Scope
-
-
 class Session(_Strict):
     """A session's entry: its scope, its own tags, or both. Its folders come from its staff file."""
 
@@ -57,14 +53,6 @@ class TaggedFolder(_Strict):
     tags: Tags
 
 
-class MachineV1(_Strict):
-    home: str
-    machine_id: str
-    ssh: str | None = None
-    autostart: list[SessionId] = []
-    protected: list[str] = []  # each meant folder-bound and no-trash
-
-
 class Machine(_Strict):
     """A machine: its home, its derived ID, an ssh address if it accepts connections, the staffers its login unit
     starts, and its tagged folders, written with ~ for its home."""
@@ -76,21 +64,14 @@ class Machine(_Strict):
     protected: list[TaggedFolder] = []
 
 
-class TrustV1(_Strict):
-    version: Literal[1] = 1
-    sessions: dict[SessionId, SessionV1] = {}
-    machines: dict[str, MachineV1] = {}
-    permissions: dict[str, Permission] = {}
+class Trust(_Strict):
+    """trust.yaml in its current layout; an older one is brought to it first (ops/migrate.py)."""
 
-
-class TrustV2(_Strict):
-    version: Literal[2]
+    version: int
     sessions: dict[SessionId, Session] = {}
     machines: dict[str, Machine] = {}
     permissions: dict[str, Permission] = {}
 
-
-TRUST = {1: TrustV1, 2: TrustV2}
 
 TRUST_WORDING = {
     "version": "must be a whole number",

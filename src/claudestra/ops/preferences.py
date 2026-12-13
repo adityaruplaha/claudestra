@@ -15,11 +15,12 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from .. import schema
 from ..caller import Refused
 from ..portable import atomic_write_text
+from . import migrate
 
 FILE = "preferences.yaml"
 
 
-VERSION = 1  # preferences.yaml's layout; one without a version is version 1
+VERSION = migrate.PREFERENCES.version  # preferences.yaml's layout (ops/migrate.py)
 
 
 @dataclass(frozen=True)
@@ -43,28 +44,6 @@ class Choice:
 
 
 @dataclass(frozen=True)
-class Number:
-    """A preference answered by a whole number between two bounds, in a unit; `default` holds until chosen."""
-
-    question: str
-    minimum: int
-    maximum: int
-    unit: str
-    default: int
-
-    @property
-    def annotation(self):
-        return Annotated[int, Field(ge=self.minimum, le=self.maximum, strict=True)]
-
-    def means(self, value) -> str:
-        return f"{value:,} {self.unit}" if value is not None else f"not chosen, so {self.default:,} {self.unit}"
-
-    @property
-    def takes(self) -> str:
-        return f"is a whole number of {self.unit} from {self.minimum:,} to {self.maximum:,}"
-
-
-@dataclass(frozen=True)
 class Text:
     """A preference answered in the user's own words, which sessions read as the user's."""
 
@@ -85,14 +64,7 @@ class Text:
         return f"is {'' if self.multiline else 'one line of '}text, up to {self.max_length} characters"
 
 
-Preference = Choice | Number | Text
-
-# Preferences claudestra no longer has: one left in preferences.yaml is ignored, `config check` says so, and the
-# next `preferences set` drops it.
-RETIRED = {
-    "compact-before-stop": "`session stop` only stops; `session compact` compacts a running staffer first",
-    "compact-at": "Claude Code's own automatic compaction keeps a busy staffer's context in bounds",
-}
+Preference = Choice | Text
 
 PREFERENCES: dict[str, Preference] = {
     "finished-transcripts": Choice(
@@ -139,6 +111,30 @@ PREFERENCES: dict[str, Preference] = {
         max_length=1000,
         unset="no one; a manager's open items are its record",
     ),
+    "compact-at-stop": Choice(
+        "Is a running staffer compacted when it is stopped, after the turn in which it brings its records up to date?",
+        {
+            "when-asked": "only when the stop asks for it, with `session stop --compact`",
+            "every-stop": "at every stop, so that its next start resumes from a small context",
+        },
+        unset="compact only when the stop asks for it, with `--compact`",
+    ),
+    "rotate-when": Choice(
+        "When does a manager give a staffer a new session (`claudestra staff rotate`) rather than resume its old one? "
+        "claudestra never rotates a staffer on its own.",
+        {
+            "task-done": "once its task is done and its records hold everything a successor needs, and when it is "
+            "brought back after a long time inactive: stop it, then rotate it",
+            "when-told": "only when the user says so",
+            "ask": "ask the user each time",
+        },
+    ),
+    "lifecycle": Text(
+        "Anything else about when staffers are stopped, compacted or rotated, in your own words?",
+        max_length=2000,
+        multiline=True,
+        unset="nothing beyond compact-at-stop and rotate-when",
+    ),
 }
 
 
@@ -157,30 +153,40 @@ def path(config: Path) -> Path:
     return config / FILE
 
 
-def _read(config: Path) -> tuple[dict, list[str]]:
-    """Each preference's value, None where it is not chosen or what is written is not a value it takes, and what
-    is wrong in the file as written."""
-    p = path(config)
-    errors: list[str] = []
-    if not p.is_file():
-        return dict.fromkeys(PREFERENCES), errors
+def read_raw(p: Path) -> dict:
+    """The file as plain data; one that cannot be read is refused."""
     try:
         raw = yaml.safe_load(p.read_text())
     except (OSError, yaml.YAMLError) as e:
         raise Refused(f"{p.name} cannot be read ({e})") from e
-    raw = raw if isinstance(raw, dict) else {}
-    for key, why in RETIRED.items():
-        if key in raw:
-            raw.pop(key)
-            errors.append(f"{p.name}: {key}: retired ({why}); the next `claudestra preferences set` drops it")
-    if not isinstance(version := raw.get("version", VERSION), int) or version > VERSION:
-        raise Refused(
-            f"{p.name} is version {version}, and this claudestra reads up to version {VERSION}; update claudestra"
+    return raw if isinstance(raw, dict) else {}
+
+
+def _read(config: Path) -> tuple[dict, list[str]]:
+    """Each preference's value, None where it is not chosen or what is written is not a value it takes, and what
+    is wrong in the file as written. An older layout is read through its steps; a newer one is refused."""
+    p = path(config)
+    errors: list[str] = []
+    if not p.is_file():
+        return dict.fromkeys(PREFERENCES), errors
+    raw = read_raw(p)
+    version = migrate.PREFERENCES.version_of(raw)
+    raw, changed = migrate.PREFERENCES.upgrade(raw, p.name)
+    if version < VERSION:
+        errors.append(
+            f"{p.name} is version {version}; `claudestra config migrate` brings it to version {VERSION}"
+            + "".join(f"; {line}" for line in changed)
         )
     wording = {k: f"{{given!r}}, but it {pref.takes}, so it reads as not chosen" for k, pref in PREFERENCES.items()}
     read = schema.read(MODEL, raw, p.name, errors, wording, lambda loc: loc[:1], "is not a preference")
     values = read.model_dump(by_alias=True) if read else {}
     return {k: values.get(k) for k in PREFERENCES}, errors
+
+
+def written_version(config: Path) -> int | None:
+    """The layout preferences.yaml is written in, or None where there is none."""
+    p = path(config)
+    return migrate.PREFERENCES.version_of(read_raw(p)) if p.is_file() else None
 
 
 def load(config: Path) -> dict:
@@ -206,29 +212,34 @@ def check(key: str, value) -> None:
         raise Refused(f"{key} {PREFERENCES[key].takes}, not {value!r}") from None
 
 
-def parse(key: str, text: str):
-    """A value as typed on the command line, as its preference takes it: a number for a Number."""
-    if isinstance(PREFERENCES.get(key), Number):
-        try:
-            return int(text.replace(",", "").replace("_", ""))
-        except ValueError:
-            raise Refused(f"{key} {PREFERENCES[key].takes}, not {text!r}") from None
-    return text
-
-
 def save(config: Path, key: str, value) -> None:
+    """Set one preference. The file is written in the current layout only, so an older one is migrated first, at
+    the user's terminal, and a newer one is left alone; one that cannot be read is kept aside and written afresh."""
     check(key, value)
+    p = path(config)
     try:
-        have = {k: v for k, v in load(config).items() if v is not None}
-    except Refused:  # a file that cannot be read is kept aside, and written afresh
-        p = path(config)
+        version = written_version(config)
+    except Refused:
+        version = None
         p.replace(p.with_name(p.name + ".unreadable"))
-        have = {}
+    if version is not None and version > VERSION:
+        raise Refused(f"{p.name} is version {version}, newer than this claudestra; update claudestra")
+    if version is not None and version < VERSION:
+        raise Refused(
+            f"{p.name} is version {version}; the user brings it to version {VERSION} with `claudestra config "
+            "migrate` at a terminal before anything in it changes"
+        )
+    have = {k: v for k, v in load(config).items() if v is not None} if version is not None else {}
     have[key] = value
+    write(config, have)
+
+
+def write(config: Path, values: dict) -> None:
+    """The whole file, in the current layout, with the values given (each a preference's)."""
     header = (
         "# The user's preferences for claudestra; written by `claudestra setup` and `claudestra preferences set`.\n"
     )
-    atomic_write_text(path(config), header + yaml.safe_dump({"version": VERSION, **have}, sort_keys=False))
+    atomic_write_text(path(config), header + yaml.safe_dump({"version": VERSION, **values}, sort_keys=False))
 
 
 def device_scopes_bound(config: Path) -> bool:

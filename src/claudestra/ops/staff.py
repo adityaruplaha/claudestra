@@ -31,12 +31,20 @@ def dismissed(config: Path, sid: str) -> dict | None:
     return raw
 
 
-def emit(name: str, folders: dict[str, str], description: str, history: list[dict] | None = None) -> str:
-    """A staff file in claudestra's layout: the header, then name, folder per machine, description, and the
-    sessions it had before, each with only the fields it has."""
+def emit(
+    name: str,
+    folders: dict[str, str],
+    description: str,
+    history: list[dict] | None = None,
+    pending_rotation: dict | None = None,
+) -> str:
+    """A staff file in claudestra's layout: the header, then name, folder per machine, description, the sessions
+    it had before, each with only the fields it has, and a rotation pending."""
     raw: dict = {"name": name, "folder": dict(folders), "description": description}
     if history:
         raw["history"] = [{k: v for k, v in h.items() if v} for h in history]
+    if pending_rotation:
+        raw["pending_rotation"] = {k: v for k, v in pending_rotation.items() if v}
     return STAFF_HEADER + yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=100)
 
 
@@ -47,7 +55,7 @@ def unwritten(staff: list) -> list:
 
 def rewritten(sf) -> str:
     """A staff file as claudestra would write it, from what it says; comments and keys no staff file holds go."""
-    return emit(sf.name, sf.folders, sf.description, sf.history)
+    return emit(sf.name, sf.folders, sf.description, sf.history, sf.pending_rotation)
 
 
 def hand_written(text: str) -> bool:
