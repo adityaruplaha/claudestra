@@ -114,6 +114,23 @@ def test_the_global_options_go_before_or_after_the_command(home: Home):
         assert r.exit_code != 0 and "has no JSON form" in r.output
 
 
+def test_a_usage_error_under_json_is_json(home: Home, as_him):
+    """An option, argument or value the command line rejects is refused as JSON under --json, wherever --json is,
+    and as typer's panel without it."""
+    import json
+
+    for args in (
+        ["--json", "open-items", "list", "--no-such-option"],
+        ["open-items", "list", "--no-such-option", "--json"],
+        ["--json", "session", "peek", A, "--lines", "many"],
+        ["--json", "no-such-command"],
+    ):
+        r = run(app, [*home.cli_args(), *args])
+        assert r.exit_code == 2 and json.loads(r.stderr)["error"].startswith("usage: "), args
+    r = run(app, [*home.cli_args(), "open-items", "list", "--no-such-option"])
+    assert r.exit_code == 2 and "No such option" in r.stderr and not r.stderr.startswith("{")
+
+
 def test_a_change_with_json_gives_its_record_and_nothing_else(home: Home, as_him, at_terminal):
     """Every change, with --json, ends with one record on standard output, one entry for each thing it acted on:
     its plan, whether it ran, and why it was refused. At a terminal it needs --yes, since its plan is not shown."""

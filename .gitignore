@@ -228,3 +228,6 @@ plugin/.claude-plugin/types/
 
 # Working copies for the staffers working on branches; each is its own worktree
 .worktrees/
+
+# Claude Code worktrees for subagents
+.claude/worktrees/

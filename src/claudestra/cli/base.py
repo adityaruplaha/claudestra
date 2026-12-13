@@ -5,12 +5,14 @@ those about claudestra itself, each registering itself on `app` or its group her
 from __future__ import annotations
 
 import importlib.metadata
+import sys
 from pathlib import Path
 from typing import Annotated
 
 import questionary
 import typer
 from rich.text import Text
+from typer._click.exceptions import UsageError  # typer bundles its own click, which it does not re-export
 from typer._completion_classes import completion_init
 from typer.core import TyperGroup
 
@@ -26,9 +28,33 @@ from .ui import fail, out
 completion_init()
 
 
+def _usage(e: UsageError, args: list[str] | None = None) -> Exception:
+    """A usage error as every refusal is given: under --json, as {"error": …} on standard error, exiting 2 as typer
+    does; otherwise typer's own panel."""
+    line = list(sys.argv[1:] if args is None else args)
+    line = line[: line.index("--")] if "--" in line else line
+    if not (ui.OPTIONS.json or "--json" in line):
+        return e
+    where = f"{e.ctx.command_path}: " if e.ctx else ""
+    return fail(f"usage: {where}{e.format_message()}", 2)
+
+
 class Group(TyperGroup):
-    """A command group whose commands each take the global options after their names too, and which refuses
-    --json for a command with no JSON form, rather than ignoring it."""
+    """A command group whose commands each take the global options after their names too, which refuses
+    --json for a command with no JSON form, rather than ignoring it, and which gives a usage error as JSON
+    under --json."""
+
+    def make_context(self, info_name, args, parent=None, **extra):
+        try:
+            return super().make_context(info_name, args, parent=parent, **extra)
+        except UsageError as e:
+            raise _usage(e, args) from None
+
+    def invoke(self, ctx: typer.Context):
+        try:
+            return super().invoke(ctx)
+        except UsageError as e:
+            raise _usage(e) from None
 
     def get_command(self, ctx: typer.Context, name: str):
         cmd = super().get_command(ctx, name)
