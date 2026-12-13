@@ -109,6 +109,7 @@ class PendingRotation(BaseModel):
     by: AsText = ""
     logged: AsText = ""
     session: AsText = ""
+    model: AsText = ""  # the model the new session runs on; none, claude's default
 
 
 class StaffFile(BaseModel):

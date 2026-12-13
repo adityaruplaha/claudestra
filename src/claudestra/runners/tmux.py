@@ -161,6 +161,7 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bo
 
     if launch.new:
         argv = [claude, "--session-id", launch.session, "--name", launch.name, "--remote-control", launch.name]
+        argv += ["--model", launch.model] if launch.model else []
         argv += [launch.prompt] if launch.prompt else []
     else:
         argv = [claude, "--resume", launch.session, "--remote-control", launch.name]

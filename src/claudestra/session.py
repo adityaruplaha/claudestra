@@ -271,11 +271,16 @@ class Staffer(Session):
         return Dismiss(self, socket)
 
     def rotate(
-        self, prompt: str | None = None, reason: str | None = None, recent_minutes: float = 10.0, cancel: bool = False
+        self,
+        prompt: str | None = None,
+        reason: str | None = None,
+        recent_minutes: float = 10.0,
+        cancel: bool = False,
+        model: str | None = None,
     ):
         from .actions.staff_rotate import Rotate
 
-        return Rotate(self, prompt, reason, recent_minutes, cancel)
+        return Rotate(self, prompt, reason, recent_minutes, cancel, model)
 
     def add_history(self, session_id: str, at: str | None = None, reason: str | None = None):
         from .actions.staff_history_add import StaffHistoryAdd

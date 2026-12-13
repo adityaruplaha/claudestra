@@ -210,6 +210,12 @@ def rotate(
         str | None, typer.Option("--reason", help="Why, for its history; asked for at a terminal if not given.")
     ] = None,
     cancel: Annotated[bool, typer.Option("--cancel", help="Drop the rotation pending for it.")] = False,
+    model: Annotated[
+        str | None,
+        typer.Option(
+            "--model", help="The model its new session runs on, as claude --model takes it; default: claude's."
+        ),
+    ] = None,
 ) -> Changes:
     """Log a rotation for a stopped staffer, which its next `session start`, `restart` or `autostart` carries out: a
     new session takes its place, keeping its name, description, folders, scope and autostart, and the old session,
@@ -218,7 +224,7 @@ def rotate(
     c: Ctx = ctx.obj
     c.act(["pid-files", "proc-start"])
     st = c.staffer(STAFFER.get(staffer))
-    action = st.rotate(prompt, None if cancel else REASON.get(reason), recent_minutes, cancel)
+    action = st.rotate(prompt, None if cancel else REASON.get(reason), recent_minutes, cancel, model)
     changes = Changes()
     changes.one(st.staff_file.name, action)
     return changes

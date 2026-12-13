@@ -330,6 +330,7 @@ export const TOOLS: Tool[] = [
         name: { type: 'string', description: 'Its staff name.' },
         description: { type: 'string', description: 'What it works on.' },
         prompt: { type: 'string', description: 'Its first prompt: the brief.' },
+        model: { type: 'string', description: "The model it runs on, as claude --model takes it; default: claude's." },
       },
       ['folder', 'name', 'description', 'prompt'],
     ),
@@ -341,6 +342,7 @@ export const TOOLS: Tool[] = [
       ...opt('--name', i.name),
       ...opt('--description', i.description),
       ...opt('--prompt', i.prompt),
+      ...opt('--model', i.model),
       ...positional(i.folder),
     ],
   },
@@ -404,7 +406,13 @@ export const TOOLS: Tool[] = [
       'work stands) and why, for its history; logging again replaces it, and `cancel` drops it. A running ' +
       'staffer is refused: stop it first.',
     inputSchema: object(
-      { staffer: STAFFER, prompt: { type: 'string' }, reason: { type: 'string' }, cancel: { type: 'boolean' } },
+      {
+        staffer: STAFFER,
+        prompt: { type: 'string' },
+        reason: { type: 'string' },
+        cancel: { type: 'boolean' },
+        model: { type: 'string', description: "The model its new session runs on; default: claude's." },
+      },
       ['staffer'],
     ),
     argv: i => [
@@ -413,6 +421,7 @@ export const TOOLS: Tool[] = [
       '--yes',
       ...opt('--prompt', i.prompt),
       ...opt('--reason', i.reason),
+      ...opt('--model', i.model),
       ...flag('--cancel', i.cancel),
       ...positional(i.staffer),
     ],

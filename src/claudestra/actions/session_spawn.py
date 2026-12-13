@@ -43,11 +43,13 @@ class Spawn(SessionAction):
         staff: bool = False,
         description: str | None = None,
         socket: str | None = None,
+        model: str | None = None,
     ):
         super().__init__(Session(str(uuid.uuid4())))
         self.folder = given_folder(folder)
         self.claude, self.socket = claude, socket
         self.prompt = (prompt or "").strip() or None
+        self.model = (model or "").strip() or None
         self.name = check_name(name) if name else None
         self.staff, self.description = staff, (description or "").strip()
         self.hire: Hire | None = None  # how it is hired, when it is spawned onto the staff
@@ -87,7 +89,14 @@ class Spawn(SessionAction):
 
     @property
     def launch(self) -> Launch:
-        return Launch(self.session.id, self.name or self.session.id[:8], self.folder, new=True, prompt=self.prompt)
+        return Launch(
+            self.session.id,
+            self.name or self.session.id[:8],
+            self.folder,
+            new=True,
+            prompt=self.prompt,
+            model=self.model,
+        )
 
     def describe(self) -> list[str]:
         from ..runners import tmux as runner

@@ -257,10 +257,20 @@ class Context:
 
         return InstallGuard()
 
-    def spawn(self, folder, claude: str, prompt=None, name=None, staff: bool = False, description=None, socket=None):
+    def spawn(
+        self,
+        folder,
+        claude: str,
+        prompt=None,
+        name=None,
+        staff: bool = False,
+        description=None,
+        socket=None,
+        model=None,
+    ):
         from .actions.session_spawn import Spawn
 
-        return Spawn(folder, claude, prompt, name, staff, description, socket)
+        return Spawn(folder, claude, prompt, name, staff, description, socket, model)
 
     def install_completion(self, shell=None):
         from .actions.install_completion import InstallCompletion

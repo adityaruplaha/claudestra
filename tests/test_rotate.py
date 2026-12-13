@@ -275,3 +275,16 @@ def test_a_session_claudestra_stopped_after_its_last_write_is_not_held_back_as_r
     Context.current().refresh()
     with pytest.raises(Refused, match="min ago"):
         staffer(A).rotate(reason="r").perform()
+
+
+def test_a_rotation_may_begin_its_new_session_on_another_model(home: Home, server):
+    """The model is logged with the rotation and given to the new session; a resumed one keeps its own."""
+    socket, tmp, claude = server
+    aged(home.transcript(A, home.folder("w")))
+    home.staff_file(A, "s", {HERE: "~/w"})
+    home.acting(HUMAN)
+    plans: list[list[str]] = []
+    staffer(A).rotate(reason="r", model="claude-fable-5-2").perform(lambda plan: plans.append(plan) or True)
+    assert pending(A)["model"] == "claude-fable-5-2" and plans[0][0].endswith(", on claude-fable-5-2")
+    Session(A).start(claude, socket).perform()
+    assert argv(tmp)[6:8] == ["--model", "claude-fable-5-2"]

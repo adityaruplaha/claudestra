@@ -474,6 +474,9 @@ def spawn(
     name: Annotated[str | None, typer.Option("--name", help="Its name, shown and used to reach it.")] = None,
     staff: Annotated[bool, typer.Option("--staff", help="Hire it into the folder, as a specialist.")] = False,
     description: Annotated[str | None, typer.Option("--description", help="What it works on, with --staff.")] = None,
+    model: Annotated[
+        str | None, typer.Option("--model", help="The model it runs on, as claude --model takes it; default: claude's.")
+    ] = None,
     claude: ClaudePath = None,
     socket: Socket = None,
 ) -> Changes:
@@ -481,7 +484,9 @@ def spawn(
     c: Ctx = ctx.obj
     caller = c.act(["pid-files", "proc-start", "remote-control"])
     folder = SPAWN_IN.get(folder)
-    action = c.spawn(folder, claude_to_run(caller.kind, claude, socket), prompt, name, staff, description, socket)
+    action = c.spawn(
+        folder, claude_to_run(caller.kind, claude, socket), prompt, name, staff, description, socket, model
+    )
     changes = Changes()
     changes.one(name or str(folder), action, show=new_session_line)
     return changes

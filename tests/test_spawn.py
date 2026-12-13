@@ -47,6 +47,14 @@ def test_it_begins_a_session_under_a_chosen_id_with_its_name_and_prompt(home: Ho
     assert not list((home.config / "staff.d").iterdir())
 
 
+def test_it_begins_on_the_model_given(home: Home, server):
+    socket, tmp, claude = server
+    home.acting(HUMAN)
+    s = Spawn(home.folder("w"), claude, "look", "helper", socket=socket, model="claude-fable-5-2")
+    assert "started" in s.perform()
+    assert argv(tmp)[6:] == ["--model", "claude-fable-5-2", "look"]
+
+
 def test_staff_hires_it_first_by_hirings_rules_and_needs_a_name_a_description_and_a_brief(home: Home, server):
     socket, tmp, claude = server
     home.acting(HUMAN)

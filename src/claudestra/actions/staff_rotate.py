@@ -72,8 +72,10 @@ class Rotate(SessionAction):
         reason: str | None = None,
         recent_minutes: float = 10.0,
         cancel: bool = False,
+        model: str | None = None,
     ):
         super().__init__(staffer)
+        self.model = (model or "").strip() or None
         self.reason = (reason or "").strip() or None
         self.brief = (prompt or "").strip() or None
         self.recent_minutes, self.cancel = recent_minutes, cancel
@@ -135,7 +137,7 @@ class Rotate(SessionAction):
         )
         out = [
             f"log a rotation for {sf.name!r}, carried out at its next start: {old}, "
-            f"a new session {self.new} begun with the brief"
+            f"a new session {self.new} begun with the brief" + (f", on {self.model}" if self.model else "")
         ]
         if pending:
             out.append(f"it replaces the rotation pending{since}")
@@ -153,6 +155,7 @@ class Rotate(SessionAction):
                 "by": self.subject.describe(),
                 "logged": portable.now_local(),
                 "session": self.new,
+                **({"model": self.model} if self.model else {}),
             }
         )
         self.replaced = staff_ops.set_pending_rotation(self.file, entry)
@@ -224,7 +227,9 @@ class Rotation:
     @property
     def launch(self) -> Launch:
         sf = self.staffer.staff_file
-        return Launch(self.new, sf.name, sf.folder, new=True, prompt=self.prompt)
+        return Launch(
+            self.new, sf.name, sf.folder, new=True, prompt=self.prompt, model=self.pending.get("model") or None
+        )
 
     def describe(self) -> list[str]:
         from ..runners import tmux as runner
