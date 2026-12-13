@@ -4,19 +4,21 @@ through these models and turn what they hold into what the rest of claudestra us
 
 A file is read entry by entry: `read` validates the whole, and where an entry fails, reports it, drops that entry
 and validates the rest again, so one bad entry never costs the others. What a failure says is claudestra's own
-wording for that part of the file, with pydantic's message only where no wording is given.
+wording for that part of the file, followed by the field that failed and pydantic's reason; where no wording is
+given, pydantic's message alone.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
-SessionId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")]
-Scope = Literal["device", "folder"]
-Tag = Literal["machine-bound", "folder-bound", "no-trash", "no-purge"]
+from .claude_fs import UUID
+from .vocabulary import Scope, Tag
+
+SessionId = Annotated[str, StringConstraints(pattern=UUID.pattern)]
 Tags = Annotated[list[Tag], Field(min_length=1)]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -65,7 +67,7 @@ class Machine(_Strict):
 
 
 class Trust(_Strict):
-    """trust.yaml in its current layout; an older one is brought to it first (ops/migrate.py)."""
+    """trust.yaml in its current layout; an older one is brought to it first (layouts.py)."""
 
     version: int
     sessions: dict[SessionId, Session] = {}
@@ -152,8 +154,9 @@ def read[M: BaseModel](
 ) -> M | None:
     """`raw` as `model`. Each failure is reported in `errors` as `where: <entry>: <what>`, where `entry(loc)` is the
     part of the location that names the entry and `what` is the wording for its part of the file (in which
-    `{given}` is what the file gives), or for a check the model makes itself, its own words. The entry a failure belongs to is dropped (`drop`) and the rest read
-    again; a failure that cannot be isolated fails the whole file, which then reads as None."""
+    `{given}` is what the file gives) followed by the field that failed and pydantic's reason for it, or, for a
+    check the model makes itself, its own words. The entry a failure belongs to is dropped (`drop`) and the rest
+    read again; a failure that cannot be isolated fails the whole file, which then reads as None."""
     raw = dict(raw)
     while True:
         try:
@@ -162,14 +165,17 @@ def read[M: BaseModel](
             isolated = True
             for err in e.errors():
                 loc = tuple(err["loc"])
-                what = (
-                    str(err["ctx"]["error"])
-                    if err["type"] == "value_error"
-                    else unknown
-                    if err["type"] == "extra_forbidden" and len(loc) == 1
-                    else wording.get(str(loc[0]) if loc else "", err["msg"]).format(given=err.get("input"))
-                )
-                line = ": ".join([where, *map(str, entry(loc)), what])
+                named = entry(loc)
+                if err["type"] == "value_error":
+                    what = str(err["ctx"]["error"])
+                elif err["type"] == "extra_forbidden" and len(loc) == 1:
+                    what = unknown
+                elif (own := wording.get(str(loc[0]) if loc else "")) is None:
+                    what = err["msg"]
+                else:
+                    field = ".".join(map(str, loc[max(1, len(named)) :]))
+                    what = f"{own.format(given=err.get('input'))} ({field + ': ' if field else ''}{err['msg']})"
+                line = ": ".join([where, *map(str, named), what])
                 if line not in errors:
                     errors.append(line)
                 isolated = drop(raw, loc) and isolated

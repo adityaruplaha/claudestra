@@ -15,15 +15,16 @@ The records turn runs claudestra inside the staffer, so a stop that gives one ta
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import compact as compact_ops
 from ..ops import preferences as prefs
 from ..ops.common import log, refuse_if_recent
+from ..vocabulary import Relation
 from .base import SessionAction, Workflow, tmux
-from .permissions import D_MANAGER, D_UNMANAGED, MANAGER, USER, Relations
+from .permissions import Relations
 from .session_wait import Wait
 
-WHO = Relations(frozenset({USER, MANAGER, D_MANAGER, D_UNMANAGED}))
+WHO = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_MANAGER, Relation.D_UNMANAGED}))
 ANSWER_WAIT = 30.0  # seconds for the plugin to take up the request
 SETTLE_WAIT = 30.0  # seconds for its status to read idle once the turn has ended
 
@@ -34,6 +35,7 @@ class RecordsTurn(SessionAction):
 
     verb = "session stop"
     who = WHO
+    needs = ["pid-files", "proc-start"]  # it finds the session's running process
 
     def __init__(self, session, timeout: float):
         super().__init__(session)
@@ -143,7 +145,7 @@ class Stop(SessionAction):
     def unrecorded(self) -> str:
         return (
             f"claudestra's plugin in {self.label!r} is missing or older than "
-            f"{'.'.join(map(str, compact_ops.RECORDS_ALONE))}, so its records are not brought up to date first"
+            f"{compact_ops.RECORDS_ALONE}, so its records are not brought up to date first"
         )
 
     def authorize(self) -> None:

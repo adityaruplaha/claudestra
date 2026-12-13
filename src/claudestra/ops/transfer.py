@@ -20,10 +20,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import portable
-from ..caller import Caller, Refused
+from ..caller import Caller
 from ..claude_fs import KEYED_STORES, UUID, ClaudeFS
-from ..model import SessionRecord
-from ..trust import LEAVES_MACHINE, MachineConf, Trust, expand, machine_problem, set_staff_folder
+from ..errors import Refused
+from ..model import SessionRecord, stores
+from ..trust import MachineConf, Trust, expand, machine_problem, set_staff_folder
 from . import memory as memory_ops
 from . import rewrite
 from . import trash as trash_ops
@@ -33,11 +34,10 @@ from .common import (
     refuse_if_running,
     refuse_link_conflicts,
     remove_tree,
-    stores,
 )
 
 PACKAGE_DIR = Path(__file__).resolve().parent.parent
-STAGING = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / portable.STATE / "staging"
+STAGING = portable.xdg("XDG_CACHE_HOME", Path.home(), ".cache") / portable.STATE / "staging"
 
 
 def helper_script() -> str:
@@ -224,7 +224,7 @@ def send(
     src = src_folder or s.folder
     if src is None or fs.filed_slug(src) != s.homes[0]:
         raise Refused(f"the folder {s.homes[0]} stands for is not known; give it with --from")
-    if bound := sorted(trust.tags(src, s.homes[0], s.session_id) & LEAVES_MACHINE):
+    if bound := sorted(t for t in trust.tags(src, s.homes[0], s.session_id) if t.leaves_machine):
         raise Refused(f"{s.session_id} is tagged {bound[0]} on {host}, so it stays there (docs/architecture.md §6.3)")
     dest_raw = dest_folder or (
         next((v for h, v in s.staff_file.folders.items() if h.lower() == t.hostname.lower()), None)
@@ -388,7 +388,8 @@ def fetch(
         raise Refused(f"{sid} has {len(homes)} transcripts on {t.hostname}")
     if not src or probe["filed"].get(src) != homes[0]:
         raise Refused(f"the folder {homes[0]} stands for on {t.hostname} is not known; give it with --from")
-    if bound := sorted(trust.tags(Path(src), homes[0], sid, trust.protected_for(t.hostname, t.home)) & LEAVES_MACHINE):
+    tags = trust.tags(Path(src), homes[0], sid, trust.protected_for(t.hostname, t.home))
+    if bound := sorted(tag for tag in tags if tag.leaves_machine):
         raise Refused(f"{sid} is tagged {bound[0]} on {t.hostname}, so it stays there (docs/architecture.md §6.3)")
     dest = dest_folder or (expand(folder_for[host.lower()], fs.home) if host.lower() in folder_for else None)
     if dest is None or not dest.is_dir():

@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import open_items as items_ops
 from ..ops.common import log
+from ..vocabulary import ItemState, Relation
 from .base import SessionAction
-from .permissions import SELF, USER, Relations
+from .permissions import Relations
 
 
 class OpenItemAdd(SessionAction):
     """On the manager that holds the item (a claudestra.session.Session)."""
 
     verb = "open-items add"
-    who = Relations(frozenset({USER, SELF}))
+    who = Relations(frozenset({Relation.USER, Relation.SELF}))
     needs: list[str] = []
     reversible = True
 
@@ -31,9 +32,9 @@ class OpenItemAdd(SessionAction):
         title = (f.get("title") or "").strip()
         if not title:
             raise Refused("an open item needs a title")
-        state = f.get("state") or "open"
-        if state not in items_ops.STATES:
-            raise Refused(f"state is one of {', '.join(items_ops.STATES)}")
+        state = f.get("state") or ItemState.OPEN
+        if state not in ItemState:
+            raise Refused(f"state is one of {', '.join(ItemState)}")
         held = f.get("held_by")
         if held:
             sf = c.trust.named(held) or c.trust.staffer_now(held)

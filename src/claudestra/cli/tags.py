@@ -14,17 +14,18 @@ import typer
 
 from ..actions.tags import Tags
 from ..context import Context
-from ..trust import TAGS, tilde
+from ..trust import tilde
+from ..vocabulary import Tag
 from . import listing, select
 from .base import app
 from .output import Changes, Shown
 from .ui import OPTIONS, interactive
 
 TARGETS = select.Taggable(many=True)
-TICK = select.OneOf(TAGS, "a tag", "Its tags:", many=True)
+TICK = select.OneOf({t.value: t.meaning for t in Tag}, "a tag", "Its tags:", many=True)
 TagList = Annotated[
     str | None,
-    typer.Option(help=f"Tags, comma-separated: {', '.join(TAGS)}.", show_default=False),
+    typer.Option(help=f"Tags, comma-separated: {', '.join(Tag)}.", show_default=False),
 ]
 
 

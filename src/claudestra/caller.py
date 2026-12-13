@@ -12,18 +12,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .claude_fs import ClaudeFS, PidFile
+from .errors import Refused
+from .portable import UNIT
 from .proctree import claude_chain
-from .runners import UNIT
 from .trust import Trust
-
-
-class Refused(Exception):
-    """An action this caller may not take, or that would be unsafe."""
-
-
-class Unchanged(Refused):
-    """A change that is in place already, so there is nothing to do: reported as such, not as a failure. A
-    refusal still, so that whatever catches refusals stops before it acts."""
+from .vocabulary import Kind
 
 
 def login_invocation() -> str | None:
@@ -51,9 +44,15 @@ def in_login_unit(proc: Path = Path("/proc")) -> bool:
     return any(line.rstrip().endswith(f"/{UNIT}") for line in lines)
 
 
+# What Claude Code sets in the environment of everything a session runs (docs/architecture.md §3). A variable that
+# only starts with CLAUDE proves nothing: the user's own shell may set CLAUDE_CONFIG_DIR, or claudestra's
+# CLAUDESTRA_CONFIG.
+SESSION_ENV = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID")
+
+
 @dataclass
 class Caller:
-    kind: str  # "human", "device", "folder", "unscoped" (a session with no scope), or "login" (claudestra's login unit)
+    kind: Kind
     session: str | None = None
     name: str | None = None
     pid: int | None = None
@@ -61,11 +60,11 @@ class Caller:
     note: str = ""  # why a folder-scope caller has no folder
 
     def describe(self) -> str:
-        if self.kind == "human":
+        if self.kind == Kind.HUMAN:
             return "the user, at a terminal"
-        if self.kind == "login":
+        if self.kind == Kind.LOGIN:
             return f"claudestra's login unit ({UNIT})"
-        if self.kind == "unscoped":
+        if self.kind == Kind.UNSCOPED:
             return f"session {self.name!r} ({self.session}, pid {self.pid}, no scope)"
         return f"{self.kind}-scope {self.name!r} ({self.session}, pid {self.pid})"
 
@@ -116,7 +115,6 @@ def identify(
     host: str,
     trust: Trust,
     start_pid: int | None = None,
-    claude_env: bool | None = None,
     tty: bool | None = None,
 ) -> Caller:
     """The caller, from the Claude processes in its process chain (proctree.py).
@@ -135,21 +133,19 @@ def identify(
                 f"called from a Claude process (pid {nearest.proc.pid}, {nearest.proc.exe or nearest.proc.comm}) with no session file; claudestra cannot tell which session it is"
             )
         sid = pf.session_id
-        kind = trust.scope(sid) or "unscoped"
+        kind = Kind.of_scope(trust.scope(sid))
         name = pf.get("name")
         caller = Caller(kind, sid, name if isinstance(name, str) else None, pf.pid)
-        if kind == "folder":
+        if kind == Kind.FOLDER:
             caller.folder, caller.note = validated_folder(fs, host, trust, pf)
         return caller
-    if claude_env is None:
-        claude_env = any(k.startswith("CLAUDE") for k in os.environ)
-    if claude_env:
+    if any(name in os.environ for name in SESSION_ENV):
         raise Refused("called with a Claude session's environment but no Claude process above it in the process tree")
     # claudestra's login unit: only the current invocation of that very unit, which may only start this
     # machine's managers.
     inv = os.environ.get("INVOCATION_ID")
     if inv and in_login_unit(fs.proc) and inv == login_invocation():
-        return Caller("login")
+        return Caller(Kind.LOGIN)
     if not (sys.stdin.isatty() if tty is None else tty):
         raise Refused("not called from a terminal or from a known Claude session")
-    return Caller("human")
+    return Caller(Kind.HUMAN)

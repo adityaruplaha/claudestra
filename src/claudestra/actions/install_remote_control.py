@@ -7,13 +7,14 @@ lets every session on the machine be reached and driven through the user's accou
 from __future__ import annotations
 
 from ..ops import remote_control
+from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
 
 
 class EnableRemoteControl(Action):
     verb = "install remote-control"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
 
     def describe(self) -> list[str]:

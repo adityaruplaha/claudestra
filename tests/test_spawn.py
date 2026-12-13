@@ -11,7 +11,8 @@ import pytest
 import yaml
 
 from claudestra.actions.session_spawn import Spawn
-from claudestra.caller import Caller, Refused
+from claudestra.caller import Caller
+from claudestra.errors import Refused
 from claudestra.runners import tmux as runner
 
 from conftest import HERE, HUMAN, A, Home

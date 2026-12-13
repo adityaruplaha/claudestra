@@ -18,14 +18,13 @@ from pathlib import Path
 
 import yaml
 
-from ..caller import Refused
+from .. import layouts
 from ..claude_fs import UUID
+from ..errors import Refused
 from ..portable import atomic_write_text
 from ..trust import StaffFile, Trust
-from . import migrate
 
 DIR = "open-items.d"
-STATES = ("open", "waiting", "blocked")
 WAITS = ("user", "upstream")  # or a staffer, by session ID
 FIELDS = ("id", "title", "description", "state", "waiting_on", "held_by", "where")
 HEADER = "# Written by `claudestra open-items`; change it with that command.\n"
@@ -58,7 +57,7 @@ def read(config: Path, sid: str) -> list[dict]:
         return []
     raw = yaml.safe_load(p.read_text()) or {}
     if isinstance(raw, dict):
-        raw, _ = migrate.OPEN_ITEMS.upgrade(raw, str(p))  # a newer layout is refused, naming the update
+        raw, _ = layouts.OPEN_ITEMS.upgrade(raw, str(p))  # a newer layout is refused, naming the update
     items = raw.get("items") if isinstance(raw, dict) else None
     if not isinstance(items, list) or not all(isinstance(i, dict) and isinstance(i.get("id"), str) for i in items):
         raise Refused(f"{p} is not a list of items under `items`; fix it by hand first")

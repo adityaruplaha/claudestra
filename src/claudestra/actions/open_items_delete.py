@@ -3,20 +3,21 @@ manager's, or the user's; claudestra's log keeps what was removed."""
 
 from __future__ import annotations
 
-from ..caller import Refused
 from ..context import Context
+from ..errors import Refused
 from ..ops import open_items as items_ops
 from ..ops.common import log
 from ..session import Session
+from ..vocabulary import Relation
 from .base import SessionAction
-from .permissions import SELF, USER, Relations
+from .permissions import Relations
 
 
 class OpenItemDelete(SessionAction):
     """On the manager that holds the item, found from the item's ULID."""
 
     verb = "open-items delete"
-    who = Relations(frozenset({USER, SELF}))
+    who = Relations(frozenset({Relation.USER, Relation.SELF}))
     needs: list[str] = []
     reversible = True
 

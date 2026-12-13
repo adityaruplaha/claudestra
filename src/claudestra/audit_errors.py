@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import ClassVar
 
+from .errors import Refused
+
 
 @dataclass
 class AuditError:
@@ -87,7 +89,6 @@ class NameMismatch(AuditError):
     report = "names"
 
     def fix(self):
-        from .caller import Refused
         from .context import Context
 
         try:

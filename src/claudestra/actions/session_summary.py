@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import summary as summary_ops
 from .base import ReadOnlyAction
 from .permissions import require_may_read

@@ -10,8 +10,8 @@ import yaml
 
 from claudestra.actions.machine import ChangeMachine
 from claudestra.actions.staff_autostart import StaffAutostart
-from claudestra.caller import Refused
 from claudestra.context import Context
+from claudestra.errors import Refused
 from claudestra.ops import staff as staff_ops
 
 from conftest import HERE, HUMAN, A, B, Home

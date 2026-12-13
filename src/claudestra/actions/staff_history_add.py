@@ -8,19 +8,22 @@ from __future__ import annotations
 import datetime as _dt
 
 from .. import portable
-from ..caller import Refused
 from ..claude_fs import UUID
+from ..errors import Refused
 from ..ops import staff as staff_ops
 from ..ops.common import log
+from ..vocabulary import Relation
 from .base import SessionAction
-from .permissions import D_UNMANAGED, MANAGER, SELF, USER, Relations
+from .permissions import Relations
 
 
 class StaffHistoryAdd(SessionAction):
     """On a staffer (claudestra.session.Staffer), whose staff file it changes."""
 
     verb = "staff history add"
-    who = Relations(frozenset({USER, SELF, MANAGER, D_UNMANAGED}))  # as for describe
+    who = Relations(
+        frozenset({Relation.USER, Relation.SELF, Relation.MANAGER, Relation.D_UNMANAGED})
+    )  # as for describe
     needs: list[str] = []
     reversible = True
 

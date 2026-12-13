@@ -149,11 +149,12 @@ def test_checks_on_fixture(home: Home):
     home.transcript(A, w)
     home.transcript(B, w, [{"type": "user", "uuid": "x", "sessionId": A}, {"type": "brand-new"}])
     fs = ClaudeFS(home.home, proc=home.home / "no-proc")
-    by = {r.name: r for r in checks.run(fs, ["pid-files", "transcript-ids", "record-types"], deep=True)}
+    _, t, m = home.setup()
+    by = {r.name: r for r in checks.run(fs, t, m.machine, ["pid-files", "transcript-ids", "record-types"], deep=True)}
     assert by["pid-files"].status == checks.NA
     assert by["transcript-ids"].status == checks.FAIL
     assert by["record-types"].status == checks.WARN and "brand-new" in by["record-types"].detail
-    assert checks.require(fs, []) == []  # a command that needs no check runs none
+    assert checks.require(fs, t, m.machine, []) == []  # a command that needs no check runs none
 
 
 def test_subagents_forked_resumed_and_linked(home: Home):
@@ -170,12 +171,30 @@ def test_subagents_forked_resumed_and_linked(home: Home):
     linked = tb.parent / B / "subagents"
     linked.mkdir(parents=True)
     (linked / "staffer-x.jsonl").symlink_to(real / "staffer-x.jsonl")
-    fs, _, m = home.setup()
-    assert checks.run(fs, ["subagents", "record-types"], deep=True)[0].status == checks.PASS
+    fs, t, m = home.setup()
+    assert checks.run(fs, t, m.machine, ["subagents", "record-types"], deep=True)[0].status == checks.PASS
     sub = audit.subagents(fs, m)
     assert [f.subject for f in sub] == [f"{A}/subagents/staffer-x.jsonl"] and "through a symlink" in sub[0].detail
     assert [f.subject for f in audit.links(fs, m)] == [f"projects/{tb.parent.name}/{B}/subagents/staffer-x.jsonl"]
     (real / "staffer-x.jsonl").unlink()  # a dangling link is reported, never a crash
-    fs, _, m = home.setup()
+    fs, t, m = home.setup()
     assert "DANGLING" in audit.links(fs, m)[0].detail
-    assert checks.run(fs, ["subagents"], deep=True)[0].status == checks.PASS
+    assert checks.run(fs, t, m.machine, ["subagents"], deep=True)[0].status == checks.PASS
+
+
+def test_a_bad_entry_says_which_field_and_why_and_costs_no_other(home: Home):
+    """What `config check` reports for an entry names the field that failed and the reason, after the wording for
+    its section; the entries beside it are still read."""
+    home.trust(
+        f"machines:\n  {HOST}:\n    home: /h\n    machine_id: m\n    ssh: [not, an, address]\n"
+        f"  other:\n    home: /o\n    machine_id: o\n"
+        f"sessions:\n  {A}:\n    scope: everything\n  not-a-session-id:\n    scope: folder\n"
+    )
+    home.staff_file(A, "one", {HOST: "~/w"})
+    _, t, _ = home.setup()
+    [machine] = [e for e in t.errors if e.startswith(f"trust.yaml: machines: {HOST}: ")]
+    assert "must have home and machine_id" in machine and "(ssh: Input should be a valid string)" in machine
+    [scope] = [e for e in t.errors if e.startswith(f"trust.yaml: sessions: {A}: ")]
+    assert "(scope: Input should be 'device' or 'folder')" in scope
+    assert any(e.startswith("trust.yaml: sessions: not-a-session-id: must be a session ID") for e in t.errors)
+    assert list(t.machines) == ["other"] and not t.scopes

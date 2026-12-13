@@ -11,7 +11,9 @@ import pytest
 
 from claudestra import caller as caller_mod
 from claudestra import portable
-from claudestra.caller import Refused, identify
+from claudestra.caller import SESSION_ENV, identify
+from claudestra.errors import Refused
+from claudestra.ops import compact as compact_ops
 from claudestra.ops import move as move_ops
 from claudestra.ops import rewrite, transfer
 from claudestra.ops import trash as trash_ops
@@ -22,7 +24,7 @@ from conftest import HOST, HUMAN, A, B, C, Home, aged, far_side
 # --- the process chain and the login caller ---------------------------------------------------------
 
 
-def test_identify_from_the_process_chain(home: Home):
+def test_identify_from_the_process_chain(home: Home, outside_a_session):
     home.fake_proc(
         [
             (30, 20, "zsh", "/usr/bin/zsh"),
@@ -38,32 +40,57 @@ def test_identify_from_the_process_chain(home: Home):
     home.trust(f"sessions:\n  {A}:\n    scope: device\n")
     home.staff_file(A, "mgr", {HOST: "~/x"})
     fs, t, _ = home.setup()
-    c = identify(fs, HOST, t, start_pid=30, claude_env=False, tty=False)
+    c = identify(fs, HOST, t, start_pid=30, tty=False)
     assert (c.kind, c.session, c.pid) == ("device", A, 20)
     (home.config / "staff.d" / f"{A}.yaml").rename(home.config / "staff.d" / "x")  # dismissed: its scope waits
     (home.config / "staff-dismissed.d").mkdir()
     (home.config / "staff.d" / "x").rename(home.config / "staff-dismissed.d" / f"{A}.yaml")
     fs, t, _ = home.setup()
-    assert not t.errors and identify(fs, HOST, t, start_pid=30, claude_env=False, tty=False).kind == "unscoped"
+    assert not t.errors and identify(fs, HOST, t, start_pid=30, tty=False).kind == "unscoped"
     (home.config / "staff-dismissed.d" / f"{A}.yaml").unlink()  # neither on the staff nor dismissed: an error
     fs, t, _ = home.setup()
     assert any("no staff file; hire it, or revoke the scope" in e for e in t.errors)
     (sess / "20.json").unlink()  # a Claude process with no session file is refused, not guessed at
     with pytest.raises(Refused, match="no session file"):
-        identify(fs, HOST, t, start_pid=30, claude_env=False, tty=True)
+        identify(fs, HOST, t, start_pid=30, tty=True)
 
 
-def test_no_claude_and_no_terminal_is_refused(home: Home):
+def test_no_claude_and_no_terminal_is_refused(home: Home, outside_a_session):
     home.fake_proc([(30, 1, "bash", "/usr/bin/bash")])
     fs, t, _ = home.setup()
     with pytest.raises(Refused, match="terminal"):
-        identify(fs, HOST, t, start_pid=30, claude_env=False, tty=False)
+        identify(fs, HOST, t, start_pid=30, tty=False)
+    assert identify(fs, HOST, t, start_pid=30, tty=True).kind == "human"
+
+
+@pytest.mark.parametrize("name", SESSION_ENV)
+def test_a_claude_sessions_environment_without_its_process_is_refused(
+    home: Home, outside_a_session, monkeypatch: pytest.MonkeyPatch, name: str
+):
+    """Each variable Claude Code gives a session's children marks a caller that came from one, so with no Claude
+    process above it the user's terminal is not believed."""
+    home.fake_proc([(30, 1, "bash", "/usr/bin/bash")])
+    fs, t, _ = home.setup()
+    monkeypatch.setenv(name, "1")
     with pytest.raises(Refused, match="environment"):
-        identify(fs, HOST, t, start_pid=30, claude_env=True, tty=True)
-    assert identify(fs, HOST, t, start_pid=30, claude_env=False, tty=True).kind == "human"
+        identify(fs, HOST, t, start_pid=30, tty=True)
 
 
-def test_login_caller_needs_the_units_invocation_and_cgroup(home: Home, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("name", ["CLAUDESTRA_CONFIG", "CLAUDE_CONFIG_DIR", "CLAUDE_ANYTHING_ELSE"])
+def test_the_user_is_the_user_whatever_else_their_shell_exports(
+    home: Home, outside_a_session, monkeypatch: pytest.MonkeyPatch, name: str
+):
+    """A variable of the user's own that merely starts with CLAUDE, claudestra's own config override among them,
+    is not a session's environment."""
+    home.fake_proc([(30, 1, "bash", "/usr/bin/bash")])
+    fs, t, _ = home.setup()
+    monkeypatch.setenv(name, str(home.config))
+    assert identify(fs, HOST, t, start_pid=30, tty=True).kind == "human"
+
+
+def test_login_caller_needs_the_units_invocation_and_cgroup(
+    home: Home, outside_a_session, monkeypatch: pytest.MonkeyPatch
+):
     home.fake_proc([(30, 1, "systemd", "/usr/lib/systemd/systemd")])
     (home.home / "proc" / "self").mkdir()
     cgroup = home.home / "proc" / "self" / "cgroup"
@@ -72,9 +99,9 @@ def test_login_caller_needs_the_units_invocation_and_cgroup(home: Home, monkeypa
     fs, t, _ = home.setup()
     cgroup.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-u7.service\n")
     with pytest.raises(Refused, match="terminal"):  # systemd-run with the unit's ID: another cgroup
-        identify(fs, HOST, t, start_pid=30, claude_env=False, tty=False)
+        identify(fs, HOST, t, start_pid=30, tty=False)
     cgroup.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/claudestra-autostart.service\n")
-    assert identify(fs, HOST, t, start_pid=30, claude_env=False, tty=False).kind == "login"
+    assert identify(fs, HOST, t, start_pid=30, tty=False).kind == "login"
 
 
 def test_move_carries_every_store_and_rewrites_cwd(home: Home):
@@ -456,3 +483,35 @@ def test_stale_compaction_files_are_pruned(home, tmp_path):
     gone = compact_ops.prune(proc)
     assert sorted(f.name for f in gone) == ["b.answer.json", "b.plugin.json"]
     assert sorted(f.name for f in folder.iterdir()) == ["a.answer.json", "a.plugin.json"]
+
+
+# --- small things every operation leans on -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("version, alone", [("0.5.1", False), ("0.5.2", True), ("0.7.0rc1", True), ("nonsense", False)])
+def test_the_records_turn_alone_is_for_a_plugin_new_enough_whatever_its_version_looks_like(version: str, alone: bool):
+    folder = compact_ops.requests()
+    folder.mkdir(parents=True)
+    (folder / f"{A}.plugin.json").write_text(json.dumps({"pid": 7, "version": version}))
+    assert compact_ops.records_alone(A, 7) is alone
+
+
+@pytest.mark.parametrize("variable", ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"])
+def test_an_empty_xdg_variable_is_read_as_unset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variable: str):
+    monkeypatch.setenv(variable, "")
+    assert portable.xdg(variable, tmp_path, ".default") == tmp_path / ".default"
+    monkeypatch.setenv(variable, str(tmp_path / "set"))
+    assert portable.xdg(variable, tmp_path, ".default") == tmp_path / "set"
+
+
+def test_a_file_is_written_whole_where_it_really_is(tmp_path: Path):
+    """A write replaces the file a link points to, keeps its mode, and leaves nothing beside it."""
+    real = tmp_path / "kept" / "file"
+    real.parent.mkdir()
+    real.write_text("old")
+    real.chmod(0o600)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    portable.atomic_write_text(link, "new")
+    assert link.is_symlink() and real.read_text() == "new" and real.stat().st_mode & 0o777 == 0o600
+    assert [p.name for p in real.parent.iterdir()] == ["file"]

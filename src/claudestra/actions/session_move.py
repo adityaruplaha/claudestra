@@ -5,16 +5,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import memory as memory_ops
 from ..ops import move as move_ops
+from ..vocabulary import Relation
 from .base import FS_CHECKS, SessionAction
-from .permissions import D_MANAGER, USER, Relations
+from .permissions import Relations
 
 
 class Move(SessionAction):
     verb = "session move"
-    who = Relations(frozenset({USER, D_MANAGER}))
+    who = Relations(frozenset({Relation.USER, Relation.D_MANAGER}))
     reversible = True
     needs = [*FS_CHECKS, "jobs"]  # it rewrites a background job's state as well
 

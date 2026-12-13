@@ -7,13 +7,25 @@ sent or overwritten; a dimmed suggestion does not count, since typing replaces i
 from __future__ import annotations
 
 from ..ops.common import log
+from ..vocabulary import Relation
 from .base import SessionAction, tmux
-from .permissions import D_DEVICE, D_MANAGED, D_MANAGER, D_UNMANAGED, MANAGER, USER, Relations
+from .permissions import Relations
 
 
 class Type(SessionAction):
     verb = "session type"
-    who = Relations(frozenset({USER, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE}))
+    who = Relations(
+        frozenset(
+            {
+                Relation.USER,
+                Relation.MANAGER,
+                Relation.D_MANAGER,
+                Relation.D_UNMANAGED,
+                Relation.D_MANAGED,
+                Relation.D_DEVICE,
+            }
+        )
+    )
     needs = ["pid-files", "proc-start"]
 
     def __init__(self, session, text: str, socket: str | None = None):

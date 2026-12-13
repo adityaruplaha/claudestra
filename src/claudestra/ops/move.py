@@ -14,11 +14,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import portable
-from ..caller import Caller, Refused, Unchanged
+from ..caller import Caller
 from ..claude_fs import ClaudeFS
+from ..errors import Refused, Unchanged
 from ..model import SessionRecord
 from ..portable import atomic_write_text
 from ..trust import StaffFile, Trust, set_staff_folder, tilde
+from ..vocabulary import Tag
 from . import rewrite
 from .common import (
     Journal,
@@ -76,7 +78,7 @@ def plan(
         raise Refused(f"{dest} does not exist")
     if outside := [
         p
-        for p in trust.tagged_folders("folder-bound", src_folder, s.homes[0], s.session_id)
+        for p in trust.tagged_folders(Tag.FOLDER_BOUND, src_folder, s.homes[0], s.session_id)
         if not dest.is_relative_to(p)
     ]:
         raise Refused(

@@ -16,23 +16,15 @@ from pathlib import Path
 
 import yaml
 
-from . import schema
+from . import layouts, schema
 from .claude_fs import UUID
-from .ops import migrate
-from .portable import atomic_write_text, slug
+from .errors import Refused
+from .portable import atomic_write_text, slug, xdg
+from .vocabulary import Scope, Tag
 
-SCOPES = ("device", "folder")
-# trust.yaml's layout version (ops/migrate.py). An older one is read through its steps, and `claudestra config migrate`
+# trust.yaml's layout version (layouts.py). An older one is read through its steps, and `claudestra config migrate`
 # brings it up to date at the user's terminal; a newer one is refused, since this claudestra cannot read it.
-VERSION = migrate.TRUST.version
-# What a tag on a folder or a session refuses (docs/design.md §5). A session's tags are its own and its folders'.
-TAGS = {
-    "machine-bound": "never sent or fetched to another machine",
-    "folder-bound": "never moved out of its folder, nor to another machine",
-    "no-trash": "trashed only by the user",
-    "no-purge": "its trash entry is deleted only when named",
-}
-LEAVES_MACHINE = frozenset({"machine-bound", "folder-bound"})
+VERSION = layouts.TRUST.version
 STAFF = "staff.d"  # a staffer's staff file, <session ID>.yaml, written by claudestra
 DISMISSED = "staff-dismissed.d"  # a dismissed staffer's staff file, as it was; rehiring moves it back
 STAFF_HEADER = (
@@ -45,7 +37,7 @@ def config_dir() -> Path:
     """Where trust.yaml and staff.d/ are: $CLAUDESTRA_CONFIG, or $XDG_CONFIG_HOME/claudestra."""
     if p := os.environ.get(CONFIG_ENV):
         return Path(p)
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "claudestra"
+    return xdg("XDG_CONFIG_HOME", Path.home(), ".config") / "claudestra"
 
 
 def expand(p: str, home: Path) -> Path:
@@ -141,7 +133,7 @@ class Protection:
 
     folder: Path  # with ~ read as its machine's home
     written: str  # as trust.yaml writes it
-    tags: frozenset[str]
+    tags: frozenset[Tag]
 
     def holds(self, folder: Path | None, slug_name: str | None) -> bool:
         """Whether a session filed at `folder`, or under `slug_name`, is under it. Both tests apply: a folder
@@ -154,9 +146,9 @@ class Protection:
 
 @dataclass
 class Trust:
-    scopes: dict[str, str]  # session ID -> scope
+    scopes: dict[str, Scope]  # session ID -> scope
     protected: list[Protection]  # this host's tagged folders
-    protected_raw: dict[str, list[tuple[str, frozenset[str]]]]  # every host's, as written: (folder, tags)
+    protected_raw: dict[str, list[tuple[str, frozenset[Tag]]]]  # every host's, as written: (folder, tags)
     staff: list[StaffFile]
     machines: dict[str, MachineConf]  # by lower-case hostname
     trust_file: Path
@@ -165,7 +157,7 @@ class Trust:
     dismissed: set[str] = field(default_factory=set)  # session IDs with a file in staff-dismissed.d/
     # What differs from the built-in permission rules: verb -> {"allow": [...], "deny": [...]} (docs/design.md §4)
     permissions: dict[str, dict[str, list[str]]] = field(default_factory=dict)
-    session_tags: dict[str, frozenset[str]] = field(default_factory=dict)  # session ID -> its own tags
+    session_tags: dict[str, frozenset[Tag]] = field(default_factory=dict)  # session ID -> its own tags
     version: int = VERSION  # the layout trust.yaml is written in
     host: str = ""  # this machine's hostname, as it was loaded for
 
@@ -190,7 +182,7 @@ class Trust:
         so an ID written before a `staff rotate` still reaches the staffer."""
         return self.staff_file(sid) or next((a for a in self.staff if sid and sid in a.past_sessions), None)
 
-    def scope(self, sid: str | None) -> str | None:
+    def scope(self, sid: str | None) -> Scope | None:
         """The session's scope while it is on the staff. A dismissed staffer keeps its scope in
         trust.yaml, so rehiring it brings the scope back, but holds none while dismissed."""
         return self.scopes.get(sid) if sid and self.staff_file(sid) is not None else None
@@ -226,7 +218,7 @@ class Trust:
 
     def device_managers(self, here: Collection[str], host: str | None = None) -> list[StaffFile]:
         """The device-scope staffers that live on `host`, this machine by default."""
-        return [m for m in self.staff if self.scope(m.session) == "device" and self.resident(m, here, host)]
+        return [m for m in self.staff if self.scope(m.session) == Scope.DEVICE and self.resident(m, here, host)]
 
     def managers_of(
         self, folder: Path, here: Collection[str], but: str | None = None, host: str | None = None
@@ -238,7 +230,7 @@ class Trust:
             m
             for m in self.staff
             if m.session != but
-            and self.scope(m.session) == "folder"
+            and self.scope(m.session) == Scope.FOLDER
             and self.resident(m, here, host)
             and (mf := self.folder_on(m, host)) is not None
             and folder.is_relative_to(mf)
@@ -255,7 +247,7 @@ class Trust:
     def boss(self, sf: StaffFile, here: Collection[str]) -> StaffFile | None:
         """The one the staffer answers to: its nearest manager, else the device scope of the machine it lives on;
         None for a device scope, or with neither, which answers to the user."""
-        if self.scope(sf.session) == "device" or (host := self.home(sf, here)) is None:
+        if self.scope(sf.session) == Scope.DEVICE or (host := self.home(sf, here)) is None:
             return None
         if over := self.managers_over(sf, here):
             return max(over, key=lambda m: len(self.folder_on(m, host).parts))  # type: ignore[union-attr]
@@ -264,7 +256,7 @@ class Trust:
     def managed_by(self, sf: StaffFile, here: Collection[str]) -> str:
         """Who the staffer answers to, in words: its managers, or with none the device scope of the machine it
         lives on."""
-        if self.scope(sf.session) == "device":
+        if self.scope(sf.session) == Scope.DEVICE:
             return "the user"
         if ms := self.managers_over(sf, here):
             return ", ".join(m.name for m in ms)
@@ -292,17 +284,17 @@ class Trust:
         slug_name: str | None = None,
         sid: str | None = None,
         protected: list[Protection] | None = None,
-    ) -> frozenset[str]:
+    ) -> frozenset[Tag]:
         """A session's tags (docs/architecture.md §6.3): its own, and those of every tagged folder it is filed under,
         on this machine or, with `protected`, on another."""
-        out = set(self.session_tags.get(sid, ())) if sid else set()
+        out: set[Tag] = set(self.session_tags.get(sid, ())) if sid else set()
         for p in self.protected if protected is None else protected:
             if p.holds(folder, slug_name):
                 out |= p.tags
         return frozenset(out)
 
     def tagged_folders(
-        self, tag: str, folder: Path | None, slug_name: str | None, sid: str | None = None
+        self, tag: Tag, folder: Path | None, slug_name: str | None, sid: str | None = None
     ) -> list[Path]:
         """The folders a tag holds a session to: each tagged folder it is under that carries the tag, and its
         own folder where the session itself carries it."""
@@ -327,24 +319,22 @@ def _load_yaml(path: Path, label: str, errors: list[str]) -> dict:
 
 
 def load(host: str, home: Path, config: Path | None = None) -> Trust:
-    from .caller import Refused  # caller itself reads trust.yaml
-
     config = config or config_dir()
     errors: list[str] = []
     warnings: list[str] = []
     trust_file = config / "trust.yaml"
-    scopes: dict[str, str] = {}
+    scopes: dict[str, Scope] = {}
     protected: list[Protection] = []
-    protected_raw: dict[str, list[tuple[str, frozenset[str]]]] = {}
+    protected_raw: dict[str, list[tuple[str, frozenset[Tag]]]] = {}
     machines: dict[str, MachineConf] = {}
     permissions: dict[str, dict[str, list[str]]] = {}
-    session_tags: dict[str, frozenset[str]] = {}
+    session_tags: dict[str, frozenset[Tag]] = {}
     version = VERSION
     if trust_file.is_file():
         raw = _load_yaml(trust_file, "trust.yaml", errors)
         try:
-            version = migrate.TRUST.version_of(raw)
-            raw, _ = migrate.TRUST.upgrade(raw)  # an older layout is read as the current one, in memory
+            version = layouts.TRUST.version_of(raw)
+            raw, _ = layouts.TRUST.upgrade(raw)  # an older layout is read as the current one, in memory
         except Refused as e:
             errors.append(str(e))
             raw = None
@@ -378,7 +368,7 @@ def load(host: str, home: Path, config: Path | None = None) -> Trust:
             if key in raw:
                 errors.append(f"{where}: {why}")
         try:
-            own, _ = migrate.STAFF.upgrade(raw, where)
+            own, _ = layouts.STAFF.upgrade(raw, where)
         except Refused as e:
             errors.append(str(e))
             continue

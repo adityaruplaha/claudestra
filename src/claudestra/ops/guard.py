@@ -21,8 +21,8 @@ import shlex
 import sys
 from pathlib import Path
 
-from ..caller import Refused
 from ..claude_fs import ClaudeFS
+from ..errors import Refused
 from ..portable import atomic_write_text
 
 DEFAULT = "/home/*/.config/claudestra"  # every user's default config folder; `*` does not cross a /
@@ -151,7 +151,14 @@ def hook_entry(config: Path) -> dict:
     return {"matcher": MATCHER, "hooks": [{"type": "command", "command": hook_command(config)}]}
 
 
-def _read(path: Path) -> dict:
+def managed_files() -> list[Path]:
+    """The managed-settings files, in the order Claude Code reads them."""
+    return [MANAGED / "managed-settings.json", *sorted(MANAGED.glob("managed-settings.d/*.json"))]
+
+
+def read_settings(path: Path) -> dict:
+    """A Claude Code settings file as its JSON object, empty where there is no file; one that cannot be read as an
+    object is refused."""
     if not path.is_file():
         return {}
     try:
@@ -199,7 +206,7 @@ def _set_hook(settings: dict, config: Path, out: list[str]) -> None:
 def plan(fs: ClaudeFS, config: Path) -> tuple[Path, dict, list[str]]:
     """The user's settings with the guard added, and what changes, line by line (none if all is in place)."""
     path = settings_path(fs)
-    settings = copy.deepcopy(_read(path))
+    settings = copy.deepcopy(read_settings(path))
     added: list[str] = []
     _add(_obj(settings, "permissions", "permissions"), "deny", rules(config), "permissions.deny", added)
     _set_hook(settings, config, added)
@@ -246,12 +253,12 @@ def managed(config: Path) -> list[str]:
 
 def missing(fs: ClaudeFS, config: Path) -> list[str]:
     """What of the guard is in neither the user's settings nor managed settings, or is out of date."""
-    sources = [settings_path(fs), MANAGED / "managed-settings.json", *sorted(MANAGED.glob("managed-settings.d/*.json"))]
+    sources = [settings_path(fs), *managed_files()]
     have: set[str] = set()
     hooked = False
     for path in sources:
         try:
-            data = _read(path)
+            data = read_settings(path)
         except Refused:
             continue
         perms, hooks = data.get("permissions"), data.get("hooks")
@@ -272,7 +279,7 @@ def uninstall(fs: ClaudeFS, config: Path, dry: bool) -> list[str]:
     """Take the guard out of the user's settings (its deny rules, its hook, and what it added to the sandbox),
     keeping everything else there, and remove `guard.py`. Managed settings are root's, and are only named."""
     path = settings_path(fs)
-    settings = _read(path)
+    settings = read_settings(path)
     before = json.dumps(settings, sort_keys=True)
     out: list[str] = []
     perms = settings.get("permissions")

@@ -11,10 +11,12 @@ from claudestra.actions.config_migrate import ConfigMigrate
 from claudestra.actions.staff_scope import StaffScope
 from claudestra.actions.tags import Tags
 from claudestra.actions.trash_purge import Purge
-from claudestra.caller import Caller, Refused, Unchanged
+from claudestra.caller import Caller
 from claudestra.context import Context
+from claudestra.errors import Refused, Unchanged
 from claudestra.ops import trash as trash_ops
 from claudestra.session import Session
+from claudestra.vocabulary import Scope
 
 from conftest import HERE, HUMAN, A, B, C, D, Home
 
@@ -28,8 +30,8 @@ def _setup(home: Home):
     home.staff_file(B, "mgr", {HERE: "~/w"})
     home.transcript(C, home.folder("w/lab"))
     c = home.acting(HUMAN)
-    StaffScope(A, "device").perform()
-    StaffScope(B, "folder").perform()
+    StaffScope(A, Scope.DEVICE).perform()
+    StaffScope(B, Scope.FOLDER).perform()
     return c, w
 
 
@@ -92,7 +94,7 @@ def test_a_conversation_is_read_by_those_above_it_and_its_peers(home: Home):
         home.transcript(sid, home.folder(rel))
         home.staff_file(sid, name, {HERE: f"~/{rel}"})
     Context.current().refresh()
-    StaffScope(e, "folder").perform()
+    StaffScope(e, Scope.FOLDER).perform()
     readers = {
         "its manager": Caller("folder", B, "mgr", 1, folder=w),
         "the device scope": Caller("device", A, "dev", 1),
@@ -122,7 +124,7 @@ def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: 
     assert t.version == 1 and t.tags(home.home / "lab" / "x") == {"folder-bound", "no-trash"}
     assert t.permissions == {"tags": {"allow": ["device"]}}
     with pytest.raises(Refused, match="config migrate"):
-        StaffScope(A, "folder").perform()
+        StaffScope(A, Scope.FOLDER).perform()
     m = ConfigMigrate()
     m.check()
     assert any("protected becomes tags folder-bound, no-trash" in line for line in m.describe())
@@ -131,7 +133,7 @@ def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: 
     assert raw["version"] == 2
     assert raw["machines"][HERE]["protected"] == [{"folder": "~/lab", "tags": ["folder-bound", "no-trash"]}]
     assert raw["permissions"] == {"tags": {"allow": ["device"]}}
-    StaffScope(A, "folder").perform()
+    StaffScope(A, Scope.FOLDER).perform()
     with pytest.raises(Unchanged, match="every config file is in the layout"):
         ConfigMigrate().perform()
 

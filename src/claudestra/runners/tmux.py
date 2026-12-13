@@ -24,8 +24,9 @@ from pathlib import Path
 import libtmux
 
 from .. import portable
-from ..caller import Refused, filed_under, transcript_problem
+from ..caller import filed_under, transcript_problem
 from ..claude_fs import ClaudeFS
+from ..errors import Refused
 from . import TMUX_SESSION, Launch
 
 DESKTOP_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE")

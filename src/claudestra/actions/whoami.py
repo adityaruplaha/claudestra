@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..caller import Caller, Refused
+from ..caller import Caller
+from ..errors import Refused
 from ..proctree import ClaudeProc
 from ..session import Session
+from ..vocabulary import Kind
 from .base import ReadOnlyAction
 from .permissions import matrix, require_on_session
 
@@ -47,11 +49,11 @@ class Whoami(ReadOnlyAction):
 
 def _spawn_in(c, subject: Caller) -> str:
     """Where the subject may spawn and hire sessions, as `spawn` and `hire` work it out from the folder."""
-    if subject.kind == "human":
+    if subject.kind == Kind.HUMAN:
         return "nowhere (restricted mode)" if c.restricted else "anywhere"
-    if subject.kind == "device":
+    if subject.kind == Kind.DEVICE:
         return f"anywhere on {c.machine.hostname} that no manager holds; elsewhere, ask that manager"
-    if subject.kind == "folder" and subject.folder is not None:
+    if subject.kind == Kind.FOLDER and subject.folder is not None:
         from ..trust import tilde
 
         return f"inside {tilde(subject.folder, c.fs.home)}"

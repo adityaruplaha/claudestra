@@ -14,10 +14,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import portable
-from ..caller import Caller, Refused
+from ..caller import Caller
 from ..claude_fs import ClaudeFS
-from ..model import SessionRecord
+from ..errors import Refused
+from ..model import SessionRecord, stores
 from ..trust import Trust
+from ..vocabulary import Tag
 from .common import (
     guard,
     log,
@@ -27,7 +29,6 @@ from .common import (
     refuse_link_conflicts,
     remove_tree,
     size,
-    stores,
 )
 
 
@@ -40,7 +41,7 @@ class Plan:
     session: SessionRecord
     items: list[tuple[str, Path]]  # (label, path)
     bytes: int
-    tags: frozenset[str] = frozenset()  # the session's, recorded in the manifest
+    tags: frozenset[Tag] = frozenset()  # the session's, recorded in the manifest
 
 
 def plan(fs: ClaudeFS, trust: Trust, s: SessionRecord, recent_minutes: float) -> Plan:
@@ -218,7 +219,7 @@ def purgeable(fs: ClaudeFS, choice: Choice) -> list[Path]:
     return [
         e
         for e, mf in entries(fs)
-        if "no-purge" not in (mf or {}).get("tags", ())  # deleted only when named
+        if Tag.NO_PURGE not in (mf or {}).get("tags", ())  # deleted only when named
         and (choice.older_than_days is None or e.stat().st_mtime < cutoff)
         and (not (choice.moved or to) or (host := moved_to(mf)) is not None and (not to or host.lower() in to))
         and (not choice.rotated or rotated_to(mf) is not None)

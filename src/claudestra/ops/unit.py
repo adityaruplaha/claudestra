@@ -6,14 +6,13 @@ user manager's PATH need not hold either; when claude moves, the unit is reinsta
 
 from __future__ import annotations
 
-import os
 import shlex
 import shutil
 import subprocess
 from pathlib import Path
 
-from ..caller import Refused
-from ..runners import UNIT
+from ..errors import Refused
+from ..portable import UNIT, atomic_write_text, xdg
 
 PACKAGE = Path(__file__).resolve().parents[3]  # scripts/claudestra
 
@@ -61,19 +60,20 @@ def expected() -> str:
 
 
 def unit_path() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd" / "user" / UNIT
+    return xdg("XDG_CONFIG_HOME", Path.home(), ".config") / "systemd" / "user" / UNIT
 
 
 def install(dry: bool) -> list[str]:
+    """Write the unit and enable it; what it did, or would do. One that is installed and current is left alone."""
     path, text = unit_path(), expected()
-    out = [f"{'would write' if dry else 'write'} {path}:", *("    " + line for line in text.splitlines())]
     if path.exists() and path.read_text() == text:
-        out.append("already installed and current")
+        return ["already installed and current"]
+    out = [f"{'would write' if dry else 'write'} {path}:", *("    " + line for line in text.splitlines())]
     if dry:
         out.append(f"would run: systemctl --user daemon-reload; systemctl --user enable {UNIT}")
         return out
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+    atomic_write_text(path, text)
     for args in (["daemon-reload"], ["enable", UNIT]):
         r = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
         out.append(f"systemctl --user {' '.join(args)}: " + ("ok" if r.returncode == 0 else r.stderr.strip()))

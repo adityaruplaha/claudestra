@@ -11,20 +11,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused, Unchanged
+from ..errors import Refused, Unchanged
 from ..ops import preferences as prefs
 from ..ops.common import log
 from ..portable import given_folder
 from ..trust import set_staff_folder, tilde, update_staff_file
+from ..vocabulary import Relation, Scope
 from .base import SessionAction
-from .permissions import D_VISITOR, USER, Relations
+from .permissions import Relations
 
 
 class AssignLocalFolder(SessionAction):
     """On a staffer (claudestra.session.Staffer), whose staff file it changes."""
 
     verb = "staff local-folder assign"
-    who = Relations(frozenset({USER, D_VISITOR}))
+    who = Relations(frozenset({Relation.USER, Relation.D_VISITOR}))
+    needs = []
     reversible = True
 
     def __init__(self, staffer, folder: Path):
@@ -42,7 +44,7 @@ class AssignLocalFolder(SessionAction):
             raise Refused(
                 f"{st.staff_name!r} lives on {host}, so its folder is where its session is filed; `session move` changes it"
             )
-        if st.scope == "device" and prefs.device_scopes_bound(self.context.trust.config):
+        if st.scope == Scope.DEVICE and prefs.device_scopes_bound(self.context.trust.config):
             raise Refused(f"{st.staff_name!r} is a device scope, bound to its own machine ({prefs.UNBIND})")
         if not self.folder.is_dir():
             raise Refused(f"{self.folder} is not a folder on {host}")
@@ -56,7 +58,7 @@ class AssignLocalFolder(SessionAction):
             [
                 f"warning: {self.staffer.staff_name!r} is a device scope; it gets a folder on a machine it does not run on"
             ]
-            if self.staffer.scope == "device"
+            if self.staffer.scope == Scope.DEVICE
             else []
         )
         return warn + [

@@ -7,17 +7,21 @@ re-appends its own title records, and the last one wins, so a running staffer in
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import rename as rename_ops
 from ..ops.common import log, refuse_if_running
 from ..trust import set_staff_name
-from .base import SessionAction, tmux
-from .permissions import D_MANAGED, D_MANAGER, D_UNMANAGED, MANAGER, USER, Relations
+from ..vocabulary import Relation
+from .base import FS_CHECKS, SessionAction, tmux
+from .permissions import Relations
 
 
 class Rename(SessionAction):
     verb = "session rename"
-    who = Relations(frozenset({USER, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED}))
+    who = Relations(
+        frozenset({Relation.USER, Relation.MANAGER, Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED})
+    )
+    needs = FS_CHECKS
     reversible = True
 
     def __init__(self, session, name: str, socket: str | None = None):

@@ -13,9 +13,10 @@ import pytest
 import yaml
 
 from claudestra import portable
-from claudestra.caller import Caller, Refused
+from claudestra.caller import Caller
 from claudestra.cli import app
 from claudestra.context import Context
+from claudestra.errors import Refused
 from claudestra.ops import audit
 from claudestra.ops import trash as trash_ops
 from claudestra.ops.common import log

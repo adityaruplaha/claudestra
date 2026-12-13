@@ -6,18 +6,19 @@ from __future__ import annotations
 from pathlib import Path
 
 from claudestra.actions import permissions as perm
+from claudestra.vocabulary import Relation
 
 DESIGN = Path(__file__).resolve().parents[1] / "docs/design.md"
 COLUMNS = {
-    "User": perm.USER,
-    "Manager": perm.MANAGER,
-    "D: manager": perm.D_MANAGER,
-    "D: unmanaged": perm.D_UNMANAGED,
-    "D: managed": perm.D_MANAGED,
-    "D: device": perm.D_DEVICE,
-    "D: visitor": perm.D_VISITOR,
-    "D: off staff": perm.D_OTHER,
-    "Login": perm.LOGIN_AUTOSTART,
+    "User": Relation.USER,
+    "Manager": Relation.MANAGER,
+    "D: manager": Relation.D_MANAGER,
+    "D: unmanaged": Relation.D_UNMANAGED,
+    "D: managed": Relation.D_MANAGED,
+    "D: device": Relation.D_DEVICE,
+    "D: visitor": Relation.D_VISITOR,
+    "D: off staff": Relation.D_OTHER,
+    "Login": Relation.LOGIN_AUTOSTART,
 }
 KINDS = {"the user": {"human"}, "the user, or a device scope": {"human", "device"}}
 
@@ -42,7 +43,7 @@ def test_the_tables_match_what_each_action_declares():
     for row in body:
         allowed = {COLUMNS[h] for h, cell in zip(header, row[1:], strict=True) if cell in ("✅", "⚠️")}
         if row[0] in ("fix-name", "staff describe", "staff history add") or row[0].startswith("open-items "):
-            allowed.add(perm.SELF)  # "also allow the staffer itself"
+            allowed.add(Relation.SELF)  # "also allow the staffer itself"
         written[row[0]] = allowed
     for row in _table("**Actions on anything else:**")[2:]:
         for verb in row[0].split(", "):
@@ -68,5 +69,5 @@ def test_the_delegations_match_what_each_rule_may_be_given():
         written[row[0]] = kinds.get(cell) or {COLUMNS[c.strip()] for c in cell.split(",")}
     for verb, r in rules.items():
         default = getattr(r, "allowed", None) or getattr(r, "kinds", None) or set()
-        if default <= {perm.USER, "human"} and not isinstance(r, perm.Anyone):
+        if default <= {Relation.USER, "human"} and not isinstance(r, perm.Anyone):
             assert set(r.grantable) == written.get(verb, set()), verb

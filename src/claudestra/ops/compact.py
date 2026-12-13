@@ -11,13 +11,13 @@ it will not. All three are in claudestra's state folder.
 from __future__ import annotations
 
 import json
-import os
 import secrets
 import time
 from pathlib import Path
 
 from .. import portable
 from ..claude_fs import ClaudeFS
+from ..versions import version_key
 from . import common
 
 BOUNDARY = b'"compact_boundary"'  # what a transcript records once it is compacted
@@ -51,7 +51,7 @@ def has_plugin(sid: str, pid: int) -> bool:
     return marker is not None and marker.get("pid") == pid
 
 
-RECORDS_ALONE = (0, 5, 2)  # the first plugin that gives the records turn without compacting after it
+RECORDS_ALONE = "0.5.2"  # the first plugin that gives the records turn without compacting after it
 
 
 def records_alone(sid: str, pid: int) -> bool:
@@ -60,11 +60,8 @@ def records_alone(sid: str, pid: int) -> bool:
     marker = _read(requests() / f"{sid}.plugin.json")
     if marker is None or marker.get("pid") != pid:
         return False
-    try:
-        version = tuple(int(n) for n in str(marker.get("version", "")).split("."))
-    except ValueError:
-        return False
-    return version >= RECORDS_ALONE
+    version = marker.get("version")
+    return isinstance(version, str) and version_key(version) >= version_key(RECORDS_ALONE)
 
 
 ANSWER_DAYS = 1  # how long an answer is kept once given
@@ -110,9 +107,7 @@ def ask(sid: str, instructions: str, records: bool, force: bool, by: str, compac
     }
     if not compact:
         body["compact"] = False
-    tmp = folder / f".{sid}.request.json.{os.getpid()}"
-    tmp.write_text(json.dumps(body))
-    tmp.replace(folder / f"{sid}.request.json")
+    portable.atomic_write_text(folder / f"{sid}.request.json", json.dumps(body))
     return rid
 
 

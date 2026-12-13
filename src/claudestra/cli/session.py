@@ -14,11 +14,12 @@ from rich.table import Table
 from rich.text import Text
 
 from ..actions.session_list import List
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import claude_version
 from ..portable import given_folder
 from ..session import Session
 from ..trust import tilde
+from ..vocabulary import Kind
 from . import listing, select, ui
 from .base import FS_CHECKS, Ctx, refusing, session_app
 from .output import Changes, Shown
@@ -268,7 +269,7 @@ def lifecycle(
     recent_minutes: float = 10.0,
 ) -> Changes:
     caller = c.act(["pid-files", "proc-start", "slug-rule"])
-    if caller.kind == "login" and not (autostart and do_start and not do_stop):
+    if caller.kind == Kind.LOGIN and not (autostart and do_start and not do_stop):
         raise fail("refused: the login unit only runs `claudestra autostart`")
     chooser = RESTARTABLE if do_stop and do_start else STOPPABLE if do_stop else STARTABLE
     exe = claude_to_run(caller.kind, claude, socket) if do_start else ""
@@ -297,13 +298,14 @@ def lifecycle(
     # Every session's plan first, as every changing command shows it; a restart's start is planned once
     # its stop has run, so only the stop is shown for it.
     changes = Changes()
-    ready = [s for s in sessions if changes.plan(name(s), steps(s)[0])]
-    if not ready or not changes.confirm(f"{verb.capitalize()} {', '.join(name(s) for s in ready)}?"):
+    ready = [(s, plan) for s in sessions if (plan := changes.plan(name(s), steps(s)[0])) is not None]
+    if not ready or not changes.confirm(f"{verb.capitalize()} {', '.join(name(s) for s, _ in ready)}?"):
         return changes
-    for s in ready:
-        for action in steps(s):
-            if not changes.run(name(s), action):
-                break
+    for s, plan in ready:
+        first, *rest = steps(s)
+        if changes.run(name(s), first, plan):
+            for action in rest:
+                changes.then(name(s), action)
     return changes
 
 

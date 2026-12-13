@@ -10,8 +10,8 @@ import pytest
 from claudestra.actions.audit import Audit
 from claudestra.actions.session_list import List
 from claudestra.actions.whoami import Whoami
-from claudestra.caller import Refused
 from claudestra.context import Context
+from claudestra.errors import Refused
 from claudestra.session import Session
 
 from conftest import HUMAN, A, B, C, Home

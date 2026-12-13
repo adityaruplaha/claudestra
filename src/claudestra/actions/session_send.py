@@ -6,16 +6,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import preferences as prefs
 from ..ops import transfer
-from .base import SessionAction
-from .permissions import USER, Relations
+from ..vocabulary import Relation, Scope
+from .base import FS_CHECKS, SessionAction
+from .permissions import Relations
 
 
 class Send(SessionAction):
     verb = "session send"
-    who = Relations(frozenset({USER}), frozenset())  # moving between machines is the user's alone
+    who = Relations(frozenset({Relation.USER}), frozenset())  # moving between machines is the user's alone
+    needs = FS_CHECKS
 
     def __init__(self, session, host: str, dest: str | None = None, src: Path | None = None, copy_memory: bool = False):
         super().__init__(session)
@@ -48,7 +50,7 @@ class Send(SessionAction):
         )
 
     def _device_scope(self) -> bool:
-        return self.context.trust.scope(self.session.id) == "device"
+        return self.context.trust.scope(self.session.id) == Scope.DEVICE
 
     def check(self) -> None:
         if self._device_scope() and prefs.device_scopes_bound(self.context.trust.config):

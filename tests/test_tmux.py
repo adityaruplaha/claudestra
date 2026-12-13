@@ -9,9 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from claudestra.caller import Caller, Refused
+from claudestra.caller import Caller
 from claudestra.cli import app
 from claudestra.context import Context
+from claudestra.errors import Refused
 from claudestra.runners import tmux as runner
 
 from conftest import HERE, HUMAN, A, B, Home, run

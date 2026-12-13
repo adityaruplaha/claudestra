@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..audit_errors import AuditError
-from ..caller import Refused
+from ..errors import Refused
 from ..ops.audit import REPORTS, WITH_TRUST
 from .base import ReadOnlyAction
 

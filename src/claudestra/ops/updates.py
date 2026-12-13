@@ -19,17 +19,16 @@ import time
 import tomllib
 from pathlib import Path
 
+from ..portable import atomic_write_text, xdg
+from ..versions import version_key
+
 REPO = "https://github.com/adityaruplaha/claudestra"  # where the plugin installs from by default
 DAY = 24 * 3600
-TAG = re.compile(r"refs/tags/v(\d+)\.(\d+)\.(\d+)$")
+TAG = re.compile(r"refs/tags/v(\d+\.\d+\.\d+)$")
 
 
 def _cache(home: Path) -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache") / "claudestra" / "latest.json"
-
-
-def _version(v: str) -> tuple[int, ...]:
-    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+    return xdg("XDG_CACHE_HOME", home, ".cache") / "claudestra" / "latest.json"
 
 
 def source(prefix: Path | None = None) -> str | None:
@@ -58,8 +57,8 @@ def latest(timeout: float = 5) -> str | None:
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    tags = [m.groups() for line in r.stdout.splitlines() if (m := TAG.search(line))]
-    return ".".join(max(tags, key=lambda t: tuple(map(int, t)))) if r.returncode == 0 and tags else None
+    tags = [m.group(1) for line in r.stdout.splitlines() if (m := TAG.search(line))]
+    return max(tags, key=version_key) if r.returncode == 0 and tags else None
 
 
 def refresh(home: Path, now: float, ask=latest) -> dict:
@@ -68,7 +67,7 @@ def refresh(home: Path, now: float, ask=latest) -> dict:
     cache = _cache(home)
     with contextlib.suppress(OSError):
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(seen))
+        atomic_write_text(cache, json.dumps(seen))
     return seen
 
 
@@ -101,7 +100,7 @@ def reminder(home: Path, running: str, now: float | None = None, ask=None) -> st
         else:
             seen = refresh(home, now, ask)
     new = seen.get("latest")
-    if isinstance(new, str) and _version(new) > _version(running):
+    if isinstance(new, str) and version_key(new) > version_key(running):
         return (
             f"claudestra {new} is out; this is {running}. Update the claudestra plugin, or run "
             f"`uv tool install --force git+{source() or REPO}@v{new}`. "

@@ -18,20 +18,21 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops.common import log
 from ..ops.rename import check_name
 from ..portable import given_folder
 from ..runners import Launch
 from ..session import Session
+from ..vocabulary import Kind, Relation
 from .base import SessionAction, tmux
-from .permissions import D_MANAGED, D_UNMANAGED, MANAGER, USER, ToFolder, relation_to_folder
+from .permissions import ToFolder, relation_to_folder
 from .staff_hire import Hire
 
 
 class Spawn(SessionAction):
     verb = "session spawn"
-    who = ToFolder(frozenset({USER, MANAGER, D_UNMANAGED}))
+    who = ToFolder(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
     needs = ["pid-files", "proc-start", "remote-control"]
 
     def __init__(
@@ -59,7 +60,7 @@ class Spawn(SessionAction):
         return self.folder
 
     def check(self) -> None:
-        if self.subject.kind != "human":
+        if self.subject.kind != Kind.HUMAN:
             self.staff = True  # a session's spawn is always hired, so that its spawner can run it
         if not self.folder.is_dir():
             raise Refused(f"{self.folder} is not a folder")
@@ -75,7 +76,7 @@ class Spawn(SessionAction):
         self.hire.check()
 
     def authorize(self) -> None:
-        if relation_to_folder(self.subject, self.folder, self.session.id) == D_MANAGED:
+        if relation_to_folder(self.subject, self.folder, self.session.id) == Relation.D_MANAGED:
             managers = ", ".join(
                 repr(m.name) for m in self.context.trust.managers_of(self.folder, self.context.model.sessions)
             )

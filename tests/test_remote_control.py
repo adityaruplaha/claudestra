@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from claudestra.checks import FAIL, PASS, check_remote_control
+from claudestra import checks
+from claudestra.checks import FAIL, PASS
 from claudestra.cli import app
 from claudestra.model import Machine
 from claudestra.ops import guard
@@ -24,7 +25,7 @@ def no_managed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 def doctor(home: Home):
     fs, trust, _ = home.setup()
-    return check_remote_control(fs, False, trust, Machine(HOST, None, home.home))
+    return checks.run(fs, trust, Machine(HOST, None, home.home), ["remote-control"])[0]
 
 
 def test_it_passes_when_the_user_turns_it_on(home: Home):

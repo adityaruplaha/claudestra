@@ -12,8 +12,9 @@ import pytest
 
 from claudestra import checks
 from claudestra.actions.install_login_unit import InstallUnit
-from claudestra.caller import Caller, Refused
+from claudestra.caller import Caller
 from claudestra.cli import app
+from claudestra.errors import Refused
 from claudestra.model import Machine
 from claudestra.ops import unit
 from claudestra.ops.unit import claude_path as real_claude_path  # both taken before conftest replaces them
@@ -96,7 +97,9 @@ def test_install_writes_and_enables_it(on_path, stand_in: Path, no_real_login_un
         ["systemctl", "--user", "enable", unit.UNIT],
     ]
     assert f"systemctl --user enable {unit.UNIT}: ok" in out
-    assert "already installed and current" in unit.install(True)
+    written = stand_in.stat().st_mtime_ns
+    assert unit.install(True) == unit.install(False) == ["already installed and current"]
+    assert stand_in.stat().st_mtime_ns == written and len(no_real_login_unit.ran) == 2  # left alone, nothing run
 
 
 def test_install_reports_a_failing_systemctl(on_path, stand_in: Path, no_real_login_unit, monkeypatch):
@@ -150,7 +153,7 @@ def login_unit(home: Home, autostart: bool = True) -> checks.Result:
         + (f"    autostart:\n      - {A}\n" if autostart else "")
     )
     fs, t, _ = home.setup()
-    return checks.run(fs, ["login-unit"], False, t, Machine(HOST, "id-1", home.home))[0]
+    return checks.run(fs, t, Machine(HOST, "id-1", home.home), ["login-unit"])[0]
 
 
 def test_doctor_login_unit(home: Home, on_path, stand_in: Path, monkeypatch: pytest.MonkeyPatch):

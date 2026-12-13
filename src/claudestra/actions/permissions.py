@@ -18,48 +18,37 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from ..caller import Caller, Refused, filed_under, transcript_problem
+from ..caller import Caller, filed_under, transcript_problem
 from ..context import Context
+from ..errors import Refused
 from ..portable import given_folder
-
-# The subject's relation to a session.
-USER = "user"  # the subject is the user, and nothing in the chain is Claude
-SELF = "self"  # the session is the subject's own
-MANAGER = "manager"  # a folder scope, over a specialist it manages
-D_MANAGER = "device over a manager"  # a device scope, over a folder-scope staffer
-D_UNMANAGED = "device over an unmanaged specialist"  # a device scope, over a specialist no manager holds
-D_MANAGED = "device over a managed specialist"  # a device scope, over a specialist under a manager
-D_DEVICE = "device over a device scope"  # a device scope, over another device scope
-D_VISITOR = "device over a visitor"  # a device scope, over a staffer that lives on another machine
-D_OTHER = "device over a session not on the staff"
-LOGIN_AUTOSTART = "the login unit, over an autostart staffer"
-NONE = "none"
+from ..vocabulary import Kind, Relation, Scope, Tag
 
 
-def relation(subject: Caller, session) -> str:
+def relation(subject: Caller, session) -> Relation:
     """The subject's relation to the session (a claudestra.session.Session)."""
     c = Context.current()
-    if subject.kind == "human":
-        return USER if not c.restricted else NONE
+    if subject.kind == Kind.HUMAN:
+        return Relation.USER if not c.restricted else Relation.NONE
     if subject.session == session.id:
-        return SELF
+        return Relation.SELF
     if not session.on_staff:
-        return D_OTHER if subject.kind == "device" else NONE
+        return Relation.D_OTHER if subject.kind == Kind.DEVICE else Relation.NONE
     st = c.staffer(session.id)
     sf, scope = st.staff_file, st.scope
-    if subject.kind == "login":
-        return LOGIN_AUTOSTART if st.autostart else NONE
-    if subject.kind == "device":
+    if subject.kind == Kind.LOGIN:
+        return Relation.LOGIN_AUTOSTART if st.autostart else Relation.NONE
+    if subject.kind == Kind.DEVICE:
         if not st.resident:  # a folder here does not put it under this machine's device scope
-            return D_VISITOR
-        if scope == "folder":
-            return D_MANAGER
-        if scope == "device":
-            return D_DEVICE
-        return D_MANAGED if st.managers else D_UNMANAGED
+            return Relation.D_VISITOR
+        if scope == Scope.FOLDER:
+            return Relation.D_MANAGER
+        if scope == Scope.DEVICE:
+            return Relation.D_DEVICE
+        return Relation.D_MANAGED if st.managers else Relation.D_UNMANAGED
     # A folder scope's own specialists: those it manages, checked against the folder its process proves.
     if (
-        subject.kind == "folder"
+        subject.kind == Kind.FOLDER
         and scope is None
         and subject.folder is not None
         and sf.folder is not None
@@ -67,8 +56,8 @@ def relation(subject: Caller, session) -> str:
         and sf.folder.is_relative_to(subject.folder)
         and _filed_as_its_staff_file_says(c, sf)
     ):
-        return MANAGER
-    return NONE
+        return Relation.MANAGER
+    return Relation.NONE
 
 
 def _filed_as_its_staff_file_says(c, sf) -> bool:
@@ -81,33 +70,33 @@ def _filed_as_its_staff_file_says(c, sf) -> bool:
     return not transcript_problem(c.fs, host, sf.session, sf.folder)
 
 
-def relation_to_folder(subject: Caller, folder: Path, sid: str) -> str:
+def relation_to_folder(subject: Caller, folder: Path, sid: str) -> Relation:
     """The subject's relation to a folder session `sid` would work in, for hiring it there: the relation
     it would have to the specialist hired."""
     folder = given_folder(folder)  # however it was reached, `..` never counts as inside
     c = Context.current()
-    if subject.kind == "human":
-        return USER if not c.restricted else NONE
+    if subject.kind == Kind.HUMAN:
+        return Relation.USER if not c.restricted else Relation.NONE
     if subject.session == sid:
-        return SELF
+        return Relation.SELF
     managers = c.trust.managers_of(folder, c.model.sessions, sid)
-    if subject.kind == "device":
-        return D_MANAGED if managers else D_UNMANAGED
+    if subject.kind == Kind.DEVICE:
+        return Relation.D_MANAGED if managers else Relation.D_UNMANAGED
     if (
-        subject.kind == "folder"
+        subject.kind == Kind.FOLDER
         and subject.folder is not None
         and folder.is_relative_to(subject.folder)
         and any(m.session == subject.session for m in managers)
     ):
-        return MANAGER
-    return NONE
+        return Relation.MANAGER
+    return Relation.NONE
 
 
 def on_this_machine(action, sid: str | None = None, host: str | None = None) -> None:
     """A change to trust.yaml the user delegated is made by a session for its own machine only: for a staffer
     with a folder there, and to that machine's entry."""
     c = action.context
-    if action.subject.kind == "human":
+    if action.subject.kind == Kind.HUMAN:
         return
     here = c.machine.hostname.lower()
     if host is not None and host.lower() != here:
@@ -118,59 +107,74 @@ def on_this_machine(action, sid: str | None = None, host: str | None = None) -> 
             raise Refused(f"{action.verb} by a session is for staffers on its own machine, {c.machine.hostname}")
 
 
-def require_on_session(verb: str, subject: Caller, session, allowed: frozenset[str], rel: str | None = None) -> None:
+def require_on_session(
+    verb: str, subject: Caller, session, allowed: frozenset[Relation], rel: Relation | None = None
+) -> None:
     """Refuse unless the subject's relation to the session (worked out here unless given) is one of
     `allowed`, saying why not."""
     rel = rel or relation(subject, session)
     if rel in allowed:
         return
     name = Context.current().name_of(session.id) or session.id
-    if rel == SELF:
+    if rel == Relation.SELF:
         raise Refused(f"a session may not run {verb} on itself")
-    if rel == NONE and subject.kind == "human":
+    if rel == Relation.NONE and subject.kind == Kind.HUMAN:
         raise Refused(f"{verb} needs the user at a terminal, and Claude is in the process chain (restricted mode)")
-    may = ", ".join(sorted(allowed))
+    may = ", ".join(sorted(r.prose for r in allowed))
     raise Refused(
-        f"{subject.describe()} may not run {verb} on {name!r}: its relation to it is {rel}; {verb} needs one of: {may}"
+        f"{subject.describe()} may not run {verb} on {name!r}: its relation to it is {rel.prose}; "
+        f"{verb} needs one of: {may}"
     )
 
 
-def require_kind(verb: str, subject: Caller, kinds: frozenset[str]) -> None:
+def require_kind(verb: str, subject: Caller, kinds: frozenset[Kind]) -> None:
     """Refuse unless the subject's kind is one of `kinds`, and anything the user's alone in restricted mode."""
     if subject.kind not in kinds:
         who = (
             " or ".join(
-                {"human": "the user at a terminal", "device": "a device-scope session"}.get(k, k) for k in sorted(kinds)
+                {Kind.HUMAN: "the user at a terminal", Kind.DEVICE: "a device-scope session"}.get(k, k)
+                for k in sorted(kinds)
             )
             or "no one"
         )
         raise Refused(f"{verb} is for {who}; the caller is {subject.describe()}")
-    if kinds == {"human"} and Context.current().restricted:
+    if kinds == {Kind.HUMAN} and Context.current().restricted:
         raise Refused(f"{verb} is the user's alone, and Claude is in the process chain (restricted mode)")
 
 
-def require_user_if_tagged(what: str, action, session, tag: str) -> None:
+def require_user_if_tagged(what: str, action, session, tag: Tag) -> None:
     """Refuse anyone but the user where the session carries `tag` (docs/design.md §5)."""
     if tag in session.tags:
-        require_kind(f"{what} of a session tagged {tag}", action.subject, frozenset({"human"}))
+        require_kind(f"{what} of a session tagged {tag}", action.subject, frozenset({Kind.HUMAN}))
 
 
 def peers(subject: Caller, session) -> bool:
     """Whether the session is the subject's peer on the staff: for a specialist, another specialist with the same
     managers (none, for those the device scope runs); for a manager, another manager on its machine. Device
-    scopes are each other's peers through D_DEVICE."""
+    scopes are each other's peers through Relation.D_DEVICE."""
     c = Context.current()
     if not session.on_staff or not subject.session or c.trust.staff_file(subject.session) is None:
         return False
     st, me = c.staffer(session.id), c.staffer(subject.session)
-    if subject.kind == "unscoped" and st.scope is None:
+    if subject.kind == Kind.UNSCOPED and st.scope is None:
         return {m.id for m in st.managers} == {m.id for m in me.managers} and st.staff_file.folder is not None
-    return subject.kind == "folder" and st.scope == "folder" and st.staff_file.folder is not None
+    return subject.kind == Kind.FOLDER and st.scope == Scope.FOLDER and st.staff_file.folder is not None
 
 
 # Who may read a session's conversation, through `summary` and `peek`: the user, the session itself, whoever is
 # above it in the chain of command, and its peers (docs/design.md §3).
-READERS = frozenset({USER, SELF, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_OTHER})
+READERS = frozenset(
+    {
+        Relation.USER,
+        Relation.SELF,
+        Relation.MANAGER,
+        Relation.D_MANAGER,
+        Relation.D_UNMANAGED,
+        Relation.D_MANAGED,
+        Relation.D_DEVICE,
+        Relation.D_OTHER,
+    }
+)
 
 
 def require_may_read(what: str, action, session) -> None:
@@ -185,24 +189,9 @@ def require_may_read(what: str, action, session) -> None:
     )
 
 
-RELATIONS = [USER, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_VISITOR, D_OTHER, LOGIN_AUTOSTART]
-
-# How trust.yaml's `permissions` section names each relation, and each subject kind a Kinds rule names.
-SLUGS = {
-    USER: "user",
-    MANAGER: "manager",
-    D_MANAGER: "device-over-manager",
-    D_UNMANAGED: "device-over-unmanaged",
-    D_MANAGED: "device-over-managed",
-    D_DEVICE: "device-over-device",
-    D_VISITOR: "device-over-visitor",
-    D_OTHER: "device-over-unstaffed",
-    LOGIN_AUTOSTART: "login-over-autostart",
-}
-KIND_SLUGS = {"human": "user", "device": "device", "folder": "manager", "unscoped": "specialist", "login": "login"}
 # What the config may add to a rule on a session, unless the rule says otherwise: any session's relation but
 # the login unit's, which only ever starts staffers at login.
-SESSION_GRANTABLE = frozenset({MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED, D_DEVICE, D_VISITOR, D_OTHER})
+SESSION_GRANTABLE = frozenset(Relation.named()) - {Relation.USER, Relation.LOGIN_AUTOSTART}
 
 
 def overrides(verb: str) -> tuple[frozenset[str], frozenset[str]]:
@@ -211,12 +200,12 @@ def overrides(verb: str) -> tuple[frozenset[str], frozenset[str]]:
     return frozenset(o.get("allow", ())), frozenset(o.get("deny", ()))
 
 
-def configured(verb: str, default: frozenset[str], grantable: frozenset[str], slugs: dict[str, str]) -> frozenset[str]:
+def configured[V: (Relation, Kind)](verb: str, default: frozenset[V], grantable: frozenset[V]) -> frozenset[V]:
     """The relations (or kinds) a verb allows: its default, with what the config adds from `grantable`, less
     what it takes away, the user never among those taken."""
     allow, deny = overrides(verb)
-    added = {r for r in grantable if slugs[r] in allow}
-    taken = {r for r in default | added if slugs.get(r) in deny and slugs.get(r) != "user"}
+    added = {r for r in grantable if r.slug in allow}
+    taken = {r for r in default | added if r.slug in deny and r.slug != Relation.USER.slug}
     return frozenset((default | added) - taken)
 
 
@@ -239,12 +228,12 @@ class Relations:
     `key` names the rule in the config where it is not the action's verb (a rule an action applies besides
     its own, such as rotating a staffer that trust.yaml names)."""
 
-    allowed: frozenset[str]
-    grantable: frozenset[str] = SESSION_GRANTABLE
+    allowed: frozenset[Relation]
+    grantable: frozenset[Relation] = SESSION_GRANTABLE
     key: str | None = None
 
-    def effective(self, verb: str) -> frozenset[str]:
-        return configured(self.key or verb, self.allowed, self.grantable, SLUGS)
+    def effective(self, verb: str) -> frozenset[Relation]:
+        return configured(self.key or verb, self.allowed, self.grantable)
 
     def require(self, action) -> None:
         verb = self.key or action.verb
@@ -268,12 +257,12 @@ class Kinds:
     """An action on anything else: the subject kinds that may take it, and those the config may add; the
     user's alone is refused in restricted mode."""
 
-    kinds: frozenset[str]
-    grantable: frozenset[str] = frozenset()
+    kinds: frozenset[Kind]
+    grantable: frozenset[Kind] = frozenset()
     key: str | None = None
 
-    def effective(self, verb: str) -> frozenset[str]:
-        return configured(self.key or verb, self.kinds, self.grantable, KIND_SLUGS)
+    def effective(self, verb: str) -> frozenset[Kind]:
+        return configured(self.key or verb, self.kinds, self.grantable)
 
     def require(self, action) -> None:
         verb = self.key or action.verb
@@ -317,12 +306,12 @@ def matrix() -> dict[str, Rule]:
 
 def grantable_slugs(rule: Rule) -> tuple[set[str], set[str]]:
     """(what the config may add to a rule, what it may take from it), as slugs."""
+    user = Relation.USER.slug
     if isinstance(rule, Relations):
-        return {SLUGS[r] for r in rule.grantable}, {SLUGS[r] for r in rule.allowed | rule.grantable if r in SLUGS} - {
-            "user"
-        }
+        named = {r.slug for r in rule.allowed | rule.grantable if r.slug is not None}
+        return {r.slug for r in rule.grantable if r.slug is not None}, named - {user}
     if isinstance(rule, Kinds):
-        return {KIND_SLUGS[k] for k in rule.grantable}, {KIND_SLUGS[k] for k in rule.kinds | rule.grantable} - {"user"}
+        return {k.slug for k in rule.grantable}, {k.slug for k in rule.kinds | rule.grantable} - {user}
     return set(), set()
 
 
@@ -347,6 +336,6 @@ def permission_problems(permissions: dict[str, dict[str, list[str]]]) -> list[st
             if slug not in may_take:
                 out.append(
                     f"trust.yaml: permissions: {verb}: {slug} cannot be denied it"
-                    + ("; the user is never denied anything" if slug == "user" else "")
+                    + ("; the user is never denied anything" if slug == Relation.USER.slug else "")
                 )
     return out

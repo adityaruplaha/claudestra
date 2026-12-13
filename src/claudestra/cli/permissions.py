@@ -9,9 +9,10 @@ import typer
 from rich.table import Table
 from rich.text import Text
 
-from ..actions.permissions import SLUGS, Kinds, Relations, ToFolder, grantable_slugs, matrix
+from ..actions.permissions import Kinds, Relations, ToFolder, grantable_slugs, matrix
 from ..actions.permissions_change import ChangePermissions
 from ..actions.permissions_list import Permissions
+from ..vocabulary import Kind
 from . import select
 from .base import permissions_app, refusing
 from .output import Changes, Shown
@@ -26,9 +27,9 @@ def list_() -> Shown:
     def rule(verb, r) -> dict:
         if isinstance(r, Relations):
             return {
-                "relations": sorted(r.effective(verb)),
-                "default": sorted(r.allowed),
-                "grantable": sorted(r.grantable),
+                "relations": sorted(x.prose for x in r.effective(verb)),
+                "default": sorted(x.prose for x in r.allowed),
+                "grantable": sorted(x.prose for x in r.grantable),
                 "to_folder": isinstance(r, ToFolder),
             }
         if isinstance(r, Kinds):
@@ -40,16 +41,16 @@ def list_() -> Shown:
         return {"anyone": r.note}
 
     record = {
-        "relations": relations,
-        "names": {r: SLUGS[r] for r in relations},
+        "relations": [r.prose for r in relations],
+        "names": {r.prose: r.slug for r in relations},
         "actions": {v: rule(v, r) for v, r in rules.items()},
     }
     t = Table(box=None, header_style="bold", pad_edge=False)
     t.add_column("action", style="bold", no_wrap=True)
     for r in relations:
-        t.add_column(f"{r}\n({SLUGS[r]})", justify="center")
+        t.add_column(f"{r.prose}\n({r.slug})", justify="center")
     t.add_column("otherwise, by kind")
-    names = {"human": "the user", "device": "device scope"}
+    names = {Kind.HUMAN: "the user", Kind.DEVICE: "device scope"}
     for verb, rule in rules.items():
         if isinstance(rule, Relations):
             now = rule.effective(verb)

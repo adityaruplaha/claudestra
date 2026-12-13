@@ -8,15 +8,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from .. import portable
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import trust_file
+from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
 
 
 class ChangeMachine(Action):
     verb = "machine"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
     reversible = True
     machine_known = False  # it is how a machine gets into trust.yaml, or out of it when its ID has changed

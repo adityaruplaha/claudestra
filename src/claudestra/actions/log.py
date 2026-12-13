@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from ..ops.common import STATE_DIR
+from ..ops import common
 from .base import ReadOnlyAction
 
 
@@ -18,7 +18,7 @@ class Log(ReadOnlyAction):
 
     def run(self) -> list[dict]:
         try:
-            lines = (STATE_DIR / "log").read_text().splitlines()
+            lines = (common.STATE_DIR / "log").read_text().splitlines()
         except OSError:
             return []
         entries = []

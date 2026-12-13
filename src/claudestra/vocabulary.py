@@ -1,0 +1,135 @@
+"""The closed vocabularies of claudestra, each an `enum.StrEnum` defined here and nowhere else.
+
+A member's value is the word that is written to a file, put in JSON or typed at the command line, and a member
+is written as that word wherever it goes: `json` writes a `str` subclass as its text, and PyYAML's safe dumper is
+told the same here, once. Where a vocabulary is also spelled another way (in a sentence, or in trust.yaml's
+`permissions` section), the member gives that spelling as a property. This module imports nothing from the
+package.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+import yaml
+
+yaml.SafeDumper.add_multi_representer(StrEnum, lambda dumper, member: dumper.represent_str(member.value))
+
+
+class Scope(StrEnum):
+    """What a staffer manages, as trust.yaml's `sessions` section gives it (docs/design.md §3)."""
+
+    DEVICE = "device"  # the machine: its top manager under the user
+    FOLDER = "folder"  # a folder: the specialists working in it
+
+
+class Kind(StrEnum):
+    """What the caller is (docs/design.md §4): the user, a session by its scope, or claudestra's login unit."""
+
+    HUMAN = "human"  # the user, at a terminal
+    DEVICE = "device"  # a device-scope session
+    FOLDER = "folder"  # a folder-scope session
+    UNSCOPED = "unscoped"  # a session with no scope
+    LOGIN = "login"  # claudestra's login unit
+
+    @classmethod
+    def of_scope(cls, scope: Scope | None) -> Kind:
+        """The kind of a session with that scope."""
+        return cls(scope.value) if scope is not None else cls.UNSCOPED
+
+    @property
+    def slug(self) -> str:
+        """How trust.yaml's `permissions` section names it."""
+        return _KIND_SLUGS[self]
+
+
+_KIND_SLUGS = {
+    Kind.HUMAN: "user",
+    Kind.DEVICE: "device",
+    Kind.FOLDER: "manager",
+    Kind.UNSCOPED: "specialist",
+    Kind.LOGIN: "login",
+}
+
+
+class Relation(StrEnum):
+    """The caller's relation to a session (docs/design.md §4). The value is how trust.yaml's `permissions` section
+    names it; `prose` is how a sentence does."""
+
+    USER = "user"  # the caller is the user, and nothing in the chain is Claude
+    MANAGER = "manager"  # a folder scope, over a specialist it manages
+    D_MANAGER = "device-over-manager"  # a device scope, over a folder-scope staffer
+    D_UNMANAGED = "device-over-unmanaged"  # a device scope, over a specialist no manager holds
+    D_MANAGED = "device-over-managed"  # a device scope, over a specialist under a manager
+    D_DEVICE = "device-over-device"  # a device scope, over another device scope
+    D_VISITOR = "device-over-visitor"  # a device scope, over a staffer that lives on another machine
+    D_OTHER = "device-over-unstaffed"  # a device scope, over a session not on the staff
+    LOGIN_AUTOSTART = "login-over-autostart"  # the login unit, over an autostart staffer
+    SELF = "self"  # the session is the caller's own
+    NONE = "none"
+
+    @property
+    def prose(self) -> str:
+        """How a sentence names it."""
+        return _RELATION_PROSE[self]
+
+    @property
+    def slug(self) -> str | None:
+        """How trust.yaml's `permissions` section names it; None for the two it cannot name, since a session never
+        acts on itself and no rule allows no relation."""
+        return None if self in (Relation.SELF, Relation.NONE) else self.value
+
+    @classmethod
+    def named(cls) -> list[Relation]:
+        """The relations a rule can be written in, in the order they are listed."""
+        return [r for r in cls if r.slug is not None]
+
+
+_RELATION_PROSE = {
+    Relation.USER: "user",
+    Relation.MANAGER: "manager",
+    Relation.D_MANAGER: "device over a manager",
+    Relation.D_UNMANAGED: "device over an unmanaged specialist",
+    Relation.D_MANAGED: "device over a managed specialist",
+    Relation.D_DEVICE: "device over a device scope",
+    Relation.D_VISITOR: "device over a visitor",
+    Relation.D_OTHER: "device over a session not on the staff",
+    Relation.LOGIN_AUTOSTART: "the login unit, over an autostart staffer",
+    Relation.SELF: "self",
+    Relation.NONE: "none",
+}
+
+
+class Tag(StrEnum):
+    """A tag on a folder or a session, and what it refuses (docs/design.md §5)."""
+
+    MACHINE_BOUND = "machine-bound"
+    FOLDER_BOUND = "folder-bound"
+    NO_TRASH = "no-trash"
+    NO_PURGE = "no-purge"
+
+    @property
+    def meaning(self) -> str:
+        """What it refuses, in words."""
+        return _TAG_MEANINGS[self]
+
+    @property
+    def leaves_machine(self) -> bool:
+        """Whether it refuses a move to another machine."""
+        return self in (Tag.MACHINE_BOUND, Tag.FOLDER_BOUND)
+
+
+_TAG_MEANINGS = {
+    Tag.MACHINE_BOUND: "never sent or fetched to another machine",
+    Tag.FOLDER_BOUND: "never moved out of its folder, nor to another machine",
+    Tag.NO_TRASH: "trashed only by the user",
+    Tag.NO_PURGE: "its trash entry is deleted only when named",
+}
+
+
+class ItemState(StrEnum):
+    """The state of an open item."""
+
+    OPEN = "open"
+    WAITING = "waiting"
+    BLOCKED = "blocked"

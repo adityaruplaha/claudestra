@@ -10,13 +10,14 @@ which would otherwise put the guard back when the next session starts, and the C
 from __future__ import annotations
 
 from ..ops import completion, guard, unit
+from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
 
 
 class Uninstall(Action):
     verb = "uninstall"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
 
     def _plan(self, dry: bool) -> list[str]:

@@ -1,4 +1,4 @@
-"""Config layouts and their migrations (ops/migrate.py): each kind's steps, reading an older file through them, a
+"""Config layouts and their migrations (layouts.py, ops/migrate.py): each kind's steps, reading an older file through them, a
 newer one refused, `config migrate` across kinds and its undo, each machine's record, and the gate it gives."""
 
 from __future__ import annotations
@@ -6,16 +6,17 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from claudestra import checks
+from claudestra import checks, layouts
 from claudestra.actions.config_migrate import ConfigMigrate, needed
-from claudestra.caller import Refused
 from claudestra.cli import app
 from claudestra.context import Context
+from claudestra.errors import Refused
 from claudestra.model import Machine
 from claudestra.ops import migrate
 from claudestra.ops import open_items as items_ops
 from claudestra.ops import preferences as prefs
 from claudestra.portable import machine_id
+from claudestra.preferences import PREFERENCES
 
 from conftest import HERE, HUMAN, A, Home, run
 
@@ -27,11 +28,11 @@ def _trust(home: Home, version: int | None = None, other: bool = True) -> None:
     machines = f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {machine_id()}\n"
     if other:
         machines += f"  {OTHER}:\n    home: /home/u\n    machine_id: abc\n"
-    (home.config / "trust.yaml").write_text(f"version: {version or migrate.TRUST.version}\n{machines}")
+    (home.config / "trust.yaml").write_text(f"version: {version or layouts.TRUST.version}\n{machines}")
 
 
-@pytest.mark.parametrize("layout", migrate.LAYOUTS, ids=lambda layout: layout.key)
-def test_every_layout_has_a_step_from_each_older_version_and_refuses_a_newer_one(layout: migrate.Layout):
+@pytest.mark.parametrize("layout", layouts.LAYOUTS, ids=lambda layout: layout.key)
+def test_every_layout_has_a_step_from_each_older_version_and_refuses_a_newer_one(layout: layouts.Layout):
     assert sorted(layout.steps) == list(range(1, layout.version))
     raw, _ = layout.upgrade({"version": 1})
     assert raw["version"] == layout.version
@@ -43,19 +44,19 @@ def test_every_layout_has_a_step_from_each_older_version_and_refuses_a_newer_one
 
 def test_upgrade_works_on_a_copy_and_a_step_that_cannot_read_the_file_says_so():
     raw = {"version": 1, "machines": {"h": {"protected": ["~/x"]}}}
-    up, changed = migrate.TRUST.upgrade(raw)
+    up, changed = layouts.TRUST.upgrade(raw)
     assert raw["machines"]["h"]["protected"] == ["~/x"]
-    assert up["machines"]["h"]["protected"] == [{"folder": "~/x", "tags": list(migrate.V1_PROTECTED)}]
-    assert changed and up["version"] == migrate.TRUST.version
+    assert up["machines"]["h"]["protected"] == [{"folder": "~/x", "tags": list(layouts.V1_PROTECTED)}]
+    assert changed and up["version"] == layouts.TRUST.version
     with pytest.raises(Refused, match="cannot be read as version 1"):
-        migrate.TRUST.upgrade({"version": 1, "permissions": {"start": {"allow": 3}}})
+        layouts.TRUST.upgrade({"version": 1, "permissions": {"start": {"allow": 3}}})
 
 
 def test_an_older_preferences_file_is_read_through_its_steps_and_changes_only_after_its_migration(home: Home):
     _trust(home, other=False)
     home.acting(HUMAN)
     _trust(home, other=False)
-    retired = next(iter(migrate.RETIRED))
+    retired = next(iter(layouts.RETIRED))
     p = prefs.path(home.config)
     p.write_text(f"version: 1\n{retired}: always\nwhen-away: wait\n")
     assert prefs.load(home.config)["when-away"] == "wait" and retired not in prefs.load(home.config)
@@ -66,11 +67,11 @@ def test_an_older_preferences_file_is_read_through_its_steps_and_changes_only_af
     assert needed(Context.current().trust)
     m = ConfigMigrate()
     m.check()
-    assert m.describe()[0] == f"preferences.yaml: version 1 becomes version {migrate.PREFERENCES.version}"
+    assert m.describe()[0] == f"preferences.yaml: version 1 becomes version {layouts.PREFERENCES.version}"
     before = p.read_text()
     m.perform()
     raw = yaml.safe_load(p.read_text())
-    assert raw == {"version": migrate.PREFERENCES.version, "when-away": "wait"} and not prefs.problems(home.config)
+    assert raw == {"version": layouts.PREFERENCES.version, "when-away": "wait"} and not prefs.problems(home.config)
     m.undo()
     assert p.read_text() == before
     prefs.write(home.config, {"when-away": "wait"})
@@ -81,15 +82,15 @@ def test_an_older_preferences_file_is_read_through_its_steps_and_changes_only_af
 def test_a_renamed_preference_keeps_its_value_under_its_new_name(home: Home):
     _trust(home, other=False)
     p = prefs.path(home.config)
-    for old, new in migrate.RENAMED.items():
-        value = next(iter(prefs.PREFERENCES[new].choices))
+    for old, new in layouts.RENAMED.items():
+        value = next(iter(PREFERENCES[new].choices))
         p.write_text(f"version: 2\n{old}: {value}\n")
         assert prefs.load(home.config)[new] == value and old not in prefs.load(home.config)
 
 
 def test_a_newer_preferences_file_is_neither_read_nor_put_aside(home: Home):
     p = prefs.path(home.config)
-    p.write_text(f"version: {migrate.PREFERENCES.version + 1}\nwhen-away: wait\n")
+    p.write_text(f"version: {layouts.PREFERENCES.version + 1}\nwhen-away: wait\n")
     with pytest.raises(Refused, match="update claudestra"):
         prefs.load(home.config)
     with pytest.raises(Refused, match="update claudestra"):
@@ -102,12 +103,12 @@ def test_a_newer_staff_file_or_open_items_file_is_refused_naming_the_update(home
     home.acting(HUMAN)
     _trust(home, other=False)
     home.transcript(A, home.folder("w"))
-    home.staff_file(A, "one", {HERE: "~/w"}, f"version: {migrate.STAFF.version + 1}\n")
+    home.staff_file(A, "one", {HERE: "~/w"}, f"version: {layouts.STAFF.version + 1}\n")
     Context.current().refresh()
     t = Context.current().trust
     assert t.staff_file(A) is None and any("update claudestra" in e for e in t.errors)
     items_ops.path(home.config, A).parent.mkdir(parents=True, exist_ok=True)
-    items_ops.path(home.config, A).write_text(f"version: {migrate.OPEN_ITEMS.version + 1}\nitems: []\n")
+    items_ops.path(home.config, A).write_text(f"version: {layouts.OPEN_ITEMS.version + 1}\nitems: []\n")
     with pytest.raises(Refused, match="update claudestra"):
         items_ops.read(home.config, A)
 
@@ -146,7 +147,7 @@ def test_migrate_waits_for_every_other_machine_to_read_the_new_layout(home: Home
         p.write_text(yaml.safe_dump({"claudestra": "0.9.0", "reads": reads}))
     if record == "current":
         ConfigMigrate().perform()
-        assert yaml.safe_load((home.config / "trust.yaml").read_text())["version"] == migrate.TRUST.version
+        assert yaml.safe_load((home.config / "trust.yaml").read_text())["version"] == layouts.TRUST.version
         return
     with pytest.raises(Refused, match=f"(?i){OTHER}: .*update claudestra there"):
         ConfigMigrate().perform()
@@ -160,12 +161,12 @@ def test_doctor_warns_while_another_machine_has_left_no_record(home: Home):
     c = Context.current()
     c.refresh()
     machine = Machine(HERE, machine_id(), home.home)
-    [r] = checks.run(c.fs, ["config-sync"], trust=c.trust, machine=machine)
+    [r] = checks.run(c.fs, c.trust, machine, ["config-sync"])
     assert r.status == checks.WARN and OTHER in r.detail and "synced" in r.detail
     migrate.keep_record(home.config, OTHER, "0.9.0")
-    [r] = checks.run(c.fs, ["config-sync"], trust=c.trust, machine=machine)
+    [r] = checks.run(c.fs, c.trust, machine, ["config-sync"])
     assert r.status == checks.PASS and "0.9.0" in r.detail
     _trust(home, other=False)
     c.refresh()
-    [r] = checks.run(c.fs, ["config-sync"], trust=c.trust, machine=machine)
+    [r] = checks.run(c.fs, c.trust, machine, ["config-sync"])
     assert r.status == checks.NA

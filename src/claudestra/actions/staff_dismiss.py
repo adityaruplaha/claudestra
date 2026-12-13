@@ -6,18 +6,19 @@ starts it at login, since either would leave something nobody answers for.
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import staff as staff_ops
 from ..ops.common import log
+from ..vocabulary import Relation
 from .base import SessionAction
-from .permissions import D_UNMANAGED, MANAGER, USER, Relations
+from .permissions import Relations
 
 
 class Dismiss(SessionAction):
     """On a staffer (claudestra.session.Staffer)."""
 
     verb = "staff dismiss"
-    who = Relations(frozenset({USER, MANAGER, D_UNMANAGED}))
+    who = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
     needs: list[str] = []
     reversible = True
 

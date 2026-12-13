@@ -17,8 +17,9 @@ from typer._completion_classes import completion_init
 from typer.core import TyperGroup
 
 from ..actions.base import FS_CHECKS  # noqa: F401 - the commands import it from here
-from ..caller import Caller, Refused
+from ..caller import Caller
 from ..context import Context
+from ..errors import Refused
 from ..model import Model
 from . import output, ui
 from .ui import fail, out

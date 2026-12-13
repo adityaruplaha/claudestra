@@ -6,9 +6,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused, Unchanged
+from ..errors import Refused, Unchanged
 from ..ops import trust_file
-from ..trust import TAGS, tilde
+from ..trust import tilde
+from ..vocabulary import Kind, Tag
 from .base import Action
 from .permissions import Kinds, on_this_machine, require_kind
 
@@ -17,16 +18,16 @@ class Tags(Action):
     """On a folder (a Path) or a session (its ID)."""
 
     verb = "tags"
-    who = Kinds(frozenset({"human"}), frozenset({"device"}))
+    who = Kinds(frozenset({Kind.HUMAN}), frozenset({Kind.DEVICE}))
     needs: list[str] = []
     reversible = True
 
     def __init__(self, target: Path | str, add=(), remove=(), host: str | None = None):
         super().__init__(target)
-        self.add, self.remove, self.host = frozenset(add), frozenset(remove), host
+        self.add, self.remove, self.host = frozenset(add), frozenset(remove), host  # tags, as they were given
         self.before: str | None = None
         self.written = ""  # a folder as trust.yaml writes it
-        self.now: frozenset[str] = frozenset()  # the tags it has before the change
+        self.now: frozenset[Tag] = frozenset()  # the tags it has before the change
 
     @property
     def is_folder(self) -> bool:
@@ -44,8 +45,8 @@ class Tags(Action):
     def check(self) -> None:
         c = self.context
         given = self.add | self.remove
-        if not given or (unknown := sorted(t for t in given if t not in TAGS)):
-            raise Refused(f"say which tags: {', '.join(TAGS)}" + (f"; not {', '.join(unknown)}" if given else ""))
+        if not given or (unknown := sorted(t for t in given if t not in Tag)):
+            raise Refused(f"say which tags: {', '.join(Tag)}" + (f"; not {', '.join(unknown)}" if given else ""))
         if both := self.add & self.remove:
             raise Refused(f"{', '.join(sorted(both))} is both added and removed")
         if self.is_folder:
@@ -67,15 +68,15 @@ class Tags(Action):
     def authorize(self) -> None:
         super().authorize()
         if self.remove:
-            require_kind("removing a tag", self.subject, frozenset({"human"}))
+            require_kind("removing a tag", self.subject, frozenset({Kind.HUMAN}))
         if self.is_folder:
             on_this_machine(self, host=self.host or self.context.machine.hostname)
         else:
             on_this_machine(self, self.object)
 
     @property
-    def after(self) -> list[str]:
-        return sorted((self.now | self.add) - self.remove)
+    def after(self) -> list[Tag]:
+        return sorted(Tag(t) for t in (self.now | self.add) - self.remove)
 
     def describe(self) -> list[str]:
         was = ", ".join(sorted(self.now)) or "none"

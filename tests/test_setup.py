@@ -14,6 +14,7 @@ from claudestra.cli import app, setup, ui
 from claudestra.context import Context
 from claudestra.ops import completion, guard, unit
 from claudestra.ops import preferences as prefs
+from claudestra.preferences import PREFERENCES, Text
 
 from conftest import HERE, A, Answer, Home, run
 
@@ -27,7 +28,7 @@ def terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setenv("SHELL", "/bin/zsh")
     monkeypatch.setattr(unit.shutil, "which", lambda name: f"/opt/bin/{name}")
     # Enter at every text question, but the free-text preferences, which a person types an answer to.
-    free = [p.question for p in prefs.PREFERENCES.values() if isinstance(p, prefs.Text)]
+    free = [p.question for p in PREFERENCES.values() if isinstance(p, Text)]
     answers: dict[str, object] = {
         "confirm": True,
         "text": lambda message: "in my own words" if any(message.startswith(q) for q in free) else "",
@@ -150,8 +151,8 @@ def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_h
 
 
 def test_preferences_show_set_and_refuse(home: Home, as_him):
-    key = next(iter(prefs.PREFERENCES))
-    value = next(iter(prefs.PREFERENCES[key].choices))
+    key = next(iter(PREFERENCES))
+    value = next(iter(PREFERENCES[key].choices))
     r = run(app, [*home.cli_args(), "preferences", "list"])
     assert r.exit_code == 0 and f"{key}: -" in r.output and "not chosen" in r.output
     r = run(app, [*home.cli_args(), "preferences", "set", key, value, "-y"])
@@ -168,10 +169,10 @@ def test_preferences_show_set_and_refuse(home: Home, as_him):
 def test_preferences_are_set_by_the_user_alone(home: Home):
     from claudestra.actions.preferences_list import ShowPreferences
     from claudestra.actions.preferences_set import SetPreference
-    from claudestra.caller import Refused
+    from claudestra.errors import Refused
 
-    key = next(iter(prefs.PREFERENCES))
-    value = next(iter(prefs.PREFERENCES[key].choices))
+    key = next(iter(PREFERENCES))
+    value = next(iter(PREFERENCES[key].choices))
     home.acting(Caller("unscoped", A, "x", 1))
     with pytest.raises(Refused):
         SetPreference(key, value).perform()
@@ -180,8 +181,8 @@ def test_preferences_are_set_by_the_user_alone(home: Home):
 
 
 def test_a_broken_preferences_file_is_reported_and_written_afresh(home: Home, as_him):
-    key = next(iter(prefs.PREFERENCES))
-    value = next(iter(prefs.PREFERENCES[key].choices))
+    key = next(iter(PREFERENCES))
+    value = next(iter(PREFERENCES[key].choices))
     broken = prefs.path(home.config)
     broken.write_text("{not: [closed")
     r = run(app, [*home.cli_args(), "config", "check"])

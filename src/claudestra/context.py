@@ -15,11 +15,13 @@ from pathlib import Path
 from typing import ClassVar
 
 from . import checks
-from .caller import Caller, Refused, identify
+from .caller import Caller, identify
 from .claude_fs import ClaudeFS
+from .errors import Refused
 from .model import Machine, Model, build
 from .proctree import ClaudeProc, claude_chain
 from .trust import CONFIG_ENV, Trust, load, machine_problem, tilde
+from .vocabulary import Kind, Scope
 
 
 class Context:
@@ -145,7 +147,7 @@ class Context:
             return f"caller: {who}, not on the staff, so no scope"
         scope = self.trust.scope(sid)
         if sf.folder is not None:
-            where = f"over {tilde(sf.folder, home)}" if scope == "folder" else "on this machine"
+            where = f"over {tilde(sf.folder, home)}" if scope == Scope.FOLDER else "on this machine"
         else:
             where = "on " + ", ".join(sorted(sf.folders)) if sf.folders else "with no folder on any machine"
         return f"caller: {who}, " + (f"{scope} scope {where}" if scope else f"a specialist (no scope), {where}")
@@ -160,9 +162,9 @@ class Context:
         if self.trust.errors:
             raise Refused("the config has errors; see `claudestra config check`")
         subject = self.subject
-        if self.overridden and subject.kind != "human":
+        if self.overridden and subject.kind != Kind.HUMAN:
             raise Refused(f"--home, --config and ${CONFIG_ENV} are honoured for the user only")
-        if failed := checks.require(self.fs, needs, self.trust, self.machine):
+        if failed := checks.require(self.fs, self.trust, self.machine, needs):
             raise Refused("claudestra doctor fails " + "; ".join(f"{r.name} ({r.detail})" for r in failed))
         return subject
 

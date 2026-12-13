@@ -16,10 +16,12 @@ from claudestra.actions.staff_scope import StaffScope
 from claudestra.actions.tags import Tags
 from claudestra.actions.trash_purge import Purge
 from claudestra.actions.trash_restore import Restore
-from claudestra.caller import Caller, Refused
+from claudestra.caller import Caller
 from claudestra.context import Context
+from claudestra.errors import Refused
 from claudestra.ops import trash as trash_ops
 from claudestra.session import Session
+from claudestra.vocabulary import Relation, Scope
 
 from conftest import HERE, HUMAN, A, B, C, D, Home
 
@@ -34,8 +36,8 @@ def _staff(home: Home):
     home.transcript(C, home.folder("w/sub"))
     home.staff_file(C, "spec", {HERE: "~/w/sub"})
     c = home.acting(HUMAN)
-    StaffScope(A, "device").perform()
-    StaffScope(B, "folder").perform()
+    StaffScope(A, Scope.DEVICE).perform()
+    StaffScope(B, Scope.FOLDER).perform()
     return c, w
 
 
@@ -94,14 +96,14 @@ def test_changing_the_rules_is_the_users_alone(home: Home):
 def test_the_rules_follow_the_overrides(home: Home):
     c, w = _staff(home)
     rules = perm.matrix()
-    assert perm.MANAGER in rules["session stop"].effective("session stop")
+    assert Relation.MANAGER in rules["session stop"].effective("session stop")
     ChangePermissions("deny", "session stop", "manager").perform()
     ChangePermissions("allow", "session stop", "device-over-managed").perform()
     assert rules["session stop"].effective("session stop") == {
-        perm.USER,
-        perm.D_MANAGER,
-        perm.D_UNMANAGED,
-        perm.D_MANAGED,
+        Relation.USER,
+        Relation.D_MANAGER,
+        Relation.D_UNMANAGED,
+        Relation.D_MANAGED,
     }
     c._subject = Caller("folder", B, "mgr", 1, folder=w)
     with pytest.raises(Refused, match="relation to it is manager; session stop needs one of"):
@@ -121,11 +123,11 @@ def test_a_device_scope_takes_over_trust_changes_the_user_delegates(home: Home):
     c._subject = Caller("device", A, "dev", 1)
     StaffScope(B, None).perform()
     assert Context.current().trust.scope(B) is None
-    StaffScope(B, "folder").perform()  # B is now a specialist no manager holds: device-over-unmanaged
-    StaffScope(C, "folder").perform()  # under B's folder, a managed specialist
+    StaffScope(B, Scope.FOLDER).perform()  # B is now a specialist no manager holds: device-over-unmanaged
+    StaffScope(C, Scope.FOLDER).perform()  # under B's folder, a managed specialist
     assert Context.current().trust.scope(C) == "folder"
     with pytest.raises(Refused, match="device scope is for the user"):
-        StaffScope(B, "device").perform()
+        StaffScope(B, Scope.DEVICE).perform()
     StaffAutostart(B, add=True).perform()
     with pytest.raises(Refused, match="for its own machine"):
         Tags(Path("/home/far/lab"), add=["machine-bound"], host="far").perform()

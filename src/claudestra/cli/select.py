@@ -19,8 +19,8 @@ from typing import Annotated, Any
 import questionary
 import typer
 
-from ..caller import Refused
 from ..claude_fs import UUID
+from ..errors import Refused
 from ..ops import trash as trash_ops
 from ..portable import given_folder
 from . import listing, ui

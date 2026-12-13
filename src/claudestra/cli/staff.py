@@ -11,9 +11,10 @@ from rich.text import Text
 
 from ..actions.staff_autostart import StaffAutostart
 from ..actions.staff_scope import StaffScope
-from ..caller import Refused
 from ..context import Context
+from ..errors import Refused
 from ..ops import preferences as prefs
+from ..vocabulary import Scope
 from . import listing, select
 from .base import Ctx, Group, refusing, staff_app
 from .output import Changes, Shown
@@ -37,7 +38,7 @@ OLD_SESSION = select.Text("Old session ID:", "the old session's full ID")
 def _bound_device(sid: str) -> bool:
     """A device scope, while the user's preference binds device scopes to their own machines."""
     t = Context.current().trust
-    return t.scope(sid) == "device" and prefs.device_scopes_bound(t.config)
+    return t.scope(sid) == Scope.DEVICE and prefs.device_scopes_bound(t.config)
 
 
 ELSEWHERE = select.Staffers(  # local-folder assign: a staffer that lives on another machine, but no bound device scope
@@ -85,7 +86,7 @@ def staff_list(
     t_ = c.trust
     lives_here = set(c.model.sessions)
     scopes = {x.strip() for x in scope.split(",") if x.strip()} if scope is not None else None
-    if scopes is not None and (not scopes or not scopes <= {"device", "folder"}):
+    if scopes is not None and (not scopes or not scopes <= set(Scope)):
         raise fail("--scope takes device, folder, or both, comma-separated")
 
     def wanted(sf) -> bool:
@@ -363,8 +364,9 @@ def history_add(
     return changes
 
 
+NO_SCOPE = "none"  # how the command line says a staffer has no scope
 SCOPE = select.OneOf(
-    {"device": "the machine's top manager", "folder": "a manager of its folder", "none": "a specialist"},
+    {Scope.DEVICE: "the machine's top manager", Scope.FOLDER: "a manager of its folder", NO_SCOPE: "a specialist"},
     "a scope",
     "Which scope?",
 )
@@ -386,14 +388,14 @@ def scope(
     a device scope's where the user allows it). With no scope given off a terminal, show the one it has."""
     c: Ctx = ctx.obj
     sid = STAFFER.get(staffer)
-    now = c.trust.scopes.get(sid) or "none"
+    now = c.trust.scopes.get(sid) or NO_SCOPE
     if value is None and not interactive():
         name = c.name_of(sid) or sid
         return Shown({"staffer": name, "session": sid, "scope": now}, [Text(f"{name}: {now}")])
     chosen = value if value is not None else SCOPE.where(message="Which scope?", current=now).get()
     chosen = SCOPE.resolve(chosen)
     changes = Changes()
-    changes.one(c.name_of(sid) or sid, StaffScope(sid, None if chosen == "none" else chosen))
+    changes.one(c.name_of(sid) or sid, StaffScope(sid, None if chosen == NO_SCOPE else Scope(chosen)))
     return changes
 
 

@@ -14,11 +14,14 @@ import contextlib
 from collections.abc import Callable
 from typing import Any, ClassVar
 
-from ..caller import Caller, Refused
+from ..caller import Caller
 from ..context import Context
+from ..errors import Refused
 from ..ops.common import locked
 from .permissions import Anyone, Rule
 
+# What a run is refused with when its plan is not the one that was shown.
+PLAN_CHANGED = "something changed while you were deciding; run it again to see the new plan"
 # The doctor checks an action that changes session files depends on.
 FS_CHECKS = ["pid-files", "proc-start", "slug-rule", "transcript-ids"]
 
@@ -26,6 +29,7 @@ FS_CHECKS = ["pid-files", "proc-start", "slug-rule", "transcript-ids"]
 class Action:
     verb: ClassVar[str]
     who: ClassVar[Rule]  # who may take it (permissions.py), declared by every action
+    needs: ClassVar[list[str]]  # the doctor checks it depends on, declared by every action that changes something
     reversible: ClassVar[bool] = False  # if so, it overrides undo()
     changes: ClassVar[bool] = True  # False: no preamble, no confirmation, no lock (ReadOnlyAction)
     locks: ClassVar[bool] = True  # False: all of perform but the lock (Attach, whose process becomes tmux)
@@ -34,11 +38,14 @@ class Action:
     )
 
     def __init_subclass__(cls, **kwargs):
-        """An action that forgets who may take it, or says it can be undone without saying how, fails
-        when its module is imported rather than at the first refusal."""
+        """An action that forgets who may take it, or which doctor checks it depends on where it changes
+        something, or says it can be undone without saying how, fails when its module is imported rather than at
+        the first refusal."""
         super().__init_subclass__(**kwargs)
         if "verb" in cls.__dict__ and not hasattr(cls, "who"):
             raise TypeError(f"{cls.__name__} does not declare who may take it")
+        if "verb" in cls.__dict__ and cls.changes and not hasattr(cls, "needs"):
+            raise TypeError(f"{cls.__name__} does not declare the doctor checks it needs")
         if cls.reversible and cls.undo is Action.undo:
             raise TypeError(f"{cls.__name__} is reversible but has no undo()")
 
@@ -72,8 +79,6 @@ class Action:
 
     # --- performing it: what every action that changes something shares ---------------------
 
-    needs: ClassVar[list[str]] = FS_CHECKS  # the doctor checks it depends on
-
     def perform(self, go_ahead: Callable[[list[str]], bool] = lambda plan: True) -> Any:
         """Check, authorize and describe it; ask `go_ahead` with the plan (False for a dry run or a no);
         then, inside the lock, check and authorize again from a fresh read of the disk, refuse if the plan
@@ -95,7 +100,7 @@ class Action:
             self.check()
             self.authorize()
             if self.describe() != plan:
-                raise Refused("something changed while you were deciding; run it again to see the new plan")
+                raise Refused(PLAN_CHANGED)
             try:
                 return self.run()
             finally:
@@ -121,6 +126,7 @@ class Transaction(Action):
 
     verb = "transaction"
     who = Anyone("each step is authorized as its own verb")
+    needs = []  # those of its steps, once it has them
 
     def __init__(self, actions: list[Action]):
         super().__init__(actions)

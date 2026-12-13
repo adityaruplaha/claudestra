@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .. import checks
-from ..caller import Refused
+from ..errors import Refused
 from .base import ReadOnlyAction
 
 
@@ -20,4 +20,4 @@ class Doctor(ReadOnlyAction):
 
     def run(self) -> list[checks.Result]:
         c = self.context
-        return checks.run(c.fs, self.names or None, self.deep, c.trust, c.machine)
+        return checks.run(c.fs, c.trust, c.machine, self.names or None, self.deep)

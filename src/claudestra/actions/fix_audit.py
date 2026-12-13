@@ -8,7 +8,7 @@ the caller may take run together as a transaction, and the rest are reported as 
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from .base import Action, Transaction
 from .permissions import Anyone
 

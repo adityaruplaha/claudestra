@@ -3,11 +3,12 @@ session. Only the staff file's name line changes. `audit --fix` takes it for eve
 
 from __future__ import annotations
 
-from ..caller import Refused, Unchanged
+from ..errors import Refused, Unchanged
 from ..ops.common import log
 from ..trust import set_staff_name
+from ..vocabulary import Relation
 from .base import SessionAction
-from .permissions import D_MANAGED, D_MANAGER, D_UNMANAGED, MANAGER, SELF, USER, Relations
+from .permissions import Relations
 
 
 class SetStaffName(SessionAction):
@@ -15,7 +16,19 @@ class SetStaffName(SessionAction):
 
     verb = "fix-name"
     # Who may rename the staffer, and the staffer itself: its staff file is its own to keep.
-    who = Relations(frozenset({USER, SELF, MANAGER, D_MANAGER, D_UNMANAGED, D_MANAGED}))
+    who = Relations(
+        frozenset(
+            {
+                Relation.USER,
+                Relation.SELF,
+                Relation.MANAGER,
+                Relation.D_MANAGER,
+                Relation.D_UNMANAGED,
+                Relation.D_MANAGED,
+            }
+        )
+    )
+    needs = ["transcript-ids"]  # the title its name follows is read from the transcript
     reversible = True
 
     def __init__(self, staffer):

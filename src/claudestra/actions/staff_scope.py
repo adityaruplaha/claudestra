@@ -4,23 +4,25 @@ Device scope is the user's alone to give, and to take away."""
 
 from __future__ import annotations
 
-from ..caller import Refused, Unchanged
 from ..claude_fs import UUID
+from ..errors import Refused, Unchanged
 from ..ops import trust_file
-from ..trust import SCOPES
+from ..vocabulary import Kind, Relation, Scope
 from .base import Action
-from .permissions import D_MANAGED, D_MANAGER, D_UNMANAGED, USER, Relations, on_this_machine, require_kind
+from .permissions import Relations, on_this_machine, require_kind
 
 
 class StaffScope(Action):
     """A staffer's scope becomes `scope`, or with None, it has none."""
 
     verb = "staff scope"
-    who = Relations(frozenset({USER}), frozenset({D_UNMANAGED, D_MANAGED, D_MANAGER}))
+    who = Relations(
+        frozenset({Relation.USER}), frozenset({Relation.D_UNMANAGED, Relation.D_MANAGED, Relation.D_MANAGER})
+    )
     needs: list[str] = []
     reversible = True
 
-    def __init__(self, session_id: str, scope: str | None):
+    def __init__(self, session_id: str, scope: Scope | None):
         super().__init__(session_id)
         self.scope = scope
         self.before: str | None = None
@@ -29,16 +31,14 @@ class StaffScope(Action):
         c, sid = self.context, self.object
         if not UUID.match(sid):
             raise Refused(f"{sid!r} is not a full session ID")
-        if self.scope is not None and self.scope not in SCOPES:
-            raise Refused(f"a scope is {' or '.join(SCOPES)}, not {self.scope!r}")
         if c.trust.staff_file(sid) is None:
             raise Refused(f"{sid} is not on the staff; a scope is a staffer's, so hire it first")
         if c.trust.scopes.get(sid) == self.scope:
             raise Unchanged(f"{sid} has {f'{self.scope} scope' if self.scope else 'no scope'} already")
 
     def authorize(self) -> None:
-        if "device" in (self.scope, self.context.trust.scopes.get(self.object)):
-            require_kind("giving or taking away device scope", self.subject, frozenset({"human"}))
+        if Scope.DEVICE in (self.scope, self.context.trust.scopes.get(self.object)):
+            require_kind("giving or taking away device scope", self.subject, frozenset({Kind.HUMAN}))
         super().authorize()
         on_this_machine(self, self.object)
 

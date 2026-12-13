@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import guard as guard_ops
 from ..ops.common import locked
 from .base import Action

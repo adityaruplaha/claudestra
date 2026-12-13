@@ -7,9 +7,9 @@ from pathlib import Path
 
 import yaml
 
-from ..caller import Refused
+from ..errors import Refused
 from ..portable import atomic_write_text
-from ..trust import DISMISSED, STAFF, STAFF_HEADER
+from ..trust import DISMISSED, STAFF, STAFF_HEADER, StaffFile, update_staff_file
 
 
 def staff_path(config: Path, sid: str) -> Path:
@@ -85,8 +85,6 @@ def unhire(config: Path, sid: str, was_dismissed: str | None) -> None:
 
 def add_history(file: Path, old: str, when: str, reason: str | None) -> None:
     """Add a session the staffer had before to the end of its staff file's history."""
-    from ..trust import StaffFile, update_staff_file
-
     entry = {"session": old, "rotated": when, **({"reason": reason} if reason else {})}
     update_staff_file(StaffFile(file, "", "", None, {}, ""), lambda raw: raw.setdefault("history", []).append(entry))
 
@@ -94,8 +92,6 @@ def add_history(file: Path, old: str, when: str, reason: str | None) -> None:
 def set_pending_rotation(file: Path, entry: dict | None) -> dict | None:
     """Log the rotation a staffer's next start carries out in its staff file, or with None drop it. Returns the one
     it replaces, or None."""
-    from ..trust import StaffFile, update_staff_file
-
     before: dict = {}
 
     def change(raw: dict) -> None:

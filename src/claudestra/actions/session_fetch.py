@@ -4,16 +4,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import preferences as prefs
 from ..ops import transfer
-from .base import Action
+from ..vocabulary import Kind, Scope
+from .base import FS_CHECKS, Action
 from .permissions import Kinds
 
 
 class Fetch(Action):
     verb = "session fetch"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({Kind.HUMAN}))
+    needs = FS_CHECKS
 
     def __init__(
         self, session_id: str, host: str, src: str | None = None, dest: Path | None = None, copy_memory: bool = False
@@ -44,7 +46,7 @@ class Fetch(Action):
         )
 
     def _device_scope(self) -> bool:
-        return self.context.trust.scope(self.object) == "device"
+        return self.context.trust.scope(self.object) == Scope.DEVICE
 
     def check(self) -> None:
         if self._device_scope() and prefs.device_scopes_bound(self.context.trust.config):

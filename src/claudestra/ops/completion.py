@@ -14,7 +14,7 @@ from pathlib import Path
 
 from typer._completion_shared import get_completion_script
 
-from ..portable import atomic_write_text
+from ..portable import atomic_write_text, xdg
 
 SHELLS = ("zsh", "bash", "fish")
 MARK = "# claudestra: shell completion"
@@ -36,13 +36,13 @@ def script(shell: str) -> str:
 
 
 def _data(home: Path) -> Path:
-    return Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+    return xdg("XDG_DATA_HOME", home, ".local/share")
 
 
 def files(shell: str, home: Path) -> tuple[Path, Path | None]:
     """Where the script goes, and the startup file that sources it (none for fish)."""
     if shell == "fish":
-        conf = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+        conf = xdg("XDG_CONFIG_HOME", home, ".config")
         return conf / "fish" / "completions" / "claudestra.fish", None
     rc = Path(os.environ.get("ZDOTDIR") or home) / ".zshrc" if shell == "zsh" else home / ".bashrc"
     return _data(home) / "claudestra" / f"completion.{shell}", rc
@@ -79,8 +79,8 @@ def install(shell: str, home: Path, dry: bool) -> list[str]:
         if want not in text:
             kept = [x for x in text.splitlines() if not x.endswith(MARK)]  # an older line of ours goes
             out.append(f"{'would add' if dry else 'add'} to {rc}: {want}")
-            if not dry:  # written where it really is, so a startup file kept as a symlink stays one
-                atomic_write_text(rc.resolve(), "\n".join([*kept, want]) + "\n")
+            if not dry:
+                atomic_write_text(rc, "\n".join([*kept, want]) + "\n")
     return out or [f"completion for {shell} is in place"]
 
 
@@ -97,5 +97,5 @@ def uninstall(home: Path, dry: bool) -> list[str]:
             out.append(f"{'would take' if dry else 'take'} claudestra's line out of {rc}")
             if not dry:
                 kept = [x for x in text.splitlines() if not x.endswith(MARK)]
-                atomic_write_text(rc.resolve(), "\n".join(kept) + "\n")
+                atomic_write_text(rc, "\n".join(kept) + "\n")
     return out

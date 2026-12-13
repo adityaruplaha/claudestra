@@ -4,15 +4,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import trash as trash_ops
-from .base import SessionAction
-from .permissions import D_OTHER, USER, Relations, require_user_if_tagged
+from ..vocabulary import Relation, Tag
+from .base import FS_CHECKS, SessionAction
+from .permissions import Relations, require_user_if_tagged
 
 
 class Trash(SessionAction):
     verb = "trash add"
-    who = Relations(frozenset({USER, D_OTHER}))
+    who = Relations(frozenset({Relation.USER, Relation.D_OTHER}))
+    needs = FS_CHECKS
     reversible = True
 
     def __init__(self, session, recent_minutes: float = 10.0):
@@ -31,7 +33,7 @@ class Trash(SessionAction):
 
     def authorize(self) -> None:
         super().authorize()
-        require_user_if_tagged("trashing", self, self.session, "no-trash")
+        require_user_if_tagged("trashing", self, self.session, Tag.NO_TRASH)
 
     def describe(self) -> list[str]:
         p = self.plan
@@ -40,9 +42,9 @@ class Trash(SessionAction):
         ]
 
     def run(self) -> Path:
-        self.entry = trash_ops.apply(self.context.fs, self, self.plan)
+        self.entry = trash_ops.apply(self.context.fs, self.subject, self.plan)
         return self.entry
 
     def undo(self) -> None:
-        trash_ops.restore(self.context.fs, self, self.entry.name, dry=False)
+        trash_ops.restore(self.context.fs, self.subject, self.entry.name, dry=False)
         self.context.refresh()

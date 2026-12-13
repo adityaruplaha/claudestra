@@ -3,13 +3,14 @@ is tracked. Its manager's, or the user's; a specialist reports to its manager in
 
 from __future__ import annotations
 
-from ..caller import Refused
 from ..context import Context
+from ..errors import Refused
 from ..ops import open_items as items_ops
 from ..ops.common import log
 from ..session import Session
+from ..vocabulary import ItemState, Relation
 from .base import SessionAction
-from .permissions import SELF, USER, Relations
+from .permissions import Relations
 
 CHANGEABLE = ("title", "description", "state", "waiting_on", "where")
 
@@ -18,7 +19,7 @@ class OpenItemUpdate(SessionAction):
     """On the manager that holds the item, found from the item's ULID."""
 
     verb = "open-items update"
-    who = Relations(frozenset({USER, SELF}))
+    who = Relations(frozenset({Relation.USER, Relation.SELF}))
     needs: list[str] = []
     reversible = True
 
@@ -43,8 +44,8 @@ class OpenItemUpdate(SessionAction):
             v = v.strip() if isinstance(v, str) else v
             if k == "title" and not v:
                 raise Refused("an open item needs a title")
-            if k == "state" and v not in items_ops.STATES:
-                raise Refused(f"state is one of {', '.join(items_ops.STATES)}")
+            if k == "state" and v not in ItemState:
+                raise Refused(f"state is one of {', '.join(ItemState)}")
             new[k] = items_ops.resolve_wait(c.trust, v) if k == "waiting_on" else v
         self.new = new
 

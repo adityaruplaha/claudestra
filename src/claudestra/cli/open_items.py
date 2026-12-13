@@ -18,6 +18,7 @@ from ..actions.open_items_search import OpenItemsSearch
 from ..actions.open_items_update import OpenItemUpdate
 from ..ops import open_items as items_ops
 from ..session import Session
+from ..vocabulary import Kind
 from . import listing, select
 from .base import Ctx, open_items_app, refusing
 from .output import Changes, Shown
@@ -57,7 +58,7 @@ def _whose(c: Ctx, session: str | None, everything: bool) -> tuple[str | None, b
     """The staffer given, or the caller's own project; the user, giving none at a terminal, picks one or all."""
     if everything or session is not None:
         return (None if everything else PROJECT.get(session)), everything or session == "all"
-    if c.subject.kind == "human":
+    if c.subject.kind == Kind.HUMAN:
         picked = PROJECT.get(None)
         return (None, True) if picked == "all" else (picked, False)
     return None, False
@@ -74,7 +75,7 @@ def list_(
     c: Ctx = ctx.obj
     sid, everything = _whose(c, session, everything)
     found = refusing(lambda: OpenItemsList(sid, everything, waiting_on).perform())
-    return _rows(c, found, owners=everything or c.subject.kind == "human", empty="no open items")
+    return _rows(c, found, owners=everything or c.subject.kind == Kind.HUMAN, empty="no open items")
 
 
 @open_items_app.command()

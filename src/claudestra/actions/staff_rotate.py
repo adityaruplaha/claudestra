@@ -26,7 +26,7 @@ from __future__ import annotations
 import uuid
 
 from .. import portable
-from ..caller import Refused, Unchanged
+from ..errors import Refused, Unchanged
 from ..ops import open_items as items_ops
 from ..ops import staff as staff_ops
 from ..ops import trash as trash_ops
@@ -34,17 +34,9 @@ from ..ops import trust_file
 from ..ops.common import log
 from ..runners import Launch
 from ..trust import tilde
+from ..vocabulary import Kind, Relation, Tag
 from .base import SessionAction, tmux
-from .permissions import (
-    D_MANAGED,
-    D_MANAGER,
-    D_UNMANAGED,
-    MANAGER,
-    USER,
-    Relations,
-    on_this_machine,
-    require_user_if_tagged,
-)
+from .permissions import Relations, on_this_machine, require_user_if_tagged
 
 
 def in_trust(context, sid: str) -> bool:
@@ -57,9 +49,11 @@ class Rotate(SessionAction):
     """On a staffer (claudestra.session.Staffer): log the rotation its next start carries out, or drop it."""
 
     verb = "staff rotate"
-    who = Relations(frozenset({USER, MANAGER, D_UNMANAGED}))
+    who = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
     in_trust = Relations(
-        frozenset({USER}), frozenset({D_MANAGER, D_UNMANAGED, D_MANAGED}), key="rotate a staffer in trust.yaml"
+        frozenset({Relation.USER}),
+        frozenset({Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED}),
+        key="rotate a staffer in trust.yaml",
     )
     also = (in_trust,)
     needs = ["pid-files", "proc-start"]
@@ -112,12 +106,12 @@ class Rotate(SessionAction):
         self.plan = trash_ops.plan(c.fs, c.trust, r, self.recent_minutes) if r is not None else None
         if self.reason is None:
             raise Refused("say why it is rotated, for its history, with --reason")
-        if self.brief is None and self.subject.kind != "human":
+        if self.brief is None and self.subject.kind != Kind.HUMAN:
             raise Refused("a session that rotates a staffer gives its brief, where the work stands; use --prompt")
 
     def authorize(self) -> None:
         if self.staffer.record is not None and not self.cancel:  # its old session goes to the trash
-            require_user_if_tagged("rotating, which trashes the old session,", self, self.staffer, "no-trash")
+            require_user_if_tagged("rotating, which trashes the old session,", self, self.staffer, Tag.NO_TRASH)
         if not in_trust(self.context, self.staffer.id):
             super().authorize()
             return

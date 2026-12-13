@@ -18,6 +18,7 @@ from ..actions.whoami import Whoami
 from ..ops import remote_control
 from ..ops.audit import REPORTS
 from ..proctree import describe as describe_chain
+from ..vocabulary import Kind
 from .base import Ctx, app, refusing
 from .output import Changes, Shown
 from .session import ANY, lifecycle
@@ -54,7 +55,7 @@ def whoami(
     if me.chain:  # restricted mode is announced before every command; here, every Claude process found
         text.append(Text("Claude processes in the chain, nearest first:", style="bold"))
         text += [Text("    " + p.describe()) for p in me.chain]
-    if sub.kind == "folder":
+    if sub.kind == Kind.FOLDER:
         text.append(
             Text(f"folder: {sub.folder}") if sub.folder else Text(f"folder: none, because {sub.note}", style="red")
         )
@@ -161,7 +162,7 @@ def doctor(
 
 def _may_offer_remote_control(c: Ctx) -> bool:
     """Whether to offer to turn Remote Control on: at the user's terminal, where the user's settings can."""
-    return interactive() and c.subject.kind == "human" and remote_control.effective(c.fs)[0] is not True
+    return interactive() and c.subject.kind == Kind.HUMAN and remote_control.effective(c.fs)[0] is not True
 
 
 @app.command()

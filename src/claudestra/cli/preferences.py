@@ -10,23 +10,23 @@ from rich.text import Text
 
 from ..actions.preferences_list import ShowPreferences
 from ..actions.preferences_set import SetPreference
-from ..ops import preferences as prefs
+from ..preferences import PREFERENCES, Choice
 from . import select
 from .base import preferences_app, refusing
 from .output import Changes, Shown
 
 KEY = select.OneOf(
-    {k: p.question for k, p in prefs.PREFERENCES.items()},
+    {k: p.question for k, p in PREFERENCES.items()},
     "a preference",
     "Which preference?",
-    help=f"One of {', '.join(prefs.PREFERENCES)}; picked at a terminal.",
+    help=f"One of {', '.join(PREFERENCES)}; picked at a terminal.",
 )
 
 
 def value_of(key: str, token: str | None = None):
     """A preference's value: given, or at a terminal picked from its choices or typed; as its preference takes it."""
-    pref = prefs.PREFERENCES[key]
-    if isinstance(pref, prefs.Choice):
+    pref = PREFERENCES[key]
+    if isinstance(pref, Choice):
         return select.OneOf(pref.choices, "a value", pref.question).get(token)
     return refusing(lambda: select.Text(f"{pref.question} ({pref.takes})", "a value").get(token))
 
@@ -35,7 +35,7 @@ def value_of(key: str, token: str | None = None):
 def list_() -> Shown:
     """Every preference, its value, and what that means; one not chosen says what holds until it is."""
     shown = refusing(ShowPreferences().perform)
-    means = {k: prefs.PREFERENCES[k].means(v) for k, v in shown.items()}
+    means = {k: PREFERENCES[k].means(v) for k, v in shown.items()}
     return Shown(
         {k: {"value": v, "means": means[k]} for k, v in shown.items()},
         [

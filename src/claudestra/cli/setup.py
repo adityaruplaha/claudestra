@@ -16,10 +16,12 @@ from ..actions.machine import ChangeMachine
 from ..actions.preferences_set import SetPreference
 from ..actions.staff_autostart import StaffAutostart
 from ..actions.staff_scope import StaffScope
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import completion, guard, remote_control
 from ..ops import preferences as prefs
+from ..preferences import PREFERENCES
 from ..trust import machine_problem
+from ..vocabulary import Kind, Scope
 from . import listing, select
 from .base import Ctx, app
 from .output import Changes
@@ -57,7 +59,7 @@ def setup(ctx: typer.Context) -> None:
         raise fail(
             "setup asks its questions at a terminal; run it there, or run each `claudestra install` step on its own"
         )
-    if c.subject.kind != "human" or c.restricted:
+    if c.subject.kind != Kind.HUMAN or c.restricted:
         raise fail("setup is the user's, at a terminal with no Claude process in the chain that called it")
     host = c.machine.hostname
     dry = OPTIONS.dry
@@ -95,7 +97,7 @@ def setup(ctx: typer.Context) -> None:
     c.refresh()
 
     if c.trust.autostart(host):
-        r = checks.check_login_unit(c.fs, False, c.trust, c.machine)
+        [r] = checks.run(c.fs, c.trust, c.machine, ["login-unit"])
         if _step("the login unit", r.detail if r.status == checks.PASS else None):
             _do(c.install_login_unit(), dry)
 
@@ -105,9 +107,7 @@ def setup(ctx: typer.Context) -> None:
         _do(c.install_completion(shell), dry)
 
     for key, value in prefs.load(c.trust.config).items():
-        if _step(
-            f"preference: {key}", f"{value} ({prefs.PREFERENCES[key].means(value)})" if value is not None else None
-        ):
+        if _step(f"preference: {key}", f"{value} ({PREFERENCES[key].means(value)})" if value is not None else None):
             _do(SetPreference(key, value_of(key)), dry)
 
     out.print(Text("\nsetup has done what it can; `claudestra doctor` checks the rest.", style="bold"))
@@ -142,7 +142,7 @@ def _device_manager(c: Ctx, dry: bool) -> None:
             return
         got = spawn.session.id
         c.refresh()
-    _do(StaffScope(got, "device"), dry)
+    _do(StaffScope(got, Scope.DEVICE), dry)
 
 
 @app.command()

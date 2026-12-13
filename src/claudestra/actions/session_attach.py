@@ -5,15 +5,16 @@ from __future__ import annotations
 
 import os
 
-from ..caller import Refused
+from ..errors import Refused
 from ..runners import TMUX_SESSION
+from ..vocabulary import Kind
 from .base import Action, tmux
 from .permissions import Kinds
 
 
 class Attach(Action):
     verb = "session attach"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
     locks = False  # this process becomes tmux, which would hold the lock for as long as the user is attached
 

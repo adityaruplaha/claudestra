@@ -4,7 +4,7 @@ staff file then names that machine's folder too, so that it keeps one. Whose it 
 
 from __future__ import annotations
 
-from ..caller import Refused, Unchanged
+from ..errors import Refused, Unchanged
 from ..ops.common import log
 from ..trust import tilde, update_staff_file
 from .base import SessionAction
@@ -16,6 +16,7 @@ class RemoveLocalFolder(SessionAction):
 
     verb = "staff local-folder remove"
     who = AssignLocalFolder.who
+    needs = []
     reversible = True
 
     def __init__(self, staffer):

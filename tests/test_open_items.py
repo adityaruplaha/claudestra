@@ -15,8 +15,9 @@ from claudestra.actions.open_items_reassign import OpenItemReassign
 from claudestra.actions.open_items_search import OpenItemsSearch
 from claudestra.actions.open_items_update import OpenItemUpdate
 from claudestra.actions.staff_history_list import StaffHistoryList
-from claudestra.caller import Caller, Refused
+from claudestra.caller import Caller
 from claudestra.context import Context
+from claudestra.errors import Refused
 from claudestra.ops import audit
 from claudestra.ops import open_items as items_ops
 from claudestra.session import Session

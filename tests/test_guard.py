@@ -209,3 +209,21 @@ def test_uninstall_takes_out_what_claudestra_added_and_keeps_the_rest(
     assert data["model"] == "opus" and data["permissions"]["deny"] == ["Bash(rm *)"]
     assert data["hooks"]["PreToolUse"] == [] and data["remoteControlAtStartup"] is True
     assert not (home.config / "guard.py").exists() and rc.read_text() == "export A=1\n"
+
+
+@pytest.mark.parametrize("command", [["install", "guard"], ["install", "remote-control"], ["uninstall"]])
+def test_a_settings_file_kept_as_a_symlink_stays_one(home: Home, as_him, tmp_path: Path, command: list[str]):
+    """The user's settings may be a link into a folder they keep elsewhere: a change is written to the file the
+    link points to."""
+    real = tmp_path / "dotfiles" / "settings.json"
+    real.parent.mkdir()
+    real.write_text(json.dumps({"model": "opus"}))
+    settings(home).unlink(missing_ok=True)
+    settings(home).symlink_to(real)
+    if command == ["uninstall"]:
+        assert run(app, [*home.cli_args(), "install", "guard", "-y"]).exit_code == 0
+    before = real.read_text()
+    assert run(app, [*home.cli_args(), *command, "-y"]).exit_code == 0
+    assert settings(home).is_symlink() and settings(home).resolve() == real
+    assert real.read_text() != before and json.loads(real.read_text())["model"] == "opus"
+    assert [p.name for p in real.parent.iterdir()] == ["settings.json"]  # and nothing is left beside it

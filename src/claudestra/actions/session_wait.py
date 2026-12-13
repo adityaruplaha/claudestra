@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 
-from ..caller import Refused
+from ..errors import Refused
 from .base import ReadOnlyAction
 
 POLL = 0.5

@@ -4,7 +4,7 @@ session in the chain of command and its peers (docs/design.md §3)."""
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from .base import ReadOnlyAction, tmux
 from .permissions import require_may_read
 

@@ -14,6 +14,8 @@ from typing import Any
 from rich.table import Table
 from rich.text import Text
 
+from ..versions import version_key
+from ..vocabulary import ItemState, Scope
 from .output import Shown
 
 Cell = str | Text
@@ -66,9 +68,9 @@ def name(text: str | None) -> Text:
     return Text(text or "-", style="bold")
 
 
-def scope(sc: str | None) -> Text:
+def scope(sc: Scope | None) -> Text:
     """A scope: a device scope stands out more than a folder one; a specialist has none."""
-    return Text(sc or "-", style={"device": "bold magenta", "folder": "magenta"}.get(sc or "", "dim"))
+    return Text(sc or "-", style={Scope.DEVICE: "bold magenta", Scope.FOLDER: "magenta"}.get(sc, "dim"))
 
 
 def machine(host: str, here: str) -> Text:
@@ -117,7 +119,7 @@ def claude_version(runs, newest: str | None) -> Text:
     a dash for a stopped one."""
     from ..ops import claude_version as cv
 
-    versions = sorted({r.version for r in runs if r.version}, key=lambda v: cv.key(v) or ())
+    versions = sorted({r.version for r in runs if r.version}, key=version_key)
     if not versions:
         return Text("-", style="dim")
     if cv.outdated(runs, newest):
@@ -245,8 +247,9 @@ def item_id(ulid: str) -> Text:
 
 
 def item_state(item: dict) -> Text:
-    state = item.get("state") or "open"
-    return Text(state, style={"open": "green", "waiting": "yellow", "blocked": "red"}.get(state, ""))
+    state = item.get("state") or ItemState.OPEN
+    styles = {ItemState.OPEN: "green", ItemState.WAITING: "yellow", ItemState.BLOCKED: "red"}
+    return Text(state, style=styles.get(state, ""))
 
 
 def staffer_name(c, sid: str | None) -> Text:

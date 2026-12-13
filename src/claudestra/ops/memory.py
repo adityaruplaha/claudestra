@@ -12,8 +12,8 @@ import shutil
 from pathlib import Path
 
 from .. import portable
-from ..caller import Refused
 from ..claude_fs import ClaudeFS
+from ..errors import Refused
 
 
 def rel(slug: str, name: str = "") -> str:

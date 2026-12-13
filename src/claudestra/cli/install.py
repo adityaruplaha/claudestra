@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 from rich.text import Text
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import completion as completion_ops
 from ..ops import guard as guard_ops
 from .base import Ctx, install_app

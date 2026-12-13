@@ -5,18 +5,22 @@ write (docs/architecture.md §6.2)."""
 
 from __future__ import annotations
 
-from ..caller import Refused, Unchanged
+from ..errors import Refused, Unchanged
 from ..ops.common import log
 from ..trust import update_staff_file
+from ..vocabulary import Relation
 from .base import SessionAction
-from .permissions import D_UNMANAGED, MANAGER, SELF, USER, Relations
+from .permissions import Relations
 
 
 class Describe(SessionAction):
     """On a staffer (claudestra.session.Staffer), whose staff file it changes."""
 
     verb = "staff describe"
-    who = Relations(frozenset({USER, SELF, MANAGER, D_UNMANAGED}))  # as for hire, and the staffer itself
+    who = Relations(
+        frozenset({Relation.USER, Relation.SELF, Relation.MANAGER, Relation.D_UNMANAGED})
+    )  # as for hire, and the staffer itself
+    needs = []
     reversible = True
 
     def __init__(self, staffer, description: str):

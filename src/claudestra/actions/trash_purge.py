@@ -8,16 +8,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import trash as trash_ops
+from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
 
 
 class Purge(Action):
     verb = "trash purge"
-    who = Kinds(frozenset({"human"}))
-    moved_only = Kinds(frozenset({"human"}), frozenset({"device"}), key="purge moved copies")
+    who = Kinds(frozenset({Kind.HUMAN}))
+    moved_only = Kinds(frozenset({Kind.HUMAN}), frozenset({Kind.DEVICE}), key="purge moved copies")
     also = (moved_only,)
     needs: list[str] = []
 

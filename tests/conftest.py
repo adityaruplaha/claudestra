@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 from claudestra import context as context_mod
 from claudestra import portable
 from claudestra import trust as trust_mod
-from claudestra.caller import Caller
+from claudestra.caller import SESSION_ENV, Caller
 from claudestra.claude_fs import ClaudeFS
 from claudestra.cli import ui
 from claudestra.context import Context
@@ -23,6 +23,7 @@ from claudestra.model import Machine, Model, build
 from claudestra.ops import common, transfer, unit, updates
 from claudestra.portable import slug
 from claudestra.trust import VERSION, MachineConf, Trust, load
+from claudestra.vocabulary import Kind
 
 A = "aaaaaaaa-1111-4111-8111-111111111111"
 B = "bbbbbbbb-2222-4222-8222-222222222222"
@@ -30,7 +31,7 @@ C = "cccccccc-3333-4333-8333-333333333333"
 D = "dddddddd-4444-4444-8444-444444444444"
 HOST = "testhost"
 HERE = socket.gethostname()  # what a context reads as this machine
-HUMAN = Caller("human")
+HUMAN = Caller(Kind.HUMAN)
 
 
 class Home:
@@ -169,6 +170,14 @@ def no_real_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ZDOTDIR", raising=False)
 
 
+@pytest.fixture
+def outside_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The environment of a shell no Claude session started, for a test that identifies its caller as claudestra
+    does; the tests themselves may be run from a session."""
+    for name in SESSION_ENV:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def no_context_left():
     """Each test starts with no claudestra context, and leaves none behind."""
@@ -203,7 +212,7 @@ def at_terminal(monkeypatch: pytest.MonkeyPatch):
 def as_him(home: Home, monkeypatch: pytest.MonkeyPatch):
     """This machine described in the fixture's trust.yaml, and the caller taken to be the user."""
     home.trust(f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable.machine_id()}\n")
-    monkeypatch.setattr(context_mod, "identify", lambda *a, **k: Caller("human"))
+    monkeypatch.setattr(context_mod, "identify", lambda *a, **k: Caller(Kind.HUMAN))
     # The tests may themselves run under Claude; the user at a terminal has no Claude in the chain.
     monkeypatch.setattr(context_mod, "claude_chain", lambda *a, **k: [])
 

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from ..vocabulary import Relation
 from .base import ReadOnlyAction
-from .permissions import RELATIONS, Rule, matrix
+from .permissions import Rule, matrix
 
 
 class Permissions(ReadOnlyAction):
     verb = "permissions list"
 
-    def run(self) -> tuple[list[str], dict[str, Rule]]:
+    def run(self) -> tuple[list[Relation], dict[str, Rule]]:
         """(the relations, in order; each verb's rule, permissions.Relations, Kinds or Anyone)."""
-        return RELATIONS, matrix()
+        return Relation.named(), matrix()

@@ -5,25 +5,26 @@ user's alone, and never itself changeable."""
 
 from __future__ import annotations
 
-from ..caller import Refused, Unchanged
+from ..errors import Refused, Unchanged
 from ..ops import trust_file
+from ..vocabulary import Kind, Relation
 from .base import Action
-from .permissions import KIND_SLUGS, SLUGS, Kinds, Relations, grantable_slugs, matrix
+from .permissions import Kinds, Relations, grantable_slugs, matrix
 
 MODES = ("allow", "deny", "reset")
 
 
 def default_slugs(rule) -> set[str]:
     if isinstance(rule, Relations):
-        return {SLUGS[r] for r in rule.allowed if r in SLUGS}
+        return {r.slug for r in rule.allowed if r.slug is not None}
     if isinstance(rule, Kinds):
-        return {KIND_SLUGS[k] for k in rule.kinds}
+        return {k.slug for k in rule.kinds}
     return set()
 
 
 class ChangePermissions(Action):
     verb = "permissions"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
     reversible = True
 
@@ -75,7 +76,7 @@ class ChangePermissions(Action):
             if self.slug not in may_take:
                 raise Refused(
                     f"{self.key} cannot be denied to {self.slug}"
-                    + ("; the user is never denied anything" if self.slug == "user" else "")
+                    + ("; the user is never denied anything" if self.slug == Relation.USER.slug else "")
                 )
 
     def describe(self) -> list[str]:

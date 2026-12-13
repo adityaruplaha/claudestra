@@ -14,8 +14,9 @@ from __future__ import annotations
 from ..context import Context
 from ..ops.common import log
 from ..runners import Launch
+from ..vocabulary import Relation
 from .base import SessionAction, tmux
-from .permissions import D_MANAGER, D_UNMANAGED, LOGIN_AUTOSTART, MANAGER, USER, Relations
+from .permissions import Relations
 from .staff_rotate import Rotation
 
 
@@ -27,7 +28,9 @@ def launch(session) -> Launch:
 
 class Start(SessionAction):
     verb = "session start"
-    who = Relations(frozenset({USER, MANAGER, D_MANAGER, D_UNMANAGED, LOGIN_AUTOSTART}))
+    who = Relations(
+        frozenset({Relation.USER, Relation.MANAGER, Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.LOGIN_AUTOSTART})
+    )
     needs = ["pid-files", "proc-start", "slug-rule", "remote-control"]
 
     def __init__(self, session, claude: str, socket: str | None = None):

@@ -6,16 +6,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import trash as trash_ops
+from ..vocabulary import Kind, Relation
 from .base import Action
-from .permissions import MANAGER, Kinds, Relations, relation_to_folder, require_on_session
+from .permissions import Kinds, Relations, relation_to_folder, require_on_session
 
 
 class Restore(Action):
     verb = "trash restore"
-    who = Kinds(frozenset({"human", "device"}))
-    specialist = Relations(frozenset(), frozenset({MANAGER}), key="restore a specialist")
+    who = Kinds(frozenset({Kind.HUMAN, Kind.DEVICE}))
+    specialist = Relations(frozenset(), frozenset({Relation.MANAGER}), key="restore a specialist")
     also = (specialist,)
     needs: list[str] = []
 
@@ -27,7 +28,7 @@ class Restore(Action):
         try:
             super().authorize()
         except Refused:
-            if self.subject.kind != "folder" or not self.specialist.effective(""):
+            if self.subject.kind != Kind.FOLDER or not self.specialist.effective(""):
                 raise
             self._as_manager()
 

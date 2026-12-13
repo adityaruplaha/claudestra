@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from ..ops import preferences as prefs
+from ..portable import atomic_write_text
+from ..preferences import PREFERENCES
+from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
 
 
 class SetPreference(Action):
     verb = "preferences set"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
     reversible = True
 
@@ -22,7 +25,7 @@ class SetPreference(Action):
         prefs.check(self.object, self.value)
 
     def describe(self) -> list[str]:
-        meaning = prefs.PREFERENCES[self.object].means(self.value)
+        meaning = PREFERENCES[self.object].means(self.value)
         return [f"{prefs.path(self.context.trust.config)}: {self.object} = {self.value} ({meaning})"]
 
     def run(self) -> None:
@@ -35,4 +38,4 @@ class SetPreference(Action):
         if self.before is None:
             p.unlink()
         else:
-            p.write_text(self.before)
+            atomic_write_text(p, self.before)

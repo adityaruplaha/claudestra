@@ -14,10 +14,10 @@ from pathlib import Path
 
 import yaml
 
-from ..caller import Refused
+from .. import layouts
+from ..errors import Refused
 from ..portable import atomic_write_text
 from ..trust import VERSION
-from . import migrate as layouts
 
 HEADER = (
     "# Written by claudestra; change it with its commands (`staff scope`, `staff autostart`, `tags`, `machine`,\n"

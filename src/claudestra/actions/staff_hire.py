@@ -12,19 +12,21 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused, transcript_problem
+from ..caller import transcript_problem
+from ..errors import Refused
 from ..ops import staff as staff_ops
 from ..ops.common import log
 from ..ops.rename import check_name
 from ..portable import given_folder
 from ..trust import tilde
+from ..vocabulary import Relation
 from .base import SessionAction
-from .permissions import D_UNMANAGED, MANAGER, USER, ToFolder
+from .permissions import ToFolder
 
 
 class Hire(SessionAction):
     verb = "staff hire"
-    who = ToFolder(frozenset({USER, MANAGER, D_UNMANAGED}))
+    who = ToFolder(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
     needs: list[str] = ["slug-rule"]
     reversible = True
 

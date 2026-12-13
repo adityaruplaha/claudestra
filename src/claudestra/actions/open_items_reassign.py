@@ -6,20 +6,21 @@ Its manager's, or the user's."""
 
 from __future__ import annotations
 
-from ..caller import Refused
 from ..context import Context
+from ..errors import Refused
 from ..ops import open_items as items_ops
 from ..ops.common import log
 from ..session import Session
+from ..vocabulary import Relation
 from .base import SessionAction
-from .permissions import SELF, USER, Relations
+from .permissions import Relations
 
 
 class OpenItemReassign(SessionAction):
     """On the manager that holds the item now, found from the item's ULID."""
 
     verb = "open-items reassign"
-    who = Relations(frozenset({USER, SELF}))
+    who = Relations(frozenset({Relation.USER, Relation.SELF}))
     needs: list[str] = []
     reversible = True
 

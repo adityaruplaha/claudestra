@@ -1,5 +1,5 @@
 """`claudestra config migrate`: write claudestra's config files in the layouts this claudestra writes
-(docs/architecture.md §6.1, ops/migrate.py).
+(docs/architecture.md §6.1, layouts.py).
 
 An older file is read through its steps, but nothing in it changes until the user migrates it, at a terminal;
 claudestra offers to on the first command there after an update. Whether a release still reads an old layout is the
@@ -14,13 +14,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused, Unchanged
-from ..ops import migrate as layouts
+from .. import layouts
+from ..errors import Refused, Unchanged
+from ..ops import migrate, trust_file
 from ..ops import preferences as prefs
 from ..ops import staff as staff_ops
-from ..ops import trust_file
 from ..portable import atomic_write_text
 from ..trust import STAFF
+from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
 
@@ -46,7 +47,7 @@ def needed(trust) -> bool:
 
 class ConfigMigrate(Action):
     verb = "config migrate"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
     reversible = True
 
@@ -75,7 +76,7 @@ class ConfigMigrate(Action):
         blocked = [
             f"{why} (it would be version {layout.version})"
             for layout, _, _, _ in self.files
-            for why in layouts.unable(trust.config, others, layout, layout.version)
+            for why in migrate.unable(trust.config, others, layout, layout.version)
         ]
         if blocked:
             raise Refused(

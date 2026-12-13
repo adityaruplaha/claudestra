@@ -129,8 +129,7 @@ def _str(d: dict, k: str) -> str | None:
     return v if isinstance(v, str) else None
 
 
-def build(fs: ClaudeFS, trust: Trust, machine: Machine | None = None) -> Model:
-    machine = machine or Machine.here(fs.home)
+def build(fs: ClaudeFS, trust: Trust, machine: Machine) -> Model:
     sessions: dict[str, SessionRecord] = {}
     for slug_name, transcript in fs.transcripts():
         sid = transcript.stem
@@ -209,3 +208,32 @@ def build(fs: ClaudeFS, trust: Trust, machine: Machine | None = None) -> Model:
             s.folder = Path(next(iter(cands)))
     lost = [sf for sf in trust.staff if lost_staffer(sf, machine.hostname, sessions, runs)]
     return Model(machine, sessions, runs, stale, jobs, folders, lost)
+
+
+@dataclass
+class Stores:
+    """Everything on this machine that belongs to one session, each with a label unique within it."""
+
+    session_id: str
+    items: list[tuple[str, Path]] = field(default_factory=list)  # (label, path)
+
+    def paths(self) -> list[Path]:
+        return [p for _, p in self.items]
+
+
+def stores(fs: ClaudeFS, s: SessionRecord, secondary_ids: frozenset[str] | set[str] = frozenset()) -> Stores:
+    """The transcript(s), every <id>/ folder (a split session has one under another slug), the set-aside
+    copies, and the entries in the keyed stores under the session's ID or a secondary one.
+
+    The background job's folder is left out: it belongs to Claude Code's supervisor (docs/architecture.md §8).
+    """
+    out = Stores(s.session_id)
+    sid = s.session_id
+    for slug_name in sorted({*s.homes, *(p.parent.name for p in fs.projects.glob(f"*/{sid}"))}):
+        if (t := fs.transcript(slug_name, sid)).is_file():
+            out.items.append((f"projects/{slug_name}/{t.name}", t))
+        if (d := fs.projects / slug_name / sid).is_dir():
+            out.items.append((f"projects/{slug_name}/{sid}", d))
+    out.items += [(f"projects/{slug_name}/{f.name}", f) for slug_name, f, other in fs.set_aside() if other == sid]
+    out.items += fs.keyed_entries(sid, secondary_ids)
+    return out

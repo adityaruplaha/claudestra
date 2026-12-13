@@ -114,8 +114,8 @@ def test_log_appends_to_the_far_sides_state(far: Path, monkeypatch: pytest.Monke
 
 def test_this_sides_guard_refuses_a_last_dotdot(tmp_path: Path):
     """ops/common.guard resolves a path's parent but not its last part, as safe() does, so it refuses `..`."""
-    from claudestra.caller import Refused
     from claudestra.claude_fs import ClaudeFS
+    from claudestra.errors import Refused
     from claudestra.ops import common
 
     fs = ClaudeFS(tmp_path / "home")

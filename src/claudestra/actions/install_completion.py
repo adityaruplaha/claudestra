@@ -4,7 +4,7 @@ It only adds completion to the user's own shell, so anyone may run it, a session
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import completion
 from .base import Action
 from .permissions import Anyone

@@ -19,6 +19,7 @@ from pathlib import Path
 APP_ID = "087e99007e6f4d4fb75a0ae2c49f9ae5"
 TRASH = "session-trash"  # under ~/.claude; each entry is <stamp>-<session ID>/ with stores/ and MANIFEST
 STATE = "claudestra"  # claudestra's log and lock, under $XDG_STATE_HOME
+UNIT = "claudestra-autostart.service"  # the login unit that runs `claudestra autostart`
 ALIASES = ".session-aliases"  # a multi-root workspace's redirect, in a slug folder
 
 
@@ -138,12 +139,15 @@ def stamp() -> str:
 
 
 def atomic_write_text(path: Path, text: str, mode=None, errors: str = "strict") -> None:
-    """Write beside the file and move into place, keeping its mode (or setting `mode`).
+    """Write beside the file and move into place, keeping its mode (or setting `mode`). A path that is a symlink
+    stays one: the file it points to is the one written. The temporary file is named for this process, so two
+    writers never share one.
 
     `errors="surrogateescape"` writes back bytes that were read the same way, unchanged.
     """
+    path = Path(os.path.realpath(path))
     keep = mode if mode is not None else (path.stat().st_mode & 0o777 if path.exists() else None)
-    tmp = path.with_name(path.name + ".claudestra-tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.claudestra-tmp")
     tmp.write_text(text, encoding="utf-8", errors=errors)
     if keep is not None:
         os.chmod(tmp, keep)
@@ -215,8 +219,14 @@ def trash_into(
     return entry
 
 
+def xdg(variable: str, home: Path, default: str) -> Path:
+    """An XDG base folder: what `variable` (`XDG_STATE_HOME`, …) gives, or `default` under `home` where it is
+    unset or empty, which the XDG Base Directory specification reads alike."""
+    return Path(os.environ.get(variable) or home / default)
+
+
 def state_dir(home: Path) -> Path:
-    return Path(os.environ.get("XDG_STATE_HOME", home / ".local" / "state")) / STATE
+    return xdg("XDG_STATE_HOME", home, ".local/state") / STATE
 
 
 def log_line(state: Path, entry: dict) -> None:

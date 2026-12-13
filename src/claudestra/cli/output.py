@@ -20,7 +20,8 @@ import typer
 from rich.console import RenderableType
 from rich.text import Text
 
-from ..caller import Refused, Unchanged
+from ..actions.base import PLAN_CHANGED
+from ..errors import Refused, Unchanged
 from . import ui
 from .ui import OPTIONS, err, fail, out, outcome
 
@@ -189,32 +190,64 @@ class Changes(Result):
             self._done(ch, result, said, show)
         return result
 
-    def plan(self, target: str, action, show: Callable[[str], RenderableType] = outcome) -> bool:
-        """Show what an action would do, and do nothing; whether it may go ahead."""
+    def plan(self, target: str, action, show: Callable[[str], RenderableType] = outcome) -> list[str] | None:
+        """Show what an action would do, and do nothing: the plan shown, or None where it may not go ahead."""
         ch = self.entry(target)
+        plan: list[str] = []
 
-        def shown(plan: list[str]) -> bool:
-            ch.plan += plan
-            for line in plan:
+        def shown(lines: list[str]) -> bool:
+            plan.extend(lines)
+            ch.plan += lines
+            for line in lines:
                 self.say(show(line))
             return False
 
         try:
             action.perform(shown)
-            return True
+            return plan
         except Unchanged as e:
             self.unchanged(ch, e)
-            return False
+            return None
         except Refused as e:
             self.refuse(ch, e)
-            return False
+            return None
 
-    def run(self, target: str, action, said: Said = None, show: Callable[[str], RenderableType] = outcome) -> bool:
-        """Run an action whose plan was shown and confirmed; whether it ran. A refusal is reported, and the
-        command goes on to the next thing."""
+    def run(
+        self,
+        target: str,
+        action,
+        shown: list[str],
+        said: Said = None,
+        show: Callable[[str], RenderableType] = outcome,
+    ) -> bool:
+        """Run an action whose plan was shown and confirmed; whether it ran. `shown` is the plan `plan` gave for
+        the same thing: the action is a fresh one, so it is refused where what it would do is no longer that, and
+        checked against it again inside the lock. A refusal is reported, and the command goes on to the next
+        thing."""
+
+        def as_shown(plan: list[str]) -> bool:
+            if plan != shown:
+                raise Refused(PLAN_CHANGED)
+            return True
+
+        return self._run(target, action, as_shown, said, show)
+
+    def then(self, target: str, action, said: Said = None, show: Callable[[str], RenderableType] = outcome) -> bool:
+        """Run an action that follows one that has just run on the same thing, on its own plan, which could not be
+        shown before the first had run (a restart's start); whether it ran."""
+        return self._run(target, action, lambda plan: True, said, show)
+
+    def _run(
+        self,
+        target: str,
+        action,
+        go_ahead: Callable[[list[str]], bool],
+        said: Said,
+        show: Callable[[str], RenderableType],
+    ) -> bool:
         ch = self.entry(target)
         try:
-            result = action.perform()
+            result = action.perform(go_ahead)
         except Unchanged as e:
             self.unchanged(ch, e)
             return False
@@ -240,10 +273,10 @@ class Changes(Result):
     def each(self, actions: list[tuple[str, Callable[[], Any]]], prompt: str, done: str) -> Changes:
         """The same action on several things, each an action of its own: every plan first, with the refusals; one
         question for the rest; then each runs, and each that ran is reported as `done`. `actions` are (what it
-        acts on, a factory for its action): a fresh one to plan and another to run, since a plan is checked again
-        inside the lock."""
-        ready = [(target, make) for target, make in actions if self.plan(target, make())]
-        if ready and self.confirm(prompt.format(", ".join(target for target, _ in ready))):
-            for target, make in ready:
-                self.run(target, make(), said=f"{done:<9} {target}")
+        acts on, a factory for its action): a fresh one to plan and another to run, which is refused where its
+        plan is no longer the one shown."""
+        ready = [(target, make, plan) for target, make in actions if (plan := self.plan(target, make())) is not None]
+        if ready and self.confirm(prompt.format(", ".join(target for target, _, _ in ready))):
+            for target, make, plan in ready:
+                self.run(target, make(), plan, said=f"{done:<9} {target}")
         return self

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from ..ops import unit as unit_ops
+from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
 
 
 class InstallUnit(Action):
     verb = "install login-unit"
-    who = Kinds(frozenset({"human"}))
+    who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
 
     def __init__(self):

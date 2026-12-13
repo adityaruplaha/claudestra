@@ -3,15 +3,18 @@ machine, for a device scope the user allows it in trust.yaml's `permissions`."""
 
 from __future__ import annotations
 
-from ..caller import Refused, Unchanged
+from ..errors import Refused, Unchanged
 from ..ops import trust_file
+from ..vocabulary import Relation
 from .base import Action
-from .permissions import D_MANAGED, D_MANAGER, D_UNMANAGED, USER, Relations, on_this_machine
+from .permissions import Relations, on_this_machine
 
 
 class StaffAutostart(Action):
     verb = "staff autostart"
-    who = Relations(frozenset({USER}), frozenset({D_MANAGER, D_UNMANAGED, D_MANAGED}))
+    who = Relations(
+        frozenset({Relation.USER}), frozenset({Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED})
+    )
     needs: list[str] = []
     reversible = True
 

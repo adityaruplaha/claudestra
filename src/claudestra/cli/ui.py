@@ -18,9 +18,10 @@ import typer
 from rich.console import Console
 from rich.text import Text
 
-from ..caller import Refused
+from ..errors import Refused
 from ..model import SessionRecord
 from ..trust import tilde
+from ..vocabulary import Kind
 
 _tty = sys.stdout.isatty()
 
@@ -218,10 +219,10 @@ ClaudePath = Annotated[
 ]
 
 
-def claude_to_run(caller_kind: str, override: str | None, socket: str | None) -> str:
+def claude_to_run(caller_kind: Kind, override: str | None, socket: str | None) -> str:
     """The claude to run: --claude from the user or the login unit, a test stand-in on a test socket, or PATH's."""
     if override:
-        if caller_kind not in ("human", "login"):
+        if caller_kind not in (Kind.HUMAN, Kind.LOGIN):
             raise fail("refused: --claude is honoured for the user and the login unit only")
         return override
     if test := os.environ.get("CAM_CLAUDE"):

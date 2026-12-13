@@ -11,13 +11,9 @@ import re
 import shutil
 import subprocess
 
-VERSION = re.compile(r"\d+(?:\.\d+)+")
+from ..versions import NO_VERSION, version_key
 
-
-def key(version: str | None) -> tuple[int, ...] | None:
-    """A version as numbers, so that 2.1.100 sorts after 2.1.99; None for anything without one."""
-    m = VERSION.search(version or "")
-    return tuple(int(n) for n in m.group().split(".")) if m else None
+VERSION = re.compile(r"\d+(?:\.\d+)+")  # the version in what `claude --version` prints
 
 
 @functools.cache
@@ -39,8 +35,8 @@ def current(exe: str | None = None) -> str | None:
 
 def older(running: str | None, newest: str | None) -> bool:
     """Whether `running` is a version older than `newest`; never, where either is unknown."""
-    a, b = key(running), key(newest)
-    return a is not None and b is not None and a < b
+    a, b = version_key(running), version_key(newest)
+    return NO_VERSION not in (a, b) and a < b
 
 
 def outdated(runs, newest: str | None) -> bool:

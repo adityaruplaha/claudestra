@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import compact as compact_ops
 from .base import ReadOnlyAction
 from .session_wait import POLL

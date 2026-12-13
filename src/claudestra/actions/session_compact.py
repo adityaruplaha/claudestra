@@ -15,11 +15,12 @@ it brings its records up to date.
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import compact as compact_ops
 from ..ops.common import log
+from ..vocabulary import Relation
 from .base import SessionAction, Workflow
-from .permissions import D_MANAGER, D_UNMANAGED, MANAGER, USER, Relations
+from .permissions import Relations
 from .session_start import Start, launch
 from .session_stop import Stop
 from .session_type import Type
@@ -39,7 +40,8 @@ class Ask(SessionAction):
     `fallback` types /compact instead, if there is one."""
 
     verb = "session compact"
-    who = Relations(frozenset({USER, MANAGER, D_MANAGER, D_UNMANAGED}))
+    who = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_MANAGER, Relation.D_UNMANAGED}))
+    needs = ["pid-files", "proc-start"]  # it finds the session's running process
 
     def __init__(self, session, instructions: str, records: bool, force: bool, fallback: Type | None):
         super().__init__(session)
@@ -81,7 +83,7 @@ class Ask(SessionAction):
 
 class Compact(SessionAction):
     verb = "session compact"
-    who = Relations(frozenset({USER, MANAGER, D_MANAGER, D_UNMANAGED}))
+    who = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_MANAGER, Relation.D_UNMANAGED}))
     needs = ["pid-files", "proc-start", "slug-rule"]
 
     def __init__(
@@ -107,6 +109,8 @@ class Compact(SessionAction):
         r = self.session.record
         if r is None:
             raise Refused(f"{self.session.id} has no transcript on this machine")
+        if self.session.transcript is None:  # filed under several slugs: which one a compaction is read from
+            raise Refused(f"{self.session.id} has no single transcript on this machine")
         if (sf := self.context.trust.staff_file(self.session.id)) is not None and sf.pending_rotation:
             raise Refused(
                 f"a rotation is pending for {sf.name!r}, so its conversation goes to the trash at its next start; "

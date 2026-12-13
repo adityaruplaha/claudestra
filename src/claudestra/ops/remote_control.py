@@ -11,27 +11,26 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..caller import Refused
 from ..claude_fs import ClaudeFS
-from ..portable import atomic_write_text, read_json
+from ..errors import Refused
+from ..portable import atomic_write_text
 from . import guard
 
 KEY = "remoteControlAtStartup"
 
 
 def _value(path: Path) -> bool | None:
-    data = read_json(path) if path.is_file() else None
-    v = data.get(KEY) if isinstance(data, dict) else None
+    """What a settings file sets it to; None where it does not, or cannot be read."""
+    try:
+        v = guard.read_settings(path).get(KEY)
+    except Refused:
+        return None
     return v if isinstance(v, bool) else None
-
-
-def managed_files() -> list[Path]:
-    return [guard.MANAGED / "managed-settings.json", *sorted(guard.MANAGED.glob("managed-settings.d/*.json"))]
 
 
 def effective(fs: ClaudeFS) -> tuple[bool | None, str]:
     """What sets it for a folder with no setting of its own, and where that comes from."""
-    managed = [(v, str(p)) for p in managed_files() if (v := _value(p)) is not None]
+    managed = [(v, str(p)) for p in guard.managed_files() if (v := _value(p)) is not None]
     if managed:
         return managed[-1][0], f"managed settings ({managed[-1][1]})"
     for path, label in ((guard.settings_path(fs), "the user's settings"), (fs.config, "~/.claude.json")):
@@ -62,12 +61,10 @@ def problems(fs: ClaudeFS, folders: list[Path]) -> list[str]:
 def enable(fs: ClaudeFS, dry: bool) -> list[str]:
     """Turn it on in the user's settings, keeping the rest; what it did, or would do."""
     path = guard.settings_path(fs)
-    for p in managed_files():
+    for p in guard.managed_files():
         if _value(p) is False:
             raise Refused(f"managed settings turn Remote Control off ({p}); only whoever manages them can change that")
-    data = read_json(path) if path.is_file() else {}
-    if not isinstance(data, dict):
-        raise Refused(f"cannot read {path} as a JSON object")
+    data = guard.read_settings(path)
     if data.get(KEY) is True:
         return [f"Remote Control is on for every session in {path}"]
     out = [f"{'would set' if dry else 'set'} {KEY}: true in {path}"]

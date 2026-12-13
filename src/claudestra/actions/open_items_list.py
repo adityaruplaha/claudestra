@@ -4,7 +4,7 @@ with no session, the caller's (its own if a manager, those it holds if a special
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..errors import Refused
 from ..ops import open_items as items_ops
 from .base import ReadOnlyAction
 

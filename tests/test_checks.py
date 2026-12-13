@@ -11,13 +11,12 @@ import pytest
 
 from claudestra import checks
 from claudestra import claude_fs as claude_fs_mod
-from claudestra.caller import Refused
-from claudestra.claude_fs import KNOWN_VERSIONS, ClaudeFS
+from claudestra.claude_fs import KNOWN_VERSIONS
+from claudestra.errors import Refused
 from claudestra.model import Machine
 from claudestra.ops import guard
 from claudestra.portable import slug
 from claudestra.session import Session
-from claudestra.trust import load
 
 from conftest import HERE, HOST, HUMAN, A, B, C, Home
 
@@ -53,7 +52,7 @@ def live(home: Home, pid: int, sid: str, cwd: Path, cmd: bytes = b"claude\0", **
 
 def run_one(home: Home, name: str, deep: bool = True) -> checks.Result:
     fs, t, _ = home.setup()
-    return checks.run(fs, [name], deep, t, Machine(HOST, "id-1", home.home))[0]
+    return checks.run(fs, t, Machine(HOST, "id-1", home.home), [name], deep)[0]
 
 
 # --- the facts about Claude Code's files ------------------------------------------------------------
@@ -262,7 +261,7 @@ def test_remote_control_set_by_managed_settings(home: Home, tmp_path: Path):
 def test_a_full_run_returns_every_check_in_order(home: Home, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(checks, "claude_agents", lambda: (None, "stubbed"))
     fs, t, _ = home.setup()
-    assert [r.name for r in checks.run(fs, None, False, t, Machine(HOST, "id-1", home.home))] == list(checks.CHECKS)
+    assert [r.name for r in checks.run(fs, t, Machine(HOST, "id-1", home.home))] == list(checks.CHECKS)
 
 
 # --- a changing action refuses when a check it needs fails --------------------------------------------
@@ -292,11 +291,3 @@ def test_an_action_reads_the_config_it_was_given_for_its_checks(home: Home):
     home.acting(HUMAN)
     with pytest.raises(Refused, match="claudestra doctor fails remote-control"):
         Session(A).start("/bin/false", "camtest-never").perform()
-
-
-def test_a_check_given_no_config_reads_none(home: Home):
-    """run() given no trust loads the default config folder, which conftest keeps empty."""
-    fs = ClaudeFS(home.home, proc=home.home / "proc")
-    r = checks.run(fs, ["machine"])[0]
-    assert r.status == checks.FAIL and "not under machines" in r.detail
-    assert load(HOST, home.home).staff == []

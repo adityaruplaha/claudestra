@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 TMUX_SESSION = "claudestra"  # the tmux session claudestra keeps its sessions in, one window each
-UNIT = "claudestra-autostart.service"  # the login unit that runs `claudestra autostart`
 
 
 @dataclass(frozen=True)

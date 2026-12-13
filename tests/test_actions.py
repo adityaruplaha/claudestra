@@ -11,11 +11,13 @@ from pathlib import Path
 import pytest
 
 from claudestra.actions import permissions as perm
-from claudestra.caller import Caller, Refused
+from claudestra.caller import Caller
 from claudestra.context import Context
+from claudestra.errors import Refused
 from claudestra.ops import trash as trash_ops
 from claudestra.runners import tmux as runner
 from claudestra.session import Session, Staffer
+from claudestra.vocabulary import Relation, Scope
 
 from conftest import HERE, HUMAN, A, B, C, D, Home, aged
 
@@ -64,12 +66,12 @@ def test_relations_and_the_table(home: Home):
     mgr = Caller("folder", A, "mgr", 1, folder=top)
     dev = Caller("device", "eeeeeeee-5555-4555-8555-555555555555", "dev", 1)
     inner, loose, plain, a = Session(B), Session(C), Session(D), Session(A)
-    assert perm.relation(HUMAN, inner) == perm.USER
-    assert perm.relation(mgr, inner) == perm.MANAGER and perm.relation(mgr, loose) == perm.NONE
-    assert perm.relation(mgr, a) == perm.SELF
-    assert perm.relation(dev, a) == perm.D_MANAGER
-    assert perm.relation(dev, inner) == perm.D_MANAGED and perm.relation(dev, loose) == perm.D_UNMANAGED
-    assert perm.relation(dev, plain) == perm.D_OTHER
+    assert perm.relation(HUMAN, inner) == Relation.USER
+    assert perm.relation(mgr, inner) == Relation.MANAGER and perm.relation(mgr, loose) == Relation.NONE
+    assert perm.relation(mgr, a) == Relation.SELF
+    assert perm.relation(dev, a) == Relation.D_MANAGER
+    assert perm.relation(dev, inner) == Relation.D_MANAGED and perm.relation(dev, loose) == Relation.D_UNMANAGED
+    assert perm.relation(dev, plain) == Relation.D_OTHER
     perm.require_on_session("session start", dev, loose, R["session start"])  # no manager holds it: the device scope's
     with pytest.raises(Refused, match="device over a managed specialist"):
         perm.require_on_session("session start", dev, inner, R["session start"])  # its manager starts it
@@ -95,10 +97,10 @@ def test_a_manager_has_its_specialist_before_claude_code_writes_the_transcript(h
     home.staff_file(C, "visitor", {HERE: "~/top/sub", "elsewhere": "~/w"})  # lives elsewhere, a folder here
     home.acting(HUMAN, {A: "folder"})
     mgr = Caller("folder", A, "mgr", 1, folder=top)
-    assert perm.relation(mgr, Session(B)) == perm.MANAGER
+    assert perm.relation(mgr, Session(B)) == Relation.MANAGER
     perm.require_on_session("session stop", mgr, Session(B), R["session stop"])
     perm.require_on_session("staff dismiss", mgr, Session(B), R["staff dismiss"])
-    assert perm.relation(mgr, Session(C)) == perm.NONE
+    assert perm.relation(mgr, Session(C)) == Relation.NONE
 
 
 def test_him_under_claude_is_restricted(home: Home):
@@ -108,7 +110,7 @@ def test_him_under_claude_is_restricted(home: Home):
     home.transcript(A, home.folder("w"))
     claude = ClaudeProc(Proc(30, 1, "1030", "claude", "/usr/bin/claude"), None, 2)
     c = home.acting(HUMAN, chain=[claude])
-    assert c.restricted and perm.relation(HUMAN, Session(A)) == perm.NONE
+    assert c.restricted and perm.relation(HUMAN, Session(A)) == Relation.NONE
     with pytest.raises(Refused, match="restricted mode"):
         Session(A).rename("new").perform()
     with pytest.raises(Refused, match="restricted mode"):
@@ -394,7 +396,7 @@ def test_the_login_unit_starts_only_this_machines_autostart_staffers(home: Home)
 
     Context.current().refresh()
     login = Caller("login")
-    assert perm.relation(login, Session(A)) == perm.LOGIN_AUTOSTART
+    assert perm.relation(login, Session(A)) == Relation.LOGIN_AUTOSTART
     perm.require_on_session("session start", login, Session(A), R["session start"])
     with pytest.raises(Refused, match="needs one of"):
         perm.require_on_session("session start", login, Session(B), R["session start"])
@@ -420,7 +422,7 @@ def test_every_changing_action_declares_who_may_take_it():
     assert all(
         R[v] for v in R if v not in ("fix the audit", "install guard", "install completion", "restore a specialist")
     )
-    assert R["session send"] == {perm.USER} and R["trash restore"] == {"human", "device"}
+    assert R["session send"] == {Relation.USER} and R["trash restore"] == {"human", "device"}
 
 
 # --- audit --fix --------------------------------------------------------------------------------
@@ -477,7 +479,7 @@ def test_trust_commands_write_their_own_layout_and_undo(home: Home):
     home.staff_file(A, "mgr", {HERE: "~/w"})
     c = home.acting(HUMAN)
     f = home.config / "trust.yaml"
-    grant = StaffScope(A, "folder")
+    grant = StaffScope(A, Scope.FOLDER)
     grant.perform()
     text = f.read_text()
     assert text.startswith("# Written by claudestra;") and f"  {A}: # mgr\n    scope: folder" in text
@@ -489,7 +491,7 @@ def test_trust_commands_write_their_own_layout_and_undo(home: Home):
     assert raw["machines"][HERE]["protected"] == [{"folder": "~/lab", "tags": ["machine-bound"]}]
     assert f"      - {A} # mgr" in f.read_text() and ConfigShow().perform() == f.read_text()
     with pytest.raises(Refused, match="has folder scope already"):
-        StaffScope(A, "folder").perform()
+        StaffScope(A, Scope.FOLDER).perform()
     with pytest.raises(Refused, match="give .* --home and --machine-id"):
         ChangeMachine(add=True, host="far").perform()
     ChangeMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc", ssh="u@far").perform()
@@ -625,16 +627,19 @@ def test_trust_grant_needs_a_staffer(home: Home):
     home.transcript(A, home.folder("w"))
     home.acting(HUMAN)
     with pytest.raises(Refused, match="not on the staff; a scope is a staffer's"):
-        StaffScope(A, "folder").perform()
+        StaffScope(A, Scope.FOLDER).perform()
 
 
-def test_an_action_must_say_who_may_take_it_and_how_it_is_undone():
-    from claudestra.actions.base import Action
+def test_an_action_must_say_who_may_take_it_what_it_needs_and_how_it_is_undone():
+    from claudestra.actions.base import Action, ReadOnlyAction
 
     with pytest.raises(TypeError, match="does not declare who"):
         type("Nameless", (Action,), {"verb": "nameless"})
+    with pytest.raises(TypeError, match="does not declare the doctor checks it needs"):
+        type("Careless", (Action,), {"verb": "careless", "who": perm.Anyone()})
     with pytest.raises(TypeError, match="reversible but has no undo"):
-        type("OneWay", (Action,), {"verb": "one-way", "who": perm.Anyone(), "reversible": True})
+        type("OneWay", (Action,), {"verb": "one-way", "who": perm.Anyone(), "needs": [], "reversible": True})
+    type("Reading", (ReadOnlyAction,), {"verb": "reading"})  # one that changes nothing runs no checks
 
 
 def test_attach_never_takes_the_lock(home: Home, monkeypatch: pytest.MonkeyPatch):
@@ -801,8 +806,8 @@ def test_a_staffer_answers_to_the_machine_it_lives_on_not_one_it_has_a_folder_on
 def test_a_device_scope_has_only_the_visitor_relation_over_a_staffer_living_elsewhere(home: Home):
     dev = Caller("device", D, "here-dev", 1)
     two_machines(home, dev)
-    assert perm.relation(dev, Session(A)) == perm.D_VISITOR
-    assert perm.relation(dev, Session(B)) == perm.D_UNMANAGED
+    assert perm.relation(dev, Session(A)) == Relation.D_VISITOR
+    assert perm.relation(dev, Session(B)) == Relation.D_UNMANAGED
     with pytest.raises(Refused, match="relation to it is device over a visitor"):
         Session(A).rename("other").authorize()  # its check would refuse first: no transcript here
     with pytest.raises(Refused, match="relation to it is device over a visitor"):
@@ -816,3 +821,19 @@ def test_a_staffer_spawned_but_not_yet_filed_lives_where_its_staff_file_says(hom
     home.staff_file("eeeeeeee-5555-4555-8555-555555555555", "new", {HERE: "~/w/sub"})
     c.refresh()
     assert Staffer("eeeeeeee-5555-4555-8555-555555555555").resident
+
+
+def test_a_running_session_filed_under_two_slugs_is_not_renamed_by_typing(home: Home):
+    """Where its title would be written is not known, so the rename is refused before anything is typed."""
+    home.transcript(A, home.folder("w"))
+    home.transcript(A, home.folder("v"))
+    home.fake_proc([(30, 1, "claude", "/usr/bin/claude")])
+    sessions = home.home / ".claude" / "sessions"
+    sessions.mkdir(parents=True)
+    (sessions / "30.json").write_text(
+        json.dumps({"pid": 30, "sessionId": A, "procStart": "1030", "cwd": "/x", "kind": "interactive"})
+    )
+    home.acting(HUMAN, proc=home.home / "proc")
+    assert Session(A).runs
+    with pytest.raises(Refused, match="filed under 2 slugs"):
+        Session(A).rename("another", "camtest-never").perform()

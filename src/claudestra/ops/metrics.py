@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from .. import portable
 from ..claude_fs import ClaudeFS
 from . import common
 from .compact import BOUNDARY
@@ -68,13 +68,11 @@ def _load() -> dict[str, dict]:
 
 
 def _save(cache: dict[str, dict]) -> None:
-    """Write the cache whole, through a temporary file; a lost race only costs the next run a scan."""
+    """Write the cache whole; a lost race only costs the next run a scan."""
     path = _cache_file()
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.{os.getpid()}")
-        tmp.write_text(json.dumps(cache))
-        tmp.replace(path)
+        portable.atomic_write_text(path, json.dumps(cache))
 
 
 def _line_at(fh, offset: int) -> dict | None:

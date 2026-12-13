@@ -11,10 +11,12 @@ import pytest
 
 from claudestra import context as context_mod
 from claudestra import portable
-from claudestra.caller import Caller, Refused
+from claudestra.caller import Caller
 from claudestra.cli import app, ui
+from claudestra.cli.output import Changes
 from claudestra.context import Context
-from claudestra.ops import preferences, transfer
+from claudestra.errors import Refused
+from claudestra.ops import common, preferences, transfer
 from claudestra.ops import trash as trash_ops
 from claudestra.proctree import ClaudeProc, Proc
 from claudestra.session import Session
@@ -326,3 +328,38 @@ def test_a_fresh_machine_can_be_described(home: Home, monkeypatch: pytest.Monkey
     assert HERE.lower() in (home.config / "trust.yaml").read_text().lower()
     r = run(app, [*home.cli_args(), "session", "rename", "x", "y", "-y"])  # others still need it described first
     assert "does not match trust.yaml" not in r.output
+
+
+def test_the_log_says_who_did_it_and_is_the_one_claudestra_wrote(home: Home, as_him):
+    """What a change logs names its caller, and `log` reads the log that change was written to."""
+    aged(home.transcript(A, home.folder("w")))
+    assert run(app, [*home.cli_args(), "trash", "add", A, "--recent-minutes", "0", "-y"]).exit_code == 0
+    written = [json.loads(line) for line in (common.STATE_DIR / "log").read_text().splitlines()]
+    r = run(app, [*home.cli_args(), "log", "--json"])
+    assert r.exit_code == 0 and json.loads(r.stdout) == written
+    assert [(e["action"], e["subject"], e["caller"]) for e in written] == [("trash", A, HUMAN.describe())]
+
+
+def test_a_plan_that_changed_since_it_was_shown_is_not_run(home: Home, as_him, monkeypatch: pytest.MonkeyPatch):
+    """Of several things planned together, one whose plan is no longer the one shown when the user answers is
+    refused, and the others run."""
+    grown = aged(home.transcript(A, home.folder("w")))
+    aged(home.transcript(B, home.folder("w")))
+    asked = Changes.confirm
+
+    def answer_after_a_change(self, prompt: str = "Go ahead?") -> bool:
+        with grown.open("a") as f:
+            f.write(json.dumps({"type": "user", "sessionId": A, "text": "x" * 100_000}) + "\n")
+        return asked(self, prompt)
+
+    monkeypatch.setattr(Changes, "confirm", answer_after_a_change)
+    r = run(app, [*home.cli_args(), "trash", "add", A, B, "--recent-minutes", "0", "-y"])
+    assert r.exit_code == 1 and "something changed while you were deciding" in r.output
+    assert grown.exists() and [B in e.name for e, _ in trash_ops.entries(home.setup()[0])] == [True]
+
+
+def test_a_session_filed_under_two_slugs_is_not_compacted(home: Home, as_him):
+    home.transcript(A, home.folder("w"))
+    home.transcript(A, home.folder("v"))
+    r = run(app, [*home.cli_args(), "session", "compact", A, "--claude", "/bin/sh", "--dry-run", *SOCKET])
+    assert r.exit_code == 1 and "no single transcript" in r.output

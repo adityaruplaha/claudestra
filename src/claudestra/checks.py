@@ -11,7 +11,6 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .caller import Refused
 from .claude_fs import (
     KNOWN_RECORD_TYPES,
     KNOWN_VERSIONS,
@@ -21,9 +20,11 @@ from .claude_fs import (
     bridge_suffix,
     claude_agents,
 )
+from .errors import Refused
 from .model import Machine
 from .ops import guard, migrate, remote_control, unit
-from .trust import Trust, load, machine_problem
+from .proctree import claude_chain
+from .trust import Trust, machine_problem
 
 # A warning is reported and blocks nothing: what it reports is worth a look, not a reason to refuse.
 PASS, WARN, FAIL, NA = "pass", "warn", "fail", "n/a"
@@ -36,13 +37,24 @@ class Result:
     detail: str
 
 
+@dataclass(frozen=True)
+class CheckInput:
+    """What every check is given: Claude Code's files, the config and this machine as the command read them, so
+    that --home and --config reach each check, and whether to read every record (`doctor --deep`)."""
+
+    fs: ClaudeFS
+    trust: Trust
+    machine: Machine
+    deep: bool = False
+
+
 def _live(fs: ClaudeFS):
     return [pf for pf in fs.pid_files() if fs.is_live(pf)]
 
 
-def check_pid_files(fs: ClaudeFS, deep: bool) -> Result:
+def check_pid_files(on: CheckInput) -> Result:
     """A running session has sessions/<pid>.json with its pid, session ID, cwd and procStart."""
-    pfs = fs.pid_files()
+    pfs = on.fs.pid_files()
     if not pfs:
         return Result("pid-files", NA, "no ~/.claude/sessions/<pid>.json")
     bad = []
@@ -57,19 +69,19 @@ def check_pid_files(fs: ClaudeFS, deep: bool) -> Result:
     )
 
 
-def check_proc_start(fs: ClaudeFS, deep: bool) -> Result:
+def check_proc_start(on: CheckInput) -> Result:
     """procStart equals field 22 of /proc/<pid>/stat for a running session, so liveness can be told."""
     claude = []
-    for pf in fs.pid_files():
+    for pf in on.fs.pid_files():
         try:
-            cmd = (fs.proc / str(pf.pid) / "cmdline").read_bytes()
+            cmd = (on.fs.proc / str(pf.pid) / "cmdline").read_bytes()
         except OSError:
             continue
         if b"claude" in cmd:
             claude.append(pf)
     if not claude:
         return Result("proc-start", NA, "no running claude process with a pid file")
-    bad = [pf.path.name for pf in claude if not fs.is_live(pf)]
+    bad = [pf.path.name for pf in claude if not on.fs.is_live(pf)]
     return Result(
         "proc-start",
         FAIL if bad else PASS,
@@ -79,17 +91,17 @@ def check_proc_start(fs: ClaudeFS, deep: bool) -> Result:
     )
 
 
-def check_slug_rule(fs: ClaudeFS, deep: bool) -> Result:
+def check_slug_rule(on: CheckInput) -> Result:
     """A session's transcript is filed under the slug of the folder it started in."""
     seen, bad = 0, []
-    for pf in _live(fs):
+    for pf in _live(on.fs):
         sid, cwd = pf.session_id, pf.get("cwd")
-        homes = [p.parent.name for p in fs.projects.glob(f"*/{sid}.jsonl")]
+        homes = [p.parent.name for p in on.fs.projects.glob(f"*/{sid}.jsonl")]
         if not homes or not isinstance(cwd, str):
             continue  # a new session has no transcript yet
         seen += 1
-        first = fs.first_cwd(fs.transcript(homes[0], sid))
-        if fs.filed_slug(first or cwd) not in homes and fs.filed_slug(cwd) not in homes:
+        first = on.fs.first_cwd(on.fs.transcript(homes[0], sid))
+        if on.fs.filed_slug(first or cwd) not in homes and on.fs.filed_slug(cwd) not in homes:
             bad.append(f"{sid[:8]} in {cwd} is filed under {', '.join(homes)}")
     if not seen:
         return Result("slug-rule", NA, "no running session with a transcript")
@@ -100,14 +112,14 @@ def check_slug_rule(fs: ClaudeFS, deep: bool) -> Result:
     )
 
 
-def check_transcript_ids(fs: ClaudeFS, deep: bool) -> Result:
+def check_transcript_ids(on: CheckInput) -> Result:
     """A main transcript's records carry the session ID its file is named by."""
     n, bad = 0, []
-    for slug_name, t in fs.transcripts():
+    for slug_name, t in on.fs.transcripts():
         n += 1
         ids = {
             r["sessionId"]
-            for r in (fs.records(t) if deep else fs.head_records(t))
+            for r in (on.fs.records(t) if on.deep else on.fs.head_records(t))
             if isinstance(r.get("sessionId"), str)
         }
         if ids - {t.stem}:
@@ -117,19 +129,19 @@ def check_transcript_ids(fs: ClaudeFS, deep: bool) -> Result:
     return Result("transcript-ids", FAIL if bad else PASS, "; ".join(bad[:5]) or f"{n} transcripts carry their own ID")
 
 
-def check_record_types(fs: ClaudeFS, deep: bool) -> Result:
+def check_record_types(on: CheckInput) -> Result:
     """Every record type is one claudestra knows. A warning: a move rewrites `cwd` in a record of any type, so
     a new type matters only if it holds a path under another name, which is worth a look after an update."""
     unknown: dict[str, int] = {}
     n = 0
-    for _, t in fs.transcripts():
+    for _, t in on.fs.transcripts():
         n += 1
-        for r in fs.records(t) if deep else fs.tail_records(t, 64 * 1024):
+        for r in on.fs.records(t) if on.deep else on.fs.tail_records(t, 64 * 1024):
             if (ty := str(r.get("type"))) not in KNOWN_RECORD_TYPES:
                 unknown[ty] = unknown.get(ty, 0) + 1
     if not n:
         return Result("record-types", NA, "no transcripts")
-    where = "all records" if deep else "the tail of each transcript (--deep for all records)"
+    where = "all records" if on.deep else "the tail of each transcript (--deep for all records)"
     return Result(
         "record-types",
         WARN if unknown else PASS,
@@ -137,10 +149,10 @@ def check_record_types(fs: ClaudeFS, deep: bool) -> Result:
     )
 
 
-def check_versions(fs: ClaudeFS, deep: bool) -> Result:
+def check_versions(on: CheckInput) -> Result:
     """The running Claude Code versions are ones these checks were written against. A warning, since Claude
     Code updates every few days; the checks that matter fail on their own if a fact has changed."""
-    vs = {str(pf.get("version")) for pf in _live(fs) if pf.get("version")}
+    vs = {str(pf.get("version")) for pf in _live(on.fs) if pf.get("version")}
     if not vs:
         return Result("versions", NA, "no running session reports a version")
     new = sorted(vs - set(KNOWN_VERSIONS))
@@ -154,46 +166,39 @@ def check_versions(fs: ClaudeFS, deep: bool) -> Result:
     )
 
 
-def check_env_session(fs: ClaudeFS, deep: bool) -> Result:
+def check_env_session(on: CheckInput) -> Result:
     """CLAUDE_CODE_SESSION_ID in a session's children names that session, as the docs say. A warning, since
     claudestra identifies its caller from the process chain, never from this variable (docs/architecture.md §6.4)."""
     env = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    pid = os.getppid()
-    while pid > 1:
-        if pf := fs.live_pid_file(pid):
-            if env is None:
-                return Result(
-                    "env-session-id",
-                    WARN,
-                    f"running under session {pf.session_id} but CLAUDE_CODE_SESSION_ID is not set",
-                )
-            ok = env == pf.session_id
-            return Result(
-                "env-session-id",
-                PASS if ok else WARN,
-                "matches the process tree"
-                if ok
-                else f"environment says {env}, the process tree {pf.session_id} (after /clear or a bare --resume this is expected)",
-            )
-        st = fs.proc_stat(pid)
-        if st is None:
-            break
-        pid = st.ppid
-    return Result("env-session-id", NA, "not running under a Claude session")
+    pf = next((p.pid_file for p in claude_chain(on.fs) if p.pid_file is not None), None)
+    if pf is None:
+        return Result("env-session-id", NA, "not running under a Claude session")
+    if env is None:
+        return Result(
+            "env-session-id", WARN, f"running under session {pf.session_id} but CLAUDE_CODE_SESSION_ID is not set"
+        )
+    ok = env == pf.session_id
+    return Result(
+        "env-session-id",
+        PASS if ok else WARN,
+        "matches the process tree"
+        if ok
+        else f"environment says {env}, the process tree {pf.session_id} (after /clear or a bare --resume this is expected)",
+    )
 
 
-def check_bridge_ids(fs: ClaudeFS, deep: bool) -> Result:
+def check_bridge_ids(on: CheckInput) -> Result:
     """A pid file's session_<x> and its transcript's cse_<x> share their suffix. A warning: only finding a
     session by its Remote Control ID relies on it, and a mismatch makes that miss rather than find another."""
     seen, bad = 0, []
-    for pf in _live(fs):
+    for pf in _live(on.fs):
         b = pf.get("bridgeSessionId")
-        homes = list(fs.projects.glob(f"*/{pf.session_id}.jsonl"))
+        homes = list(on.fs.projects.glob(f"*/{pf.session_id}.jsonl"))
         if not isinstance(b, str) or not b or not homes:
             continue
         cse = {
             str(r["bridgeSessionId"])
-            for r in fs.tail_records(homes[0])
+            for r in on.fs.tail_records(homes[0])
             if r.get("type") == "bridge-session" and r.get("bridgeSessionId")
         }
         if not cse:
@@ -206,7 +211,7 @@ def check_bridge_ids(fs: ClaudeFS, deep: bool) -> Result:
     return Result("bridge-ids", WARN if bad else PASS, "; ".join(bad) or f"{seen} sessions' two bridge forms agree")
 
 
-def check_subagents(fs: ClaudeFS, deep: bool) -> Result:
+def check_subagents(on: CheckInput) -> Result:
     """Subagent transcripts are sidechains whose records carry a session ID.
 
     Only message records count: a forked subagent's file opens with a fork-context-ref record that
@@ -215,14 +220,16 @@ def check_subagents(fs: ClaudeFS, deep: bool) -> Result:
     since a resume or fork can leave a copy under another session.
     """
     n, bad = 0, []
-    for _, d in fs.session_dirs():
-        for t in fs.subagents(d.parent.name, d.name):
+    for _, d in on.fs.session_dirs():
+        for t in on.fs.subagents(d.parent.name, d.name):
             if not t.exists():
                 continue  # a dangling symlink, which `claudestra audit links` reports
             n += 1
             msgs = [
                 r
-                for r in (fs.records(t) if deep else [*fs.head_records(t, 10), *fs.tail_records(t, 64 * 1024)])
+                for r in (
+                    on.fs.records(t) if on.deep else [*on.fs.head_records(t, 10), *on.fs.tail_records(t, 64 * 1024)]
+                )
                 if r.get("type") in MESSAGE_TYPES
             ]
             if not msgs or any(
@@ -238,9 +245,9 @@ def check_subagents(fs: ClaudeFS, deep: bool) -> Result:
     )
 
 
-def check_jobs(fs: ClaudeFS, deep: bool) -> Result:
+def check_jobs(on: CheckInput) -> Result:
     """A background job's folder is named by the first 8 characters of its session ID."""
-    jobs = fs.jobs_state()
+    jobs = on.fs.jobs_state()
     if not jobs:
         return Result("jobs", NA, "no ~/.claude/jobs/*/state.json")
     bad = [
@@ -255,7 +262,7 @@ def check_jobs(fs: ClaudeFS, deep: bool) -> Result:
     )
 
 
-def check_claude_agents(fs: ClaudeFS, deep: bool) -> Result:
+def check_claude_agents(on: CheckInput) -> Result:
     """`claude agents --json --all` runs and lists sessions with the documented fields. A warning, since
     nothing in claudestra relies on it yet."""
     data, why = claude_agents()
@@ -269,16 +276,16 @@ def check_claude_agents(fs: ClaudeFS, deep: bool) -> Result:
     )
 
 
-def check_machine(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -> Result:
+def check_machine(on: CheckInput) -> Result:
     """This machine is the one trust.yaml describes under its hostname, by claudestra's derived ID."""
-    why = machine_problem(machine.hostname, machine.machine_id, trust.machines)
-    return Result("machine", FAIL if why else PASS, why or f"{machine.hostname} matches trust.yaml")
+    why = machine_problem(on.machine.hostname, on.machine.machine_id, on.trust.machines)
+    return Result("machine", FAIL if why else PASS, why or f"{on.machine.hostname} matches trust.yaml")
 
 
-def check_login_unit(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -> Result:
+def check_login_unit(on: CheckInput) -> Result:
     """claudestra's login unit is installed and current wherever this machine has sessions to autostart."""
-    if not trust.autostart(machine.hostname):
-        return Result("login-unit", NA, f"trust.yaml autostarts nothing on {machine.hostname}")
+    if not on.trust.autostart(on.machine.hostname):
+        return Result("login-unit", NA, f"trust.yaml autostarts nothing on {on.machine.hostname}")
     path = unit.unit_path()
     if not path.is_file():
         return Result(
@@ -299,35 +306,35 @@ def check_login_unit(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -
     return Result("login-unit", PASS, f"{path.name} is installed and current")
 
 
-def check_guard(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -> Result:
+def check_guard(on: CheckInput) -> Result:
     """Claude Code's settings keep sessions out of claudestra's config: the deny rules and the hook (docs/architecture.md §6.5)."""
-    if missing := guard.missing(fs, trust.config):
+    if missing := guard.missing(on.fs, on.trust.config):
         return Result("guard", FAIL, f"missing: {'; '.join(missing)}; run `claudestra install guard`")
     return Result("guard", PASS, "sessions are kept out of the config folder")
 
 
-def check_remote_control(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -> Result:
+def check_remote_control(on: CheckInput) -> Result:
     """Every session here starts with Remote Control, which claudestra requires (docs/architecture.md §7.1): on in the
     user's or managed settings, and off in no staffer's folder on this machine."""
-    folders = [sf.folder for sf in trust.staff if sf.folder is not None]
-    if why := remote_control.problems(fs, folders):
+    folders = [sf.folder for sf in on.trust.staff if sf.folder is not None]
+    if why := remote_control.problems(on.fs, folders):
         fix = (
             "; propose `claudestra install remote-control` to the user"
-            if remote_control.effective(fs)[0] is not True
+            if remote_control.effective(on.fs)[0] is not True
             else ""
         )
         return Result("remote-control", FAIL, "; ".join(why) + fix)
-    return Result("remote-control", PASS, f"on for every session, by {remote_control.effective(fs)[1]}")
+    return Result("remote-control", PASS, f"on for every session, by {remote_control.effective(on.fs)[1]}")
 
 
-def check_config_sync(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) -> Result:
+def check_config_sync(on: CheckInput) -> Result:
     """Every other machine trust.yaml names has left its record in the config folder, as it does once it runs
-    claudestra with the folder synced (ops/migrate.py). Permissions, open items and migrations all rely on the
+    claudestra with the folder synced (layouts.py). Permissions, open items and migrations all rely on the
     folder being the same on every machine."""
-    others = sorted(m.hostname for m in trust.machines.values() if m.hostname.lower() != machine.hostname.lower())
+    others = sorted(m.hostname for m in on.trust.machines.values() if m.hostname.lower() != on.machine.hostname.lower())
     if not others:
         return Result("config-sync", NA, "trust.yaml names no other machine")
-    missing = [h for h in others if migrate.read_record(trust.config, h) is None]
+    missing = [h for h in others if migrate.read_record(on.trust.config, h) is None]
     if missing:
         return Result(
             "config-sync",
@@ -335,15 +342,11 @@ def check_config_sync(fs: ClaudeFS, deep: bool, trust: Trust, machine: Machine) 
             f"no record from {', '.join(missing)} in the config folder: it has not run claudestra since 0.6.0, or the "
             "config folder is not synced between the machines, which permissions, open items and migrations rely on",
         )
-    seen = ", ".join(f"{h} ({migrate.read_record(trust.config, h).get('claudestra', '?')})" for h in others)  # type: ignore[union-attr]
+    seen = ", ".join(f"{h} ({migrate.read_record(on.trust.config, h).get('claudestra', '?')})" for h in others)  # type: ignore[union-attr]
     return Result("config-sync", PASS, f"records from {seen}")
 
 
-# The checks that read the config, given it by run() so that --home and --config reach them.
-NEEDS_CONFIG = ("machine", "login-unit", "guard", "remote-control", "config-sync")
-
-
-CHECKS: dict[str, Callable[..., Result]] = {
+CHECKS: dict[str, Callable[[CheckInput], Result]] = {
     "machine": check_machine,
     "login-unit": check_login_unit,
     "guard": check_guard,
@@ -364,20 +367,13 @@ CHECKS: dict[str, Callable[..., Result]] = {
 
 
 def run(
-    fs: ClaudeFS,
-    names: list[str] | None = None,
-    deep: bool = False,
-    trust: Trust | None = None,
-    machine: Machine | None = None,
+    fs: ClaudeFS, trust: Trust, machine: Machine, names: list[str] | None = None, deep: bool = False
 ) -> list[Result]:
-    machine = machine or Machine.here(fs.home)
-    trust = trust or load(machine.hostname, fs.home)
-    return [
-        CHECKS[n](fs, deep, trust, machine) if n in NEEDS_CONFIG else CHECKS[n](fs, deep)
-        for n in (CHECKS if names is None else names)
-    ]
+    """The named checks, or every one, against the files, the config and the machine the command read."""
+    on = CheckInput(fs, trust, machine, deep)
+    return [CHECKS[n](on) for n in (CHECKS if names is None else names)]
 
 
-def require(fs: ClaudeFS, names: list[str], trust: Trust | None = None, machine: Machine | None = None) -> list[Result]:
+def require(fs: ClaudeFS, trust: Trust, machine: Machine, names: list[str]) -> list[Result]:
     """The named checks that fail; an operation that depends on them refuses if any do."""
-    return [r for r in run(fs, names, trust=trust, machine=machine) if r.status == FAIL]
+    return [r for r in run(fs, trust, machine, names) if r.status == FAIL]

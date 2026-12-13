@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import json
 
-from ..caller import Caller, Refused
+from ..caller import Caller
 from ..claude_fs import ClaudeFS
+from ..errors import Refused
 from ..model import SessionRecord
 from ..portable import atomic_write_text
 from ..trust import Trust, set_staff_name
