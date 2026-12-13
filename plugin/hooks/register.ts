@@ -9,7 +9,7 @@
 // (tools.ts).
 import type { EngineInterface, Register } from 'claude-code'
 import { type Answer, Compaction, type Deps, type Request } from './compact'
-import { answer, RUN_MS, TOOLS } from './tools'
+import { answer, RUN_MS, type Tool, TOOLS } from './tools'
 
 // The claudestra this plugin pins; a test holds it to plugin.json's version.
 export const VERSION = '0.6.2'
@@ -86,6 +86,22 @@ export async function ensure(io: Io, source: string, autoInstall: boolean): Prom
   if (guard?.exitCode !== 0) io.toast(`claudestra's guard could not be put in place: ${said(guard)}`)
   await io.run([cli, 'install', 'completion', '-y']) // a convenience; a failure is not worth a toast
   return cli
+}
+
+// A tool's call, answered with the CLI's output or its refusal. A session's tools are registered when it starts,
+// and a later session's start may install another claudestra, so a refusal from a CLI other than the one this
+// plugin pins says so: it may be the tool's arguments that the other CLI does not take.
+export async function call(io: Io, cli: string, t: Tool, input: Record<string, unknown>) {
+  const a = answer(await io.run([cli, ...t.argv(input)], t.timeoutMs ?? RUN_MS), t.reports)
+  if (!('deny' in a)) return a
+  const have = await io.run([cli, '--version'])
+  const version = have?.exitCode === 0 ? have.stdout.trim() : VERSION
+  if (version === VERSION) return a
+  return {
+    deny:
+      `${a.deny}\n(this session's claudestra tools are ${VERSION}'s and the claudestra it runs is ${version}; ` +
+      'a restart of the session, `claudestra session restart`, brings them in step)',
+  }
 }
 
 // The user's preferences as `preferences list --json` gives them: each one's value, null where not chosen. Until
@@ -195,7 +211,7 @@ export const register: Register = (on, options) => {
   for (const t of TOOLS)
     on('tool.run', { tool: `mcp__claudestra__${t.name}` }, async ($, e) => {
       if (cli === undefined) return { deny: `claudestra ${VERSION} is not installed; the notice when this session started says how` }
-      return answer(await io($).run([cli, ...t.argv(e as Record<string, unknown>)], t.timeoutMs ?? RUN_MS), t.reports)
+      return call(io($), cli, t, e as Record<string, unknown>)
     })
 
   on('session.compact', async ($, e, next) => {

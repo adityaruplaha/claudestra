@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..ops import trust_file
 from ..trust import TAGS, tilde
 from .base import Action
@@ -59,10 +59,10 @@ class Tags(Action):
             )
         else:
             self.now = c.trust.session_tags.get(self.object, frozenset())
-        if missing := self.remove - self.now:
-            raise Refused(f"{self.where} is not tagged {', '.join(sorted(missing))}")
-        if self.add <= self.now and not self.remove:
-            raise Refused(f"{self.where} is already tagged {', '.join(sorted(self.add))}")
+        if self.add <= self.now and not self.remove & self.now:  # what was asked for holds already
+            held = [f"tagged {', '.join(sorted(self.add))}"] if self.add else []
+            held += [f"not tagged {', '.join(sorted(self.remove))}"] if self.remove else []
+            raise Unchanged(f"{self.where} is {' and '.join(held)} already")
 
     def authorize(self) -> None:
         super().authorize()

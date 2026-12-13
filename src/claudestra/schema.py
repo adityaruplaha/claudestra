@@ -100,13 +100,15 @@ class Rotation(BaseModel):
 
 class PendingRotation(BaseModel):
     """A rotation `staff rotate` logged, which the staffer's next start carries out: why, its brief, who logged it
-    and when."""
+    and when, and the ID of the session it begins, chosen when it is logged so that every plan names the same one
+    (a rotation logged before 0.6.3 has none, and its start chooses one)."""
 
     model_config = ConfigDict(frozen=True)
     reason: Text
     brief: AsText = ""
     by: AsText = ""
     logged: AsText = ""
+    session: AsText = ""
 
 
 class StaffFile(BaseModel):

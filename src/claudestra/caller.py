@@ -21,6 +21,11 @@ class Refused(Exception):
     """An action this caller may not take, or that would be unsafe."""
 
 
+class Unchanged(Refused):
+    """A change that is in place already, so there is nothing to do: reported as such, not as a failure. A
+    refusal still, so that whatever catches refusals stops before it acts."""
+
+
 def login_invocation() -> str | None:
     """The current invocation ID of claudestra's login unit, or None if it has none."""
     try:

@@ -5,7 +5,7 @@ write (docs/architecture.md §6.2)."""
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..ops.common import log
 from ..trust import update_staff_file
 from .base import SessionAction
@@ -32,7 +32,7 @@ class Describe(SessionAction):
         if not self.description:
             raise Refused("a description says what the staffer works on, so it cannot be empty")
         if self.description == self.staffer.staff_file.description:  # refuses one no longer on the staff
-            raise Refused(f"{self.staffer.staff_name!r} already has that description")
+            raise Unchanged(f"{self.staffer.staff_name!r} already has that description")
 
     def describe(self) -> list[str]:
         st = self.staffer

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..ops import migrate as layouts
 from ..ops import preferences as prefs
 from ..ops import staff as staff_ops
@@ -69,7 +69,7 @@ class ConfigMigrate(Action):
             sf.file: (sf.name, sf.file.read_text(), staff_ops.rewritten(sf)) for sf in staff_ops.unwritten(trust.staff)
         }
         if not self.files and not self.staff:
-            raise Refused("every config file is in the layout this claudestra writes; nothing to migrate")
+            raise Unchanged("every config file is in the layout this claudestra writes")
         here = c.machine.hostname.lower()
         others = [m.hostname for m in trust.machines.values() if m.hostname.lower() != here]
         blocked = [

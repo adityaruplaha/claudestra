@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..ops import preferences as prefs
 from ..ops.common import log
 from ..portable import given_folder
@@ -47,7 +47,7 @@ class AssignLocalFolder(SessionAction):
         if not self.folder.is_dir():
             raise Refused(f"{self.folder} is not a folder on {host}")
         if st.staff_file.folder == self.folder:
-            raise Refused(f"{st.staff_name!r} already has {tilde(self.folder, self.context.fs.home)} on {host}")
+            raise Unchanged(f"{st.staff_name!r} already has {tilde(self.folder, self.context.fs.home)} on {host}")
 
     def describe(self) -> list[str]:
         sf, c = self.staffer.staff_file, self.context

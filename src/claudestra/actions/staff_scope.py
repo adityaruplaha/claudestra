@@ -4,7 +4,7 @@ Device scope is the user's alone to give, and to take away."""
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..claude_fs import UUID
 from ..ops import trust_file
 from ..trust import SCOPES
@@ -34,7 +34,7 @@ class StaffScope(Action):
         if c.trust.staff_file(sid) is None:
             raise Refused(f"{sid} is not on the staff; a scope is a staffer's, so hire it first")
         if c.trust.scopes.get(sid) == self.scope:
-            raise Refused(f"{sid} has {f'{self.scope} scope' if self.scope else 'no scope'} already")
+            raise Unchanged(f"{sid} has {f'{self.scope} scope' if self.scope else 'no scope'} already")
 
     def authorize(self) -> None:
         if "device" in (self.scope, self.context.trust.scopes.get(self.object)):

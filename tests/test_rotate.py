@@ -4,6 +4,7 @@ place on the staff."""
 
 from __future__ import annotations
 
+import os
 import time
 import uuid
 from pathlib import Path
@@ -17,6 +18,7 @@ from claudestra.cli import app
 from claudestra.context import Context
 from claudestra.ops import audit
 from claudestra.ops import trash as trash_ops
+from claudestra.ops.common import log
 from claudestra.runners import tmux as runner
 from claudestra.session import Session
 
@@ -155,7 +157,24 @@ def test_the_start_trashes_a_stopped_staffers_old_session(home: Home, server):
     new = c.trust.named("s").session
     assert A not in c.model.sessions and new != A and pending(new) is None
     [(entry, mf)] = trash_ops.entries(c.fs)
-    assert mf["session_id"] == A and mf["reason"] == f"rotated to {new}"
+    assert mf["session_id"] == A and mf["reason"] == f"rotated to {new}" and mf["rotated_to"] == new
+
+
+def test_purge_rotated_takes_the_old_sessions_rotations_trashed_and_only_those(home: Home):
+    """The manifest records the session that took the place; an entry trashed before it did is known by its
+    reason."""
+    w = home.folder("w")
+    fs = home.acting(HUMAN).fs
+    for sid, kwargs in [
+        (A, {"reason": f"rotated to {B}", "rotated_to": B}),
+        (B, {"reason": f"rotated to {C}"}),  # trashed by 0.6.2 or earlier
+        (C, {}),  # trash add
+    ]:
+        tr = home.transcript(sid, w)
+        portable.trash_into(fs.root, sid, [("transcript", tr)], **kwargs)
+    doomed = trash_ops.purgeable(fs, trash_ops.Choice(rotated=True))
+    manifests = dict(trash_ops.entries(fs))
+    assert sorted(manifests[e]["session_id"] for e in doomed) == [A, B]
 
 
 def test_rotating_a_manager_moves_its_scope_and_autostart_at_autostart_and_its_staffers_follow(
@@ -219,3 +238,40 @@ def test_a_failed_start_puts_everything_back_and_leaves_the_rotation_pending(hom
     assert old.exists() and [sf.session for sf in c.trust.staff] == [A] and pending(A)["reason"] == "r"
     assert (home.config / "trust.yaml").read_text() == before and tr.exists()
     assert not trash_ops.entries(c.fs)
+
+
+def test_every_plan_names_the_session_its_start_begins(home: Home, server):
+    """The new session's ID is chosen when the rotation is logged, so a plan shown and declined, a later plan and
+    the start itself all name the session that is begun."""
+    socket, tmp, claude = server
+    aged(home.transcript(A, home.folder("w")))
+    home.staff_file(A, "s", {HERE: "~/w"})
+    c = home.acting(HUMAN)
+    plans: list[list[str]] = []
+    staffer(A).rotate(reason="r").perform(lambda plan: plans.append(plan) or True)
+    chosen = pending(A)["session"]
+    assert f"a new session {chosen} begun" in plans[0][0]
+    Session(A).start(claude, socket).perform(lambda plan: plans.append(plan) and False)  # declined
+    out = Session(A).start(claude, socket).perform(lambda plan: plans.append(plan) or True)
+    assert all(any(f"{A}.yaml to {chosen}.yaml" in line for line in plan) for plan in plans[1:])
+    assert c.trust.named("s").session == chosen and out.endswith(f"session {chosen}")
+    assert argv(tmp)[:2] == ["--session-id", chosen]
+
+
+def test_a_session_claudestra_stopped_after_its_last_write_is_not_held_back_as_recent(home: Home):
+    """A stop's records turn writes the transcript just before the stop, so the recent-write guard, there for a
+    session that crashed or is open elsewhere, stands aside when claudestra's log shows it stopped after that."""
+    tr = home.transcript(A, home.folder("w"))
+    home.staff_file(A, "s", {HERE: "~/w"})
+    home.acting(HUMAN)
+    with pytest.raises(Refused, match="written 0 min ago"):
+        staffer(A).rotate(reason="r").perform()
+    log(HUMAN, "stop", A, "stopped   s (pid 1)")
+    staffer(A).rotate(reason="r").perform()
+    assert pending(A)["reason"] == "r"
+    staffer(A).rotate(cancel=True).perform()
+    tr.write_text(tr.read_text())  # written again after the stop: it may be open somewhere
+    os.utime(tr, (time.time() + 2, time.time() + 2))
+    Context.current().refresh()
+    with pytest.raises(Refused, match="min ago"):
+        staffer(A).rotate(reason="r").perform()

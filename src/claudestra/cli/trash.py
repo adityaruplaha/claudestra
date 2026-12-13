@@ -97,11 +97,14 @@ def purge(
             help="Only those copies whose session moved to HOST, as trust.yaml names it; repeatable.",
         ),
     ] = None,
+    rotated: Annotated[
+        bool, typer.Option("--rotated", help="Only a staffer's old sessions, trashed when it was rotated.")
+    ] = False,
 ) -> Changes:
     """Delete trash entries permanently (the user only): the ones named, or every one the filters pass, which
     combine. With neither, they are ticked from the trash at a terminal."""
     c: Ctx = ctx.obj
-    choice = trash_ops.Choice(tuple(entries or ()), older_than, moved, tuple(moved_to or ()))
+    choice = trash_ops.Choice(tuple(entries or ()), older_than, moved, tuple(moved_to or ()), rotated)
     if not choice.names and not choice.filtered:
         choice.names = tuple(PURGEABLE.get(None))
     changes = Changes()

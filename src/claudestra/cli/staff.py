@@ -407,9 +407,26 @@ def autostart(
     ] = None,
 ) -> Changes | Shown:
     """Whether a machine's login unit starts a staffer (the user's; on its own machine, a device scope's where the
-    user allows it). With no value given off a terminal, show whether it does."""
+    user allows it). With no value given off a terminal, show whether it does; with no staffer at a terminal, tick
+    the staffers that start at login."""
     c: Ctx = ctx.obj
     host = machine or c.machine.hostname
+    if staffer is None and value is None and interactive():
+        now_on = set(c.trust.autostart(host))
+        ticked = set(
+            STAFFER.where(
+                on=host, many=True, checked=frozenset(now_on), none=True, message=f"Which start at login on {host}?"
+            ).get()
+        )
+        changes = Changes()
+        if not (changed := sorted(ticked ^ now_on, key=lambda s: c.name_of(s) or s)):
+            changes.say(Text("nothing to change"))
+            return changes
+        return changes.each(
+            [(c.name_of(s) or s, lambda s=s: StaffAutostart(s, s in ticked, machine)) for s in changed],
+            "Change whether {} start at login?",
+            "changed",
+        )
     sid = STAFFER.where(on=host).get(staffer)
     now = "on" if sid in c.trust.autostart(host) else "off"
     if value is None and not interactive():

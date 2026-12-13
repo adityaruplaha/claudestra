@@ -171,12 +171,21 @@ def write_manifest(entry: Path, manifest: dict) -> None:
 
 
 def trash_into(
-    root: Path, session_id: str, items, slug_name=None, title=None, reason=None, moved_to=None, tags=()
+    root: Path,
+    session_id: str,
+    items,
+    slug_name=None,
+    title=None,
+    reason=None,
+    moved_to=None,
+    tags=(),
+    rotated_to=None,
 ) -> Path:
     """Move a session's stores into a new trash entry: <root>/session-trash/<stamp>-<id>/stores/<label>,
     with a manifest.json listing every move. The manifest is written even when a move fails part way,
     so what did move can be restored. `items` is (label, path) pairs. `moved_to` is the machine the
-    session went on to, for the copy a send or a fetch leaves behind. `tags` are the session's, as trust.yaml
+    session went on to, for the copy a send or a fetch leaves behind; `rotated_to`, the session that took a
+    rotated staffer's place. `tags` are the session's, as trust.yaml
     gave them when it was trashed, so a purge can honour no-purge after its folder is gone."""
     entry = root / TRASH / f"{stamp()}-{session_id}"
     entry.mkdir(parents=True)
@@ -198,6 +207,8 @@ def trash_into(
             manifest["reason"] = reason
         if moved_to:
             manifest["moved_to"] = moved_to
+        if rotated_to:
+            manifest["rotated_to"] = rotated_to
         if tags:
             manifest["tags"] = sorted(tags)
         write_manifest(entry, manifest)

@@ -3,7 +3,7 @@ session. Only the staff file's name line changes. `audit --fix` takes it for eve
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..ops.common import log
 from ..trust import set_staff_name
 from .base import SessionAction
@@ -31,7 +31,7 @@ class SetStaffName(SessionAction):
         if not st.here:
             raise Refused(f"{st.id} has no transcript on this machine")
         if not st.name or st.name == st.staff_name:  # staff_name refuses one no longer on the staff
-            raise Refused(f"{st.staff_name!r} already matches its session's title")
+            raise Unchanged(f"{st.staff_name!r} already matches its session's title")
         if clash := next((f for f in self.context.trust.staff if f.name == st.name and f.session != st.id), None):
             raise Refused(f"the staffer {clash.session} is already named {st.name!r}; rename one of them first")
 

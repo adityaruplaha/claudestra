@@ -26,7 +26,7 @@ from __future__ import annotations
 import uuid
 
 from .. import portable
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..ops import open_items as items_ops
 from ..ops import staff as staff_ops
 from ..ops import trash as trash_ops
@@ -77,6 +77,7 @@ class Rotate(SessionAction):
         self.reason = (reason or "").strip() or None
         self.brief = (prompt or "").strip() or None
         self.recent_minutes, self.cancel = recent_minutes, cancel
+        self.new = str(uuid.uuid4())  # the session its start begins, named in every plan from now on
         self.plan: trash_ops.Plan | None = None
         self.file = None  # the staff file written, once it is
         self.replaced: dict | None = None  # the rotation pending before, for an undo
@@ -90,7 +91,7 @@ class Rotate(SessionAction):
         sf = st.staff_file  # refuses one no longer on the staff
         if self.cancel:
             if sf.pending_rotation is None:
-                raise Refused(f"no rotation is pending for {sf.name!r}")
+                raise Unchanged(f"no rotation is pending for {sf.name!r}")
             return
         host = c.machine.hostname
         if sf.folder is None:
@@ -133,7 +134,8 @@ class Rotate(SessionAction):
             else f"its old session {self.staffer.id} has no transcript here, so its conversation is gone"
         )
         out = [
-            f"log a rotation for {sf.name!r}, carried out at its next start: {old}, a new session begun with the brief"
+            f"log a rotation for {sf.name!r}, carried out at its next start: {old}, "
+            f"a new session {self.new} begun with the brief"
         ]
         if pending:
             out.append(f"it replaces the rotation pending{since}")
@@ -150,6 +152,7 @@ class Rotate(SessionAction):
                 "brief": self.brief or "",
                 "by": self.subject.describe(),
                 "logged": portable.now_local(),
+                "session": self.new,
             }
         )
         self.replaced = staff_ops.set_pending_rotation(self.file, entry)
@@ -173,7 +176,7 @@ class Rotation:
     def __init__(self, start, staffer, claude: str, socket: str | None = None):
         self.start, self.staffer = start, staffer
         self.claude, self.socket = claude, socket
-        self.new = str(uuid.uuid4())
+        self.new = self.pending.get("session") or str(uuid.uuid4())  # chosen when it was logged
         self.plan: trash_ops.Plan | None = None
         self.entry = None  # the old session's trash entry, once trashed
         self.rehomed: str | None = None  # the staff file's text before, once moved
@@ -251,7 +254,9 @@ class Rotation:
         try:
             launch = self.launch  # its prompt is read from the staff file while it is still the old one's
             if self.plan:
-                self.entry = trash_ops.apply(c.fs, subject, self.plan, reason=f"rotated to {self.new}")
+                self.entry = trash_ops.apply(
+                    c.fs, subject, self.plan, reason=f"rotated to {self.new}", rotated_to=self.new
+                )
             self.rehomed = staff_ops.rehome(c.trust.config, old, self.new, portable.now_local(), reason)
             items_ops.follow(c.trust.config, old, self.new)
             self.items_moved = True

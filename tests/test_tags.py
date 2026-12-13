@@ -11,7 +11,7 @@ from claudestra.actions.config_migrate import ConfigMigrate
 from claudestra.actions.staff_scope import StaffScope
 from claudestra.actions.tags import Tags
 from claudestra.actions.trash_purge import Purge
-from claudestra.caller import Caller, Refused
+from claudestra.caller import Caller, Refused, Unchanged
 from claudestra.context import Context
 from claudestra.ops import trash as trash_ops
 from claudestra.session import Session
@@ -41,7 +41,7 @@ def test_a_sessions_tags_are_its_own_and_its_folders(home: Home):
     assert Session(B).tags == {"machine-bound"} and not Session(A).tags
     raw = yaml.safe_load((home.config / "trust.yaml").read_text())
     assert raw["version"] == 2 and raw["sessions"][C] == {"tags": ["no-purge"]}
-    with pytest.raises(Refused, match="already tagged machine-bound"):
+    with pytest.raises(Unchanged, match="is tagged machine-bound already"):
         Tags(home.folder("w"), add=["machine-bound"]).perform()
     Tags(C, remove=["no-purge"]).perform()
     assert C not in yaml.safe_load((home.config / "trust.yaml").read_text())["sessions"]
@@ -132,7 +132,7 @@ def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: 
     assert raw["machines"][HERE]["protected"] == [{"folder": "~/lab", "tags": ["folder-bound", "no-trash"]}]
     assert raw["permissions"] == {"tags": {"allow": ["device"]}}
     StaffScope(A, "folder").perform()
-    with pytest.raises(Refused, match="nothing to migrate"):
+    with pytest.raises(Unchanged, match="every config file is in the layout"):
         ConfigMigrate().perform()
 
 
@@ -169,7 +169,7 @@ def test_migrate_rewrites_the_staff_files_claudestra_did_not_write(home: Home):
     assert f.read_text() == before
     ConfigMigrate().perform()
     assert not warned()
-    with pytest.raises(Refused, match="nothing to migrate"):
+    with pytest.raises(Unchanged, match="every config file is in the layout"):
         ConfigMigrate().perform()
 
 

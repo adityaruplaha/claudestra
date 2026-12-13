@@ -3,7 +3,7 @@ machine, for a device scope the user allows it in trust.yaml's `permissions`."""
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..ops import trust_file
 from .base import Action
 from .permissions import D_MANAGED, D_MANAGER, D_UNMANAGED, USER, Relations, on_this_machine
@@ -33,9 +33,9 @@ class StaffAutostart(Action):
             if sf is None or not any(h.lower() == host.lower() for h in sf.folders):
                 raise Refused(f"{sid} is not a staffer with a folder on {host}, so its login unit could not start it")
             if sid in mc.autostart:
-                raise Refused(f"{sid} already starts at login on {host}")
+                raise Unchanged(f"{sid} already starts at login on {host}")
         elif sid not in mc.autostart:
-            raise Refused(f"{sid} does not start at login on {host}")
+            raise Unchanged(f"{sid} does not start at login on {host}")
 
     def authorize(self) -> None:
         super().authorize()

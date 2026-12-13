@@ -5,7 +5,7 @@ user's alone, and never itself changeable."""
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..ops import trust_file
 from .base import Action
 from .permissions import KIND_SLUGS, SLUGS, Kinds, Relations, grantable_slugs, matrix
@@ -40,7 +40,7 @@ class ChangePermissions(Action):
             if self.mode != "reset":
                 raise Refused(f"{self.mode} needs an action and who")
             if not current:
-                raise Refused("trust.yaml holds no permissions that differ from the defaults")
+                raise Unchanged("trust.yaml holds no permissions that differ from the defaults")
             return
         rule = matrix().get(self.key)
         if rule is None:
@@ -50,9 +50,9 @@ class ChangePermissions(Action):
         entry = current.get(self.key, {})
         if self.mode == "reset":
             if not entry:
-                raise Refused(f"{self.key} has its default rule already")
+                raise Unchanged(f"{self.key} has its default rule already")
             if self.slug is not None and self.slug not in entry.get("allow", []) + entry.get("deny", []):
-                raise Refused(f"{self.key}: nothing about {self.slug} differs from the default")
+                raise Unchanged(f"{self.key}: nothing about {self.slug} differs from the default")
             return
         if self.slug is None:
             raise Refused(f"{self.mode} needs who: a relation or kind, as `claudestra permissions list` names them")
@@ -62,7 +62,7 @@ class ChangePermissions(Action):
             if self.slug in entry.get("deny", []):
                 return  # undoing a deny
             if self.slug in default or self.slug in entry.get("allow", []):
-                raise Refused(f"{self.key}: {self.slug} is allowed it already")
+                raise Unchanged(f"{self.key}: {self.slug} is allowed it already")
             if self.slug not in may_add:
                 raise Refused(
                     f"{self.key} cannot be allowed to {self.slug}; it can be given {', '.join(sorted(may_add)) or 'nothing'}"
@@ -71,7 +71,7 @@ class ChangePermissions(Action):
             if self.slug in entry.get("allow", []):
                 return  # undoing an allow
             if self.slug not in default or self.slug in entry.get("deny", []):
-                raise Refused(f"{self.key}: {self.slug} is not allowed it")
+                raise Unchanged(f"{self.key}: {self.slug} is not allowed it")
             if self.slug not in may_take:
                 raise Refused(
                     f"{self.key} cannot be denied to {self.slug}"

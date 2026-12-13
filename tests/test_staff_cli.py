@@ -226,14 +226,48 @@ def test_staff_list_filters_and_local_folders(home: Home, as_him):
     assert r.exit_code == 0 and "removed" in r.output
 
 
-def test_staff_autostart_turns_it_on_and_off_and_refuses_no_change(home: Home, as_him):
+def test_staff_autostart_turns_it_on_and_off_and_says_when_there_is_nothing_to_change(home: Home, as_him):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     home.trust(f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable_id()}\n    autostart: [{A}]\n")
     r = run(app, [*home.cli_args(), "staff", "autostart", "one", "on", "-y"])
-    assert r.exit_code == 1 and "already starts at login" in r.output
+    assert r.exit_code == 0 and "nothing to change" in r.output and "already starts at login" in r.output
     assert run(app, [*home.cli_args(), "staff", "autostart", "one", "off", "-y"]).exit_code == 0
     assert A not in (home.config / "trust.yaml").read_text().split("autostart")[-1]
+    r = run(app, [*home.cli_args(), "staff", "autostart", "one", "off", "-y", "--json"])
+    assert r.exit_code == 0 and json.loads(r.output)["changes"][0]["unchanged"].endswith(
+        "does not start at login on " + HERE
+    )
+
+
+def test_staff_autostart_at_a_terminal_ticks_the_staffers_that_start_at_login(
+    home: Home, as_him, at_terminal, monkeypatch
+):
+    """With no staffer named, the machine's staffers are listed with those that start at login ticked; what is
+    ticked is what starts, each change its own."""
+    from claudestra.cli import staff as staff_cli
+    from claudestra.ops import staff as staff_ops
+
+    for sid, name in [(A, "one"), (B, "two"), (C, "three")]:
+        home.transcript(sid, home.folder("w"))
+        f = home.staff_file(sid, name, {HERE: "~/w"})
+        f.write_text(staff_ops.emit(name, {HERE: "~/w"}, "test staffer", [], None))  # in claudestra's layout
+    home.trust(
+        f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable_id()}\n    autostart: [{A}, {B}]\n"
+    )
+    monkeypatch.setattr(staff_cli, "interactive", lambda: True)
+    ticked = {}
+
+    def checkbox(message, choices, **kw):
+        ticked.update({c.value: c.checked for c in choices})
+        return Answer([A, C])
+
+    monkeypatch.setattr(ui.questionary, "checkbox", checkbox)
+    r = run(app, [*home.cli_args(), "staff", "autostart", "-y"])
+    assert r.exit_code == 0, r.output
+    assert {s for s, on in ticked.items() if on} == {A, B}
+    starts = (home.config / "trust.yaml").read_text().split("autostart")[-1]
+    assert A in starts and C in starts and B not in starts
 
 
 def portable_id() -> str:
@@ -274,8 +308,8 @@ def test_tags_are_ticked_set_added_and_removed(home: Home, as_him, at_terminal, 
     assert tags_of(A) == ["no-purge"]
     r = run(app, [*home.cli_args(), "tags", A, B, "--add", "machine-bound", "-y"])
     assert r.exit_code == 0 and tags_of(A) == ["machine-bound", "no-purge"] and tags_of(B) == ["machine-bound"]
-    r = run(app, [*home.cli_args(), "tags", A, B, "--remove", "no-purge", "-y"])  # B has none: it alone is refused
-    assert r.exit_code == 1 and "is not tagged no-purge" in r.output and tags_of(A) == ["machine-bound"]
+    r = run(app, [*home.cli_args(), "tags", A, B, "--remove", "no-purge", "-y"])  # B has none: nothing to change there
+    assert r.exit_code == 0 and "not tagged no-purge already" in r.output and tags_of(A) == ["machine-bound"]
     r = run(app, [*home.cli_args(), "tags", "--json"])
     assert {"kind": "folder", "folder": "~/lab", "machine": HERE, "tags": ["machine-bound"]} in json.loads(r.output)
 

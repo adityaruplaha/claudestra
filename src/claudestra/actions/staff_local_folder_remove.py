@@ -4,7 +4,7 @@ staff file then names that machine's folder too, so that it keeps one. Whose it 
 
 from __future__ import annotations
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from ..ops.common import log
 from ..trust import tilde, update_staff_file
 from .base import SessionAction
@@ -31,7 +31,7 @@ class RemoveLocalFolder(SessionAction):
         if st.resident:
             raise Refused(f"{st.staff_name!r} lives on {host}, so its folder here is where its session is filed")
         if st.staff_file.folder is None:
-            raise Refused(f"{st.staff_name!r} has no folder on {host}")
+            raise Unchanged(f"{st.staff_name!r} has no folder on {host}")
 
     def describe(self) -> list[str]:
         sf, c = self.staffer.staff_file, self.context

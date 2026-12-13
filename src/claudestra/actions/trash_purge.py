@@ -1,5 +1,6 @@
 """`claudestra trash purge`: delete trash entries for good, the ones named or every one the filters pass: older
-than some days, or left behind when their session moved to another machine, to any or to the ones given. The
+than some days, left behind when their session moved to another machine (to any, or to the ones given), or a
+staffer's old session that its rotation trashed. The
 user's; purging only copies left behind by a move, for a device scope the user allows it in trust.yaml's
 `permissions` (`purge moved copies`), since the session lives on elsewhere."""
 

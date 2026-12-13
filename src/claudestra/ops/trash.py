@@ -60,7 +60,14 @@ def plan(fs: ClaudeFS, trust: Trust, s: SessionRecord, recent_minutes: float) ->
     )
 
 
-def apply(fs: ClaudeFS, caller: Caller, plan: Plan, reason: str | None = None, moved_to: str | None = None) -> Path:
+def apply(
+    fs: ClaudeFS,
+    caller: Caller,
+    plan: Plan,
+    reason: str | None = None,
+    moved_to: str | None = None,
+    rotated_to: str | None = None,
+) -> Path:
     refuse_if_running(fs, plan.session)  # again: the user may have resumed it while the plan was shown
     try:
         entry = portable.trash_into(
@@ -72,6 +79,7 @@ def apply(fs: ClaudeFS, caller: Caller, plan: Plan, reason: str | None = None, m
             reason,
             moved_to,
             plan.tags,
+            rotated_to,
         )
     except FileExistsError as e:
         raise Refused(str(e)) from None
@@ -140,6 +148,17 @@ def moved_to(manifest: dict | None) -> str | None:
     return m.group(1) if m else None
 
 
+def rotated_to(manifest: dict | None) -> str | None:
+    """The session that took a rotated staffer's place, for the old session its rotation trashed: as the manifest
+    records it, or as the reason written before manifests recorded it says."""
+    if not manifest:
+        return None
+    if new := manifest.get("rotated_to"):
+        return str(new)
+    m = re.fullmatch(r"rotated to (\S+)", str(manifest.get("reason") or ""))
+    return m.group(1) if m else None
+
+
 def why(manifest: dict | None) -> str | None:
     """Why the entry is in the trash, when something other than `trash add` put it there: for a copy left behind,
     the machine its session moved to and whether a send from here or a fetch from there moved it."""
@@ -173,16 +192,17 @@ class Choice:
     older_than_days: float | None = None
     moved: bool = False  # a copy left behind when its session moved to another machine, by send or fetch
     moved_to: tuple[str, ...] = ()  # the same, to one of these machines
+    rotated: bool = False  # a staffer's old session, trashed when it was rotated
 
     @property
     def filtered(self) -> bool:
-        return self.older_than_days is not None or self.moved or bool(self.moved_to)
+        return self.older_than_days is not None or self.moved or bool(self.moved_to) or self.rotated
 
 
 def purgeable(fs: ClaudeFS, choice: Choice) -> list[Path]:
     """The entries a purge would delete, refusing a choice that names entries and filters too, or neither."""
     if choice.names and choice.filtered:
-        raise Refused("name entries, or filter them with --older-than, --moved and --moved-to, not both")
+        raise Refused("name entries, or filter them with --older-than, --moved, --moved-to and --rotated, not both")
     if choice.names:
         found: dict[Path, None] = {}
         for token in choice.names:
@@ -190,7 +210,7 @@ def purgeable(fs: ClaudeFS, choice: Choice) -> list[Path]:
             found[exact[0] if exact else find_entry(fs, token)[0]] = None
         return list(found)
     if not choice.filtered:
-        raise Refused("say which entries to purge: name them, or give --older-than, --moved or --moved-to")
+        raise Refused("say which entries to purge: name them, or give --older-than, --moved, --moved-to or --rotated")
     if choice.older_than_days is not None and choice.older_than_days < 1:
         raise Refused("--older-than must be at least 1 day")
     cutoff = time.time() - (choice.older_than_days or 0) * 86400
@@ -201,6 +221,7 @@ def purgeable(fs: ClaudeFS, choice: Choice) -> list[Path]:
         if "no-purge" not in (mf or {}).get("tags", ())  # deleted only when named
         and (choice.older_than_days is None or e.stat().st_mtime < cutoff)
         and (not (choice.moved or to) or (host := moved_to(mf)) is not None and (not to or host.lower() in to))
+        and (not choice.rotated or rotated_to(mf) is not None)
     ]
 
 

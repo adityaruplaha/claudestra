@@ -20,7 +20,7 @@ import typer
 from rich.console import RenderableType
 from rich.text import Text
 
-from ..caller import Refused
+from ..caller import Refused, Unchanged
 from . import ui
 from .ui import OPTIONS, err, fail, out, outcome
 
@@ -93,6 +93,7 @@ class Change:
     report: list[str] = field(default_factory=list)
     result: Any = None
     refused: str | None = None
+    unchanged: str | None = None  # what was asked for holds already, so nothing was done
 
 
 Said = str | Callable[[Any], str] | None
@@ -177,6 +178,9 @@ class Changes(Result):
 
         try:
             result = action.perform(decide)
+        except Unchanged as e:
+            self.unchanged(ch, e)
+            return None
         except Refused as e:
             ch.refused = str(e)
             self.say(Text(f"refused: {e}", style="bold red"), error=True)
@@ -198,6 +202,9 @@ class Changes(Result):
         try:
             action.perform(shown)
             return True
+        except Unchanged as e:
+            self.unchanged(ch, e)
+            return False
         except Refused as e:
             self.refuse(ch, e)
             return False
@@ -208,11 +215,18 @@ class Changes(Result):
         ch = self.entry(target)
         try:
             result = action.perform()
+        except Unchanged as e:
+            self.unchanged(ch, e)
+            return False
         except Refused as e:
             self.refuse(ch, e)
             return False
         self._done(ch, result, said, show)
         return True
+
+    def unchanged(self, ch: Change, e: Unchanged) -> None:
+        ch.unchanged = str(e)
+        self.say(Text(f"nothing to change: {e}", style="yellow"))
 
     def refuse(self, ch: Change, e: Refused) -> None:
         ch.refused = str(e)

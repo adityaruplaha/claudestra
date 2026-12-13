@@ -8,7 +8,9 @@ did (docs/architecture.md §5). claudestra's own state is its log, its lock and 
 from __future__ import annotations
 
 import contextlib
+import datetime as _dt
 import fcntl
+import json
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -130,9 +132,33 @@ def refuse_if_recent(
     recent_minutes: float,
     then: str = "wait, or pass --recent-minutes 0 if the user is sure it is closed",
 ) -> None:
-    """Refuse a session whose transcript was written less than `recent_minutes` ago, saying what to do `then`."""
-    if (age := (time.time() - s.mtime) / 60) < recent_minutes:
+    """Refuse a session whose transcript was written less than `recent_minutes` ago, saying what to do `then`,
+    unless claudestra stopped it after that write, which shows it closed."""
+    if (age := (time.time() - s.mtime) / 60) < recent_minutes and not stopped_since_written(s):
         raise Refused(f"{s.session_id} was written {age:.0f} min ago; {then}")
+
+
+def stopped_since_written(s: SessionRecord) -> bool:
+    """Whether claudestra's log on this machine has it stopping the session (or clearing its window once it had
+    exited) no earlier than the last write to its transcript. The log keeps whole seconds."""
+    try:
+        lines = (STATE_DIR / "log").read_text().splitlines()
+    except OSError:
+        return False
+    for line in reversed(lines):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("subject") != s.session_id or e.get("action") != "stop":
+            continue
+        if not str(e.get("detail", "")).startswith(("stopped", "cleared")):
+            continue
+        try:
+            return _dt.datetime.fromisoformat(e["at"]).timestamp() >= int(s.mtime)
+        except (KeyError, TypeError, ValueError):
+            return False
+    return False
 
 
 def move_path(src: Path, dst: Path) -> None:

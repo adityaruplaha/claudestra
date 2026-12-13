@@ -2,7 +2,8 @@
 // says what to run; with auto_install it installs only a claudestra other than the one it pins. Either
 // way it puts the guard back whenever the pinned claudestra is there, and says so when it cannot.
 import { expect, test } from 'claude-code/testing'
-import { ensure, type Io, installCommand, pinned, preferences, RELEASE, VERSION } from '../hooks/register'
+import { call, ensure, type Io, installCommand, pinned, preferences, RELEASE, VERSION } from '../hooks/register'
+import { TOOLS } from '../hooks/tools'
 
 function standIns(answers: Record<string, { exitCode: number; stdout?: string }>) {
   const ran: string[] = []
@@ -107,4 +108,17 @@ test('a git source without a version is pinned to the plugin\'s, and any other s
   expect(pinned('git+ssh://git@github.com/o/claudestra.git')).toBe(`git+ssh://git@github.com/o/claudestra.git@v${VERSION}`)
   expect(pinned('git+ssh://git@github.com/o/claudestra.git@v0.1.0')).toBe('git+ssh://git@github.com/o/claudestra.git@v0.1.0')
   expect(pinned('/home/u/src/claudestra')).toBe('/home/u/src/claudestra')
+})
+
+test("a tool refused by a claudestra other than the plugin's says the session's tools are out of step", async () => {
+  const rotate = TOOLS.find(t => t.name === 'staff_rotate')!
+  const input = { staffer: 'x', reason: 'r' }
+  const older = standIns({ '/b/claudestra staff rotate': { exitCode: 2 }, '/b/claudestra --version': { exitCode: 0, stdout: '9.9.9\n' } })
+  const denied = await call(older.io, '/b/claudestra', rotate, input)
+  expect('deny' in denied && denied.deny).toContain(`tools are ${VERSION}'s and the claudestra it runs is 9.9.9`)
+  const same = standIns({ '/b/claudestra staff rotate': { exitCode: 1 }, '/b/claudestra --version': { exitCode: 0, stdout: `${VERSION}\n` } })
+  expect(await call(same.io, '/b/claudestra', rotate, input)).toEqual({ deny: 'failed' })
+  const done = standIns({ '/b/claudestra staff rotate': { exitCode: 0, stdout: 'ok' } })
+  expect(await call(done.io, '/b/claudestra', rotate, input)).toEqual({ result: 'ok' })
+  expect(done.ran).toHaveLength(1) // the version is asked only after a refusal
 })

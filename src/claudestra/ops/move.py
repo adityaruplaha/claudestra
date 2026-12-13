@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import portable
-from ..caller import Caller, Refused
+from ..caller import Caller, Refused, Unchanged
 from ..claude_fs import ClaudeFS
 from ..model import SessionRecord
 from ..portable import atomic_write_text
@@ -86,7 +86,7 @@ def plan(
         raise Refused(why)
     dest_slug = fs.filed_slug(dest)  # where Claude Code files a session started there, redirects followed
     if dest_slug == s.homes[0]:
-        raise Refused(f"{s.session_id} is already filed under {dest_slug}")
+        raise Unchanged(f"{s.session_id} is already filed under {dest_slug}")
 
     plan = MovePlan(s, src_folder, dest, dest_slug, exact)
     sid, src_dir, dst_dir = s.session_id, fs.projects / s.homes[0], fs.projects / dest_slug
