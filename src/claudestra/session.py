@@ -14,6 +14,7 @@ from .context import Context
 from .errors import Refused
 from .model import Job, Run, SessionRecord, Stores, stores
 from .runners import Launch
+from .runners.tmux import Window
 from .schema import CLAUDE_DEFAULTS, LaunchSettings
 from .trust import StaffFile
 from .vocabulary import Scope, Tag
@@ -100,12 +101,10 @@ class Session:
         meta = c.fs.read_meta(c.fs.transcript(r.homes[0], self.id), self.id) if len(r.homes) == 1 else None
         return stores(c.fs, r, meta.secondary_ids if meta else frozenset())
 
-    def window(self, socket: str | None = None):
-        """Its window in claudestra's tmux (named by its session ID), or None. A method, not a property,
-        since a test names its own tmux server."""
-        from .actions.base import tmux
-
-        return tmux(socket).window(self.id)
+    @property
+    def window(self) -> Window | None:
+        """Its window in claudestra's tmux, or None."""
+        return Context.current().tmux.window(self.id)
 
     @property
     def tags(self) -> frozenset[Tag]:
@@ -142,32 +141,31 @@ class Session:
 
         return Summary(self, reply_chars)
 
-    def rename(self, name: str, socket: str | None = None):
+    def rename(self, name: str):
         from .actions.session_rename import Rename
 
-        return Rename(self, name, socket)
+        return Rename(self, name)
 
-    def type(self, text: str, socket: str | None = None):
+    def type(self, text: str):
         from .actions.session_type import Type
 
-        return Type(self, text, socket)
+        return Type(self, text)
 
-    def start(self, claude: str, socket: str | None = None):
+    def start(self):
         from .actions.session_start import Start
 
-        return Start(self, claude, socket)
+        return Start(self)
 
     def stop(
         self,
         force: bool = False,
-        socket: str | None = None,
         compact: bool | None = None,
         timeout: float = 600.0,
         recent_minutes: float | None = None,
     ):
         from .actions.session_stop import Stop
 
-        return Stop(self, force, socket, compact, timeout, recent_minutes)
+        return Stop(self, force, compact, timeout, recent_minutes)
 
     def move(self, dest: Path, src: Path | None = None, exact: bool = False, copy_memory: bool = False):
         from .actions.session_move import Move
@@ -186,15 +184,13 @@ class Session:
 
     def compact(
         self,
-        claude: str,
         instructions: str = "",
         timeout: float = 600.0,
-        socket: str | None = None,
         force: bool = False,
     ):
         from .actions.session_compact import Compact
 
-        return Compact(self, claude, instructions, timeout, socket, force)
+        return Compact(self, instructions, timeout, force)
 
     def hire(self, name: str | None = None, folder: Path | None = None, description: str | None = None):
         from .actions.staff_hire import Hire
@@ -266,10 +262,10 @@ class Staffer(Session):
 
         return SetStaffName(self)
 
-    def dismiss(self, socket: str | None = None):
+    def dismiss(self):
         from .actions.staff_dismiss import Dismiss
 
-        return Dismiss(self, socket)
+        return Dismiss(self)
 
     def rotate(
         self,

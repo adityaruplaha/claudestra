@@ -22,9 +22,8 @@ class Dismiss(SessionAction):
     needs: list[str] = []
     reversible = True
 
-    def __init__(self, staffer, socket: str | None = None):
+    def __init__(self, staffer):
         super().__init__(staffer)
-        self.socket = socket
 
     @property
     def staffer(self):
@@ -35,7 +34,7 @@ class Dismiss(SessionAction):
         st.staff_file  # noqa: B018 - refuses one no longer on the staff
         if hosts := [m.hostname for m in c.trust.machines.values() if st.id in m.autostart]:
             raise Refused(f"{st.staff_name!r} starts at login on {', '.join(hosts)}; take it out of autostart first")
-        if (w := st.window(self.socket)) and not w.dead:
+        if (w := st.window) and not w.dead:
             raise Refused(f"{st.staff_name!r} is running in claudestra's tmux; stop it first")
 
     def describe(self) -> list[str]:

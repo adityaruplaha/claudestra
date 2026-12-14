@@ -22,7 +22,7 @@ from ..vocabulary import Kind
 from .base import Ctx, app, refusing
 from .output import Changes, Shown
 from .session import ANY, lifecycle
-from .ui import OPTIONS, ClaudePath, Socket, go_ahead, interactive, lines, out
+from .ui import OPTIONS, ClaudePath, go_ahead, interactive, lines, out
 
 
 @app.command()
@@ -50,7 +50,9 @@ def whoami(
     }
     text: list = []
     if chain:
-        text += [Text(line, style="bold" if "session" in line else "dim") for line in describe_chain(c.fs)]
+        text += [
+            Text(line, style="bold" if "session" in line else "dim") for line in describe_chain(c.fs, c.origin.procs)
+        ]
     text.append(Text(sub.describe(), style="bold"))
     if me.chain:  # restricted mode is announced before every command; here, every Claude process found
         text.append(Text("Claude processes in the chain, nearest first:", style="bold"))
@@ -189,6 +191,6 @@ def log(
 
 
 @app.command()
-def autostart(ctx: typer.Context, claude: ClaudePath = None, socket: Socket = None) -> Changes:
+def autostart(ctx: typer.Context, claude: ClaudePath = None) -> Changes:
     """Start this machine's autostart staffers, as trust.yaml lists them; the login unit runs this at login."""
-    return lifecycle(ctx.obj, [], False, socket, False, True, True, claude)
+    return lifecycle(ctx.obj, [], False, False, True, True, claude)

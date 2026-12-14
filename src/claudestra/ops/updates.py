@@ -19,7 +19,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from ..portable import atomic_write_text, xdg
+from ..portable import atomic_write_text
 from ..versions import version_key
 
 REPO = "https://github.com/adityaruplaha/claudestra"  # where the plugin installs from by default
@@ -27,8 +27,7 @@ DAY = 24 * 3600
 TAG = re.compile(r"refs/tags/v(\d+\.\d+\.\d+)$")
 
 
-def _cache(home: Path) -> Path:
-    return xdg("XDG_CACHE_HOME", home, ".cache") / "claudestra" / "latest.json"
+LATEST = "latest.json"  # in claudestra's cache folder: the newest release seen, and when it was asked for
 
 
 def source(prefix: Path | None = None) -> str | None:
@@ -61,21 +60,21 @@ def latest(timeout: float = 5) -> str | None:
     return max(tags, key=version_key) if r.returncode == 0 and tags else None
 
 
-def refresh(home: Path, now: float, ask=latest) -> dict:
-    """Ask the remote now, and remember the answer and when."""
+def refresh(cache_dir: Path, now: float, ask=latest) -> dict:
+    """Ask the remote now, and remember the answer and when in the cache folder."""
     seen = {"checked": now, "latest": ask()}
-    cache = _cache(home)
+    cache = cache_dir / LATEST
     with contextlib.suppress(OSError):
         cache.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(cache, json.dumps(seen))
     return seen
 
 
-def refresh_later(home: Path) -> None:
+def refresh_later(cache_dir: Path) -> None:
     """Ask the remote in a process of its own, so no command waits on the network; the next one reads it."""
     with contextlib.suppress(OSError):
         subprocess.Popen(
-            [sys.executable, "-I", "-m", "claudestra.ops.updates", str(home)],
+            [sys.executable, "-I", "-m", "claudestra.ops.updates", str(cache_dir)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -83,22 +82,22 @@ def refresh_later(home: Path) -> None:
         )
 
 
-def reminder(home: Path, running: str, now: float | None = None, ask=None) -> str | None:
+def reminder(cache_dir: Path, running: str, now: float | None = None, ask=None) -> str | None:
     """What to tell the user, if a newer release is out; asks the repository at most once a day. Nothing for an
     editable install or one from a local folder: that is a developer's, updated by pulling."""
     if source() is None:
         return None
     now = time.time() if now is None else now
-    cache = _cache(home)
+    cache = cache_dir / LATEST
     try:
         seen = json.loads(cache.read_text())
     except (OSError, ValueError):
         seen = {}
     if not isinstance(seen, dict) or "checked" not in seen or now - float(seen["checked"]) > DAY:
         if ask is None:  # in the background; this command says what was known before
-            refresh_later(home)
+            refresh_later(cache_dir)
         else:
-            seen = refresh(home, now, ask)
+            seen = refresh(cache_dir, now, ask)
     new = seen.get("latest")
     if isinstance(new, str) and version_key(new) > version_key(running):
         return (

@@ -16,13 +16,15 @@ from conftest import A, B, C
 
 
 @pytest.fixture
-def far(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    home = tmp_path / "far"
-    root = home / ".claude"
+def far(tmp_path: Path) -> Path:
+    root = tmp_path / "far" / ".claude"
     (root / "projects" / "-w").mkdir(parents=True)
-    for name, value in {"HOME": home, "ROOT": root, "PROJECTS": root / "projects", "PROC": home / "proc"}.items():
-        monkeypatch.setattr(rh, name, value)
     return root
+
+
+def on(far: Path) -> rh.Here:
+    """The far machine, as the helper is told of it: its home, and a fixture /proc."""
+    return rh.Here(far.parent, far.parent / "proc")
 
 
 def refused(fn, *a) -> str:
@@ -32,15 +34,15 @@ def refused(fn, *a) -> str:
 
 
 def test_safe_refuses_paths_out_of_claude_and_writes_into_memory(far: Path, tmp_path: Path):
-    assert rh.safe("projects/-w/x.jsonl") == far / "projects" / "-w" / "x.jsonl"
-    assert refused(rh.safe, "../.bashrc") == "refusing ../.bashrc"
-    assert refused(rh.safe, "projects/../../x") == "refusing projects/../../x"
+    assert rh.safe(on(far), "projects/-w/x.jsonl") == far / "projects" / "-w" / "x.jsonl"
+    assert refused(rh.safe, on(far), "../.bashrc") == "refusing ../.bashrc"
+    assert refused(rh.safe, on(far), "projects/../../x") == "refusing projects/../../x"
     for up in ("..", "projects/..", "projects/-w/../../.."):  # a last `..` is not resolved, so is refused outright
-        assert refused(rh.safe, up) == f"refusing {up}"
+        assert refused(rh.safe, on(far), up) == f"refusing {up}"
     (far / "projects" / "out").symlink_to(tmp_path)  # a link out of ~/.claude, as a folder on the way
-    assert refused(rh.safe, "projects/out/x") == "refusing projects/out/x"
-    assert refused(rh.safe, "projects/-w/memory/MEMORY.md").startswith("refusing")
-    assert rh.safe("projects/-w/memory/MEMORY.md", reading=True).name == "MEMORY.md"
+    assert refused(rh.safe, on(far), "projects/out/x") == "refusing projects/out/x"
+    assert refused(rh.safe, on(far), "projects/-w/memory/MEMORY.md").startswith("refusing")
+    assert rh.safe(on(far), "projects/-w/memory/MEMORY.md", reading=True).name == "MEMORY.md"
 
 
 def test_probe_finds_every_store_and_reports_the_machine(far: Path):
@@ -52,7 +54,7 @@ def test_probe_finds_every_store_and_reports_the_machine(far: Path):
     (far / "file-history" / A).mkdir(parents=True)
     (far / "file-history" / B).mkdir()
     got = rh.probe(
-        {"sid": A, "keyed": ["file-history", "uploads"], "secondary": [B], "dirs": [str(p)], "filed": ["/w"]}
+        on(far), {"sid": A, "keyed": ["file-history", "uploads"], "secondary": [B], "dirs": [str(p)], "filed": ["/w"]}
     )
     assert got["stores"] == [
         f"projects/-w/{A}.jsonl",
@@ -63,7 +65,7 @@ def test_probe_finds_every_store_and_reports_the_machine(far: Path):
         f"file-history/{B}",
     ]
     assert got["running"] is None and got["dirs"] == {str(p): True} and got["filed"] == {"/w": "-w"}
-    assert got["machine_id"] == portable.machine_id() and got["home"] == str(rh.HOME)
+    assert got["machine_id"] == portable.machine_id() and got["home"] == str(far.parent)
 
 
 def test_sha_and_list_skip_symlinks(far: Path, tmp_path: Path):
@@ -73,42 +75,42 @@ def test_sha_and_list_skip_symlinks(far: Path, tmp_path: Path):
     (tmp_path / "elsewhere").write_text("secret")
     (d / "subagents" / "b.jsonl").symlink_to(tmp_path / "elsewhere")
     rel = f"projects/-w/{A}"
-    assert rh.list_files({"stores": [rel]}) == {
+    assert rh.list_files(on(far), {"stores": [rel]}) == {
         "files": [f"{rel}/subagents/a.jsonl"],
         "links": [f"{rel}/subagents/b.jsonl"],
     }
-    sums = rh.sha({"files": [f"{rel}/subagents/a.jsonl", f"{rel}/subagents/b.jsonl", f"{rel}/missing"]})
+    sums = rh.sha(on(far), {"files": [f"{rel}/subagents/a.jsonl", f"{rel}/subagents/b.jsonl", f"{rel}/missing"]})
     assert sums[f"{rel}/subagents/a.jsonl"] == portable.sha256(d / "subagents" / "a.jsonl")
     assert sums[f"{rel}/subagents/b.jsonl"] is None and sums[f"{rel}/missing"] is None
-    assert refused(rh.list_files, {"stores": ["../"]}) == "refusing ../"
+    assert refused(rh.list_files, on(far), {"stores": ["../"]}) == "refusing ../"
 
 
 def test_trash_moves_the_stores_and_refuses_a_running_session(far: Path):
     t = far / "projects" / "-w" / f"{A}.jsonl"
     t.write_text("{}\n")
-    got = rh.trash({"sid": A, "stores": [f"projects/-w/{A}.jsonl", "projects/-w/gone"], "slug": "-w"})
+    got = rh.trash(on(far), {"sid": A, "stores": [f"projects/-w/{A}.jsonl", "projects/-w/gone"], "slug": "-w"})
     entry = far / portable.TRASH / got["entry"]
     assert not t.exists() and (entry / "stores" / f"projects/-w/{A}.jsonl").is_file()
     (far / "projects" / "-w" / "memory").mkdir()
     (far / "projects" / "-w" / "memory" / "x").write_text("kept")  # only a store that exists is moved
-    assert refused(rh.trash, {"sid": C, "stores": ["projects/-w/memory/x"]}).startswith("refusing")
+    assert refused(rh.trash, on(far), {"sid": C, "stores": ["projects/-w/memory/x"]}).startswith("refusing")
     assert (far / "projects" / "-w" / "memory" / "x").read_text() == "kept"
-    assert refused(rh.trash, {"sid": C, "stores": ["projects/-w/../../.."]}).startswith("refusing")
+    assert refused(rh.trash, on(far), {"sid": C, "stores": ["projects/-w/../../.."]}).startswith("refusing")
 
     pid = 4242
-    proc = rh.PROC / str(pid)
+    proc = on(far).proc / str(pid)
     proc.mkdir(parents=True)
     (proc / "stat").write_text(f"{pid} (claude) S 1 " + " ".join(["0"] * 17) + " 77 0\n")
     (far / "sessions").mkdir()
     (far / "sessions" / f"{pid}.json").write_text(json.dumps({"sessionId": B, "procStart": "77"}))
-    assert refused(rh.trash, {"sid": B, "stores": []}) == f"{B} is running here"
-    assert rh.probe({"sid": B})["running"] == pid
+    assert refused(rh.trash, on(far), {"sid": B, "stores": []}) == f"{B} is running here"
+    assert rh.probe(on(far), {"sid": B})["running"] == pid
 
 
 def test_log_appends_to_the_far_sides_state(far: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(far.parent / ".local" / "state"))  # as LocalTransport sets it
-    assert rh.log({"entry": {"verb": "send"}}) == {}
-    log = portable.state_dir(rh.HOME) / "log"
+    assert rh.log(on(far), {"entry": {"verb": "send"}}) == {}
+    log = portable.state_dir(far.parent) / "log"
     assert log.is_relative_to(far.parent) and json.loads(log.read_text()) == {"verb": "send"}
 
 

@@ -30,7 +30,6 @@ from .ui import (
     CompactAtStop,
     CopyMemory,
     Force,
-    Socket,
     StopTimeout,
     claude_to_run,
     fail,
@@ -232,7 +231,7 @@ def _sessions(c: Ctx, refs: list[str], autostart: bool, chooser: select.Sessions
 def _may_restart(s: Session) -> bool:
     try:
         s.stop().authorize()
-        s.start("").authorize()
+        s.start().authorize()
     except Refused:
         return False
     return True
@@ -259,7 +258,6 @@ def lifecycle(
     c: Ctx,
     names: list[str],
     force: bool,
-    socket: str | None,
     do_stop: bool,
     do_start: bool,
     autostart: bool = False,
@@ -273,7 +271,7 @@ def lifecycle(
     if caller.kind == Kind.LOGIN and not (autostart and do_start and not do_stop):
         raise fail("refused: the login unit only runs `claudestra autostart`")
     chooser = RESTARTABLE if do_stop and do_start else STOPPABLE if do_stop else STARTABLE
-    exe = claude_to_run(caller.kind, claude, socket) if do_start else ""
+    exe = claude_to_run(caller.kind, claude) if do_start else ""
     guarded: set[str] = set()  # found by --outdated rather than named, so left alone if written recently
     if outdated:
         sessions, guarded = _outdated(c, names, exe)
@@ -289,9 +287,7 @@ def lifecycle(
 
     def steps(s: Session) -> list:
         recent = recent_minutes if s.id in guarded else None
-        return ([s.stop(force, socket, compact, timeout, recent)] if do_stop else []) + (
-            [s.start(exe, socket)] if do_start else []
-        )
+        return ([s.stop(force, compact, timeout, recent)] if do_stop else []) + ([s.start()] if do_start else [])
 
     def name(s: Session) -> str:
         return c.name_of(s.id) or s.id
@@ -315,10 +311,9 @@ def start(
     ctx: typer.Context,
     sessions: STARTABLE.arg = None,
     claude: ClaudePath = None,
-    socket: Socket = None,
 ) -> Changes:
     """Start sessions in claudestra's tmux session: staffers by name, any other session (the user only) by ID."""
-    return lifecycle(ctx.obj, sessions or [], False, socket, False, True, claude=claude)
+    return lifecycle(ctx.obj, sessions or [], False, False, True, claude=claude)
 
 
 @session_app.command()
@@ -328,12 +323,11 @@ def stop(
     force: Force = False,
     compact: CompactAtStop = False,
     timeout: StopTimeout = 600.0,
-    socket: Socket = None,
 ) -> Changes:
     """Stop sessions running in claudestra's tmux; their conversations are kept. A running staffer first brings
     its records up to date in a turn of its own; with --compact, or the user's `compact-when` set to
     `every-stop`, it is compacted after that turn."""
-    return lifecycle(ctx.obj, sessions or [], force, socket, True, False, compact=compact or None, timeout=timeout)
+    return lifecycle(ctx.obj, sessions or [], force, True, False, compact=compact or None, timeout=timeout)
 
 
 @session_app.command()
@@ -358,7 +352,6 @@ def restart(
             help="With --outdated, leave alone a staffer it found whose session was written this recently.",
         ),
     ] = 10.0,
-    socket: Socket = None,
 ) -> Changes:
     """Stop, then start; the stop is `session stop`'s, records turn included. With --outdated, every running staffer
     on an older Claude Code than the one a start would run is restarted too, except one written within
@@ -367,7 +360,6 @@ def restart(
         ctx.obj,
         sessions or [],
         force,
-        socket,
         True,
         True,
         claude=claude,
@@ -385,14 +377,13 @@ def type_(
     text: Annotated[
         str | None, typer.Argument(help="One line to type; Enter is pressed after it.", show_default=False)
     ] = None,
-    socket: Socket = None,
 ) -> Changes:
     """Type a line into a session running in claudestra's tmux and press Enter (the user's, a device scope's, or its manager's)."""
     c: Ctx = ctx.obj
     s = RUNNING.get(session)
     text = LINE.get(text)
     changes = Changes()
-    changes.one(c.name_of(s.id) or s.id, s.type(text, socket), said="typed")
+    changes.one(c.name_of(s.id) or s.id, s.type(text), said="typed")
     return changes
 
 
@@ -401,13 +392,12 @@ def peek(
     ctx: typer.Context,
     session: RUNNING.arg = None,
     lines: Annotated[int, typer.Option("--lines", "-l", help="How many lines of its screen to show.")] = 40,
-    socket: Socket = None,
 ) -> Shown:
     """Show the screen of a session running in claudestra's tmux, without attaching (anyone)."""
     from ..actions.session_peek import Peek
 
     s = RUNNING.get(session)
-    screen = refusing(Peek(s, lines, socket).perform)
+    screen = refusing(Peek(s, lines).perform)
     return Shown(screen, [Text(line) for line in screen])
 
 
@@ -434,13 +424,12 @@ def wait_(
 def attach(
     ctx: typer.Context,
     session: select.Windows().arg = None,
-    socket: Socket = None,
 ) -> None:
     """Attach to claudestra's tmux session, at one session's window (the user only). Ctrl-b d detaches."""
     c: Ctx = ctx.obj
-    refusing(lambda: c.attach(socket).authorize())  # before any question: it is the user's alone
-    sid = select.Windows(socket=socket).get(session)
-    refusing(lambda: c.attach(socket, sid, c.name_of(sid) if sid else None).perform())
+    refusing(lambda: c.attach().authorize())  # before any question: it is the user's alone
+    sid = select.Windows().get(session)
+    refusing(lambda: c.attach(sid, c.name_of(sid) if sid else None).perform())
 
 
 @session_app.command()
@@ -455,7 +444,6 @@ def compact(
     force: Annotated[
         bool, typer.Option("--force", help="Compact a running session however little its context holds.")
     ] = False,
-    socket: Socket = None,
 ) -> Changes:
     """Compact a session. A running one is asked through claudestra's plugin, which has it bring its records up
     to date first, or has /compact typed into it; a stopped one is resumed in claudestra's tmux to compact and
@@ -463,9 +451,10 @@ def compact(
     c: Ctx = ctx.obj
     caller = c.act(["pid-files", "proc-start", "slug-rule"])
     s = COMPACTABLE.get(session)
-    exe = claude_to_run(caller.kind, claude, socket) if s.running_pid is None else ""
+    if s.running_pid is None:
+        claude_to_run(caller.kind, claude)
     changes = Changes()
-    changes.one(c.name_of(s.id) or s.id, s.compact(exe, instructions, timeout, socket, force))
+    changes.one(c.name_of(s.id) or s.id, s.compact(instructions, timeout, force))
     return changes
 
 
@@ -481,22 +470,13 @@ def spawn(
         str | None, typer.Option("--model", help="The model it runs on, as claude --model takes it; default: claude's.")
     ] = None,
     claude: ClaudePath = None,
-    socket: Socket = None,
 ) -> Changes:
     """Begin a new session in a folder, in claudestra's tmux (the user's, anywhere; a device scope's, anywhere on its machine; a manager's, inside its folder)."""
     c: Ctx = ctx.obj
     caller = c.act(["pid-files", "proc-start", "remote-control"])
     folder = SPAWN_IN.get(folder)
-    action = c.spawn(
-        folder,
-        claude_to_run(caller.kind, claude, socket),
-        prompt,
-        name,
-        staff,
-        description,
-        socket,
-        LaunchSettings(model=model),
-    )
+    claude_to_run(caller.kind, claude)
+    action = c.spawn(folder, prompt, name, staff, description, LaunchSettings(model=model))
     changes = Changes()
     changes.one(name or str(folder), action, show=new_session_line)
     return changes
@@ -552,7 +532,6 @@ def rename(
     ctx: typer.Context,
     session: HERE.arg = None,
     name: Annotated[str | None, typer.Argument(help="The new name.", show_default=False)] = None,
-    socket: Socket = None,
 ) -> Changes:
     """Rename a session as /rename does inside one; one running in claudestra's tmux has /rename typed into it. A staffer's staff file follows."""
     c: Ctx = ctx.obj
@@ -561,7 +540,7 @@ def rename(
     old = c.name_of(s.id) or s.id
     name = NEW_NAME.get(name, s.name or "")
     changes = Changes()
-    changes.one(old, s.rename(name, socket), said="renamed")
+    changes.one(old, s.rename(name), said="renamed")
     return changes
 
 

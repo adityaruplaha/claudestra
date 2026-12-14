@@ -70,9 +70,10 @@ def read_proc(fs: ClaudeFS, pid: int) -> Proc | None:
     return Proc(pid, st.ppid, st.start, comm, exe)
 
 
-def chain(fs: ClaudeFS, start_pid: int | None = None) -> list[Proc]:
-    """The process `start_pid` (default: this process's parent) and every ancestor up to init."""
-    out, pid, seen = [], start_pid if start_pid is not None else os.getppid(), set()
+def chain(fs: ClaudeFS, pid: int) -> list[Proc]:
+    """The process `pid` and every ancestor up to init."""
+    out: list[Proc] = []
+    seen: set[int] = set()
     while pid > 1 and pid not in seen:
         seen.add(pid)
         p = read_proc(fs, pid)
@@ -83,24 +84,24 @@ def chain(fs: ClaudeFS, start_pid: int | None = None) -> list[Proc]:
     return out
 
 
-def claude_chain(fs: ClaudeFS, start_pid: int | None = None) -> list[ClaudeProc]:
-    """The Claude processes in the chain, nearest first, each with its session if one matches.
+def claudes(fs: ClaudeFS, procs: list[Proc]) -> list[ClaudeProc]:
+    """The Claude processes in a chain, nearest first, each with its session if one matches.
 
     A process counts when it looks like Claude or when a live session file names it, so a renamed
     binary that Claude Code itself registered is still found.
     """
     out = []
-    for depth, p in enumerate(chain(fs, start_pid), start=1):
+    for depth, p in enumerate(procs, start=1):
         pf = fs.live_pid_file(p.pid)
         if pf is not None or p.is_claude:
             out.append(ClaudeProc(p, pf, depth))
     return out
 
 
-def describe(fs: ClaudeFS, start_pid: int | None = None) -> list[str]:
-    """One line per process in the chain, for `claudestra whoami --chain`."""
+def describe(fs: ClaudeFS, procs: list[Proc]) -> list[str]:
+    """One line per process in a chain, for `claudestra whoami --chain`."""
     lines = []
-    for p in chain(fs, start_pid):
+    for p in procs:
         pf = fs.live_pid_file(p.pid)
         tag = f"  session {pf.session_id}" if pf else ("  claude, no session file" if p.is_claude else "")
         lines.append(f"{p.pid:>8}  {p.comm:<12} {p.exe or '-'}{tag}")

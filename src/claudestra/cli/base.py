@@ -16,7 +16,7 @@ from typer._click.exceptions import UsageError  # typer bundles its own click, w
 from typer._completion_classes import completion_init
 from typer.core import TyperGroup
 
-from ..actions.base import FS_CHECKS  # noqa: F401 - the commands import it from here
+from ..actions.base import FS_CHECKS, preamble  # noqa: F401 - the commands import FS_CHECKS from here
 from ..caller import Caller
 from ..context import Context
 from ..errors import Refused
@@ -134,7 +134,7 @@ class Ctx:
 
     def act(self, needs: list[str]) -> Caller:
         try:
-            return Context.current().act(needs)
+            return preamble(Context.current(), needs)
         except Refused as e:
             raise fail(f"refused: {e}") from None
 
@@ -192,7 +192,10 @@ def main(
     # --json is known before the command runs, wherever it was given (Group.resolve_command)
     ui.OPTIONS.json = as_json or (ctx.invoked_subcommand is not None and ui.OPTIONS.json)
     ui.OPTIONS.yes, ui.OPTIONS.dry = yes, dry
-    c = Context(home, config)
+    # A caller in this process may hand the command line its context; a command run from a shell has none, and
+    # gets the real one. No option and no variable chooses it.
+    c = ctx.obj if isinstance(ctx.obj, Context) else Context.production(home, config)
+    ctx.with_resource(c.active())
     ctx.obj = Ctx()
     _keep_record(c)
     if c.restricted and not _asks_for_help():
@@ -254,7 +257,7 @@ def _remind(c: Context) -> None:
     try:
         if preferences.load(c.trust.config).get("update-reminders") == "no":
             return
-        if note := updates.reminder(c.fs.home, importlib.metadata.version("claudestra")):
+        if note := updates.reminder(c.paths.cache, importlib.metadata.version("claudestra")):
             ui.err.print(Text(note, style="dim"))
     except Exception:  # a reminder is never worth a failed command
         return

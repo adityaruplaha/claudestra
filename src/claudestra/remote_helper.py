@@ -24,75 +24,82 @@ with contextlib.suppress(ImportError):  # imported in the package; shipped, thes
         trash_into,
     )
 
-HOME = Path(os.environ.get("CAM_REMOTE_HOME") or Path.home())
-ROOT = HOME / ".claude"
-PROJECTS = ROOT / "projects"
-PROC = Path("/proc")
+
+class Here:
+    """The machine the helper runs on: the user's home folder there, and its /proc."""
+
+    def __init__(self, home: Path, proc: Path):
+        self.home, self.proc = home, proc
+        self.root = home / ".claude"
+        self.projects = self.root / "projects"
 
 
-def safe(rel: str, reading: bool = False) -> Path:
+def safe(here: Here, rel: str, reading: bool = False) -> Path:
     """A path inside ~/.claude, never following a symlink at its end; outside any memory folder unless it is
     only read (`--copy-memory` reads and checksums memory, and nothing here ever trashes it)."""
-    p = ROOT / rel
+    p = here.root / rel
     # A last part of `..` is not resolved below, so a path holding one is refused outright.
     if (
         ".." in Path(rel).parts
-        or not (p.parent.resolve() / p.name).is_relative_to(ROOT.resolve())
+        or not (p.parent.resolve() / p.name).is_relative_to(here.root.resolve())
         or (not reading and "memory" in Path(rel).parts)
     ):
         raise SystemExit(json.dumps({"error": f"refusing {rel}"}))
     return p
 
 
-def probe(args: dict) -> dict:
+def probe(here: Here, args: dict) -> dict:
     sid = args["sid"]
-    found = [*sorted(PROJECTS.glob(f"*/{sid}.jsonl")), *sorted(PROJECTS.glob(f"*/{sid}"))]
+    found = [*sorted(here.projects.glob(f"*/{sid}.jsonl")), *sorted(here.projects.glob(f"*/{sid}"))]
     found += [
-        *sorted(PROJECTS.glob(f"*/{sid}.orphaned-*.jsonl")),
-        *sorted(PROJECTS.glob(f"*/{sid}.jsonl.superseded-*")),
+        *sorted(here.projects.glob(f"*/{sid}.orphaned-*.jsonl")),
+        *sorted(here.projects.glob(f"*/{sid}.jsonl.superseded-*")),
     ]
-    stores = [str(p.relative_to(ROOT)) for p in found]
+    stores = [str(p.relative_to(here.root)) for p in found]
     for store in args.get("keyed", []):
         for key in [sid, *args.get("secondary", [])]:
-            if (ROOT / store / key).exists():
+            if (here.root / store / key).exists():
                 stores.append(f"{store}/{key}")
     return {
         "hostname": socket.gethostname(),
         "machine_id": machine_id(),
-        "home": str(HOME),
-        "running": running_pid(ROOT / "sessions", PROC, sid),
+        "home": str(here.home),
+        "running": running_pid(here.root / "sessions", here.proc, sid),
         "stores": stores,
         "dirs": {d: os.path.isdir(d) for d in args.get("dirs", [])},
-        "filed": {f: filed_slug(PROJECTS, f) for f in args.get("filed", [])},
+        "filed": {f: filed_slug(here.projects, f) for f in args.get("filed", [])},
     }
 
 
-def sha(args: dict) -> dict:
+def sha(here: Here, args: dict) -> dict:
     return {
-        rel: (sha256(p) if (p := safe(rel, True)).is_file() and not p.is_symlink() else None) for rel in args["files"]
+        rel: (sha256(p) if (p := safe(here, rel, True)).is_file() and not p.is_symlink() else None)
+        for rel in args["files"]
     }
 
 
-def list_files(args: dict) -> dict:
+def list_files(here: Here, args: dict) -> dict:
     files, links = [], []
     for rel in args["stores"]:
-        p = safe(rel, True)
+        p = safe(here, rel, True)
         for f in [p] if p.is_symlink() or not p.is_dir() else sorted(p.rglob("*")):
             if f.is_symlink():
-                links.append(str(f.relative_to(ROOT)))
+                links.append(str(f.relative_to(here.root)))
             elif f.is_file():
-                files.append(str(f.relative_to(ROOT)))
+                files.append(str(f.relative_to(here.root)))
     return {"files": files, "links": links}
 
 
-def trash(args: dict) -> dict:
+def trash(here: Here, args: dict) -> dict:
     sid = args["sid"]
-    if running_pid(ROOT / "sessions", PROC, sid):
+    if running_pid(here.root / "sessions", here.proc, sid):
         raise SystemExit(json.dumps({"error": f"{sid} is running here"}))
-    items = [(rel, safe(rel)) for rel in args["stores"] if (ROOT / rel).exists() or (ROOT / rel).is_symlink()]
+    items = [
+        (rel, safe(here, rel)) for rel in args["stores"] if (here.root / rel).exists() or (here.root / rel).is_symlink()
+    ]
     return {
         "entry": trash_into(
-            ROOT,
+            here.root,
             sid,
             items,
             args.get("slug"),
@@ -104,12 +111,13 @@ def trash(args: dict) -> dict:
     }
 
 
-def log(args: dict) -> dict:
-    log_line(state_dir(HOME), args["entry"])
+def log(here: Here, args: dict) -> dict:
+    log_line(state_dir(here.home), args["entry"])
     return {}
 
 
 ACTIONS = {"probe": probe, "sha": sha, "list": list_files, "trash": trash, "log": log}
 
 if __name__ == "__main__":
-    print(json.dumps(ACTIONS[json.loads(sys.argv[1])["action"]](json.loads(sys.argv[1]))))
+    request = json.loads(sys.argv[1])
+    print(json.dumps(ACTIONS[request["action"]](Here(Path.home(), Path("/proc")), request)))

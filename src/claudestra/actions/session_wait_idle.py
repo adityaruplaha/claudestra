@@ -3,8 +3,6 @@ staffer and wait for its turn to end, or a script can go on when the work is don
 
 from __future__ import annotations
 
-import time
-
 from ..claude_fs import IDLE
 from ..errors import Refused
 from ..ops import compact as compact_ops
@@ -23,9 +21,9 @@ class WaitIdle(ReadOnlyAction):
     def run(self) -> dict[str, Rest]:
         """Each session's state when it was done: idle, or stopped."""
         fs = self.context.fs
-        deadline = time.monotonic() + self.seconds
         done: dict[str, Rest] = {}
-        while True:
+
+        def all_done() -> bool:
             for s in self.object:
                 if s.id not in done:
                     st = compact_ops.status(fs, s.id)
@@ -33,9 +31,9 @@ class WaitIdle(ReadOnlyAction):
                         done[s.id] = Rest.STOPPED
                     elif st == IDLE:
                         done[s.id] = Rest.IDLE
-            if len(done) == len(self.object):
-                return done
-            if time.monotonic() >= deadline:
-                busy = [s.id[:8] for s in self.object if s.id not in done]
-                raise Refused(f"gave up after {self.seconds:g}s; still busy: {', '.join(busy)}")
-            time.sleep(POLL)
+            return len(done) == len(self.object)
+
+        if not self.context.clock.wait_until(all_done, self.seconds, POLL):
+            busy = [s.id[:8] for s in self.object if s.id not in done]
+            raise Refused(f"gave up after {self.seconds:g}s; still busy: {', '.join(busy)}")
+        return done

@@ -9,6 +9,7 @@ from pathlib import Path
 from ..errors import Refused
 from ..ops import preferences as prefs
 from ..ops import transfer
+from ..transport import Transport
 from ..vocabulary import Relation, Scope
 from .base import FS_CHECKS, SessionAction
 from .permissions import Relations
@@ -24,11 +25,11 @@ class Send(SessionAction):
         self.host, self.dest, self.src, self.copy_memory = host, dest, src, copy_memory
         self.plan: transfer.TransferPlan | None = None
 
-    def transport(self) -> transfer.Transport:
+    def transport(self) -> Transport:
         conf = self.context.trust.machines.get(self.host.lower())
         if conf is None:
             raise Refused(f"{self.host} is not under machines in trust.yaml")
-        return transfer.SSHTransport(conf)
+        return self.context.transport(conf)
 
     def _send(self, dry: bool):
         c, r = self.context, self.session.record

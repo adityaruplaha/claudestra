@@ -23,7 +23,7 @@ class Uninstall(Action):
     def _plan(self, dry: bool) -> list[str]:
         c = self.context
         return [
-            *unit.uninstall(dry),
+            *unit.uninstall(c.paths.unit, dry),
             *guard.uninstall(c.fs, c.trust.config, dry),
             *completion.uninstall(c.fs.home, dry),
         ]

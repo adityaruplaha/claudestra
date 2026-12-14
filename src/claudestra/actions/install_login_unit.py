@@ -18,10 +18,10 @@ class InstallUnit(Action):
         self.would: list[str] = []
 
     def check(self) -> None:
-        self.would = unit_ops.install(True)
+        self.would = unit_ops.install(self.context.paths.unit, True)
 
     def describe(self) -> list[str]:
         return self.would
 
     def run(self) -> list[str]:
-        return unit_ops.install(False)[len(self.would) - 1 :]
+        return unit_ops.install(self.context.paths.unit, False)[len(self.would) - 1 :]

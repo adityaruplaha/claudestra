@@ -4,10 +4,9 @@ place on the staff."""
 
 from __future__ import annotations
 
+import json
 import os
 import time
-import uuid
-from pathlib import Path
 
 import pytest
 import yaml
@@ -20,31 +19,11 @@ from claudestra.errors import Refused
 from claudestra.ops import audit
 from claudestra.ops import trash as trash_ops
 from claudestra.ops.common import log
-from claudestra.runners import tmux as runner
 from claudestra.schema import LaunchSettings
 from claudestra.session import Session
 from claudestra.vocabulary import Outcome
 
-from conftest import HERE, HUMAN, A, B, C, Home, aged, run
-
-
-@pytest.fixture
-def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    fake = tmp_path / "claude"
-    fake.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {tmp_path}/argv\ntrap "exit 0" INT\nwhile :; do sleep 1; done\n')
-    fake.chmod(0o755)
-    monkeypatch.setattr(runner, "STARTUP_WAIT", 1.0)
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    yield socket, tmp_path, str(fake)
-    runner.Tmux(socket).server.cmd("kill-server")
-
-
-def argv(tmp: Path) -> list[str]:
-    for _ in range(50):
-        if (tmp / "argv").exists():
-            break
-        time.sleep(0.1)
-    return (tmp / "argv").read_text().splitlines()
+from conftest import HERE, HUMAN, A, B, C, Home, aged, argv, run
 
 
 def staffer(sid: str):
@@ -82,7 +61,7 @@ def test_a_staffer_for_this_machine_alone_with_no_transcript_is_lost(home: Home)
 def test_rotate_only_logs_and_the_next_start_carries_it_out(home: Home, server):
     """Logging changes nothing but the staff file; the start that follows begins the new session with the opening
     and the brief, under the start's own rule, and the staff entry, history and folder go with it."""
-    socket, tmp, claude = server
+    tmp, claude = server
     top = home.folder("top")
     home.transcript(A, top)
     home.staff_file(A, "mgr", {HERE: "~/top"})
@@ -90,7 +69,7 @@ def test_rotate_only_logs_and_the_next_start_carries_it_out(home: Home, server):
     old = home.staff_file(B, "spec", {HERE: "~/top/sub"})
     text = old.read_text()
     c = home.acting(HUMAN, {A: "folder"})
-    c._subject = Caller("folder", A, "mgr", 1, folder=top)
+    c = home.acting(Caller("folder", A, "mgr", 1, folder=top))
     with pytest.raises(Refused, match="--prompt"):  # a session gives the brief
         staffer(B).rotate(reason="r").perform()
     with pytest.raises(Refused, match="--reason"):
@@ -101,7 +80,7 @@ def test_rotate_only_logs_and_the_next_start_carries_it_out(home: Home, server):
     assert c.trust.named("spec").session == B and not (tmp / "argv").exists()  # nothing else has changed
 
     plans: list[list[str]] = []
-    out = Session(B).start(claude, socket).perform(lambda plan: plans.append(plan) or True)
+    out = Session(B).start().perform(lambda plan: plans.append(plan) or True)
     assert plans[0][0].startswith("carry out the rotation pending for 'spec' (r)")
     assert "started" in out
     new = c.trust.named("spec").session
@@ -135,12 +114,17 @@ def test_logging_again_replaces_it_and_cancel_drops_it(home: Home):
     assert pending(A).brief == "second"
 
 
-def test_a_running_staffer_or_one_that_may_live_elsewhere_is_refused(home: Home, monkeypatch: pytest.MonkeyPatch):
+def test_a_running_staffer_or_one_that_may_live_elsewhere_is_refused(home: Home):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "running", {HERE: "~/w"})
     home.staff_file(C, "visitor", {HERE: "~/w", "elsewhere": "~/w"})
+    home.proc = home.fake_proc([(4242, 1, "claude", "/usr/bin/claude")])
+    sessions = home.home / ".claude" / "sessions"
+    sessions.mkdir()
+    (sessions / "4242.json").write_text(
+        json.dumps({"pid": 4242, "sessionId": A, "procStart": "5242", "cwd": "/x", "kind": "interactive"})
+    )
     home.acting(HUMAN)
-    monkeypatch.setattr(Session, "running_pid", property(lambda s: 4242 if s.id == A else None))
     with pytest.raises(Refused, match="is running .* stop it first"):
         staffer(A).rotate("b", "r").perform()
     with pytest.raises(Refused, match="may live on elsewhere"):
@@ -149,14 +133,14 @@ def test_a_running_staffer_or_one_that_may_live_elsewhere_is_refused(home: Home,
 
 
 def test_the_start_trashes_a_stopped_staffers_old_session(home: Home, server):
-    socket, _, claude = server
+    _, claude = server
     w = home.folder("w")
     aged(home.transcript(A, w))
     home.staff_file(A, "s", {HERE: "~/w"})
     c = home.acting(HUMAN)
     staffer(A).rotate(reason="r").perform()
     assert A in c.model.sessions  # still its own until its start
-    Session(A).start(claude, socket).perform()
+    Session(A).start().perform()
     new = c.trust.named("s").session
     assert A not in c.model.sessions and new != A and pending(new) is None
     [(entry, mf)] = trash_ops.entries(c.fs)
@@ -185,8 +169,8 @@ def test_rotating_a_manager_moves_its_scope_and_autostart_at_autostart_and_its_s
 ):
     """A device scope may not log a manager's rotation, nor may the manager itself; the user's is carried out by
     the login's `claudestra autostart`."""
-    socket, _, claude = server
-    top = home.folder("top")
+    _, claude = server
+    home.folder("top")
     home.staff_file(A, "mgr", {HERE: "~/top"})  # lost
     home.folder("top/sub")
     home.transcript(B, home.folder("top/sub"))
@@ -196,15 +180,15 @@ def test_rotating_a_manager_moves_its_scope_and_autostart_at_autostart_and_its_s
     home.staff_file(dev, "dev", {HERE: "~/d"})
     c = home.acting(HUMAN)
     trust_with(home, {A: "folder", dev: "device"}, [A])
-    c._subject = Caller("device", dev, "dev", 1)
+    c = home.acting(Caller("device", dev, "dev", 1))
     with pytest.raises(Refused, match="may not run rotate a staffer"):  # a device scope, over a manager
         staffer(A).rotate("b", "r").perform()
-    c._subject = Caller("folder", A, "mgr", 1, folder=top)
-    with pytest.raises(Refused, match="itself"):
-        staffer(A).rotate("b", "r").perform()
-    c._subject = HUMAN
+    c = home.acting(Caller("folder", A, "mgr"))  # with no transcript, no folder it is known to manage
+    with pytest.raises(Refused, match="itself"):  # and, calling, it is running, which is refused before this is
+        staffer(A).rotate("b", "r").authorize()
+    c = home.acting(HUMAN)
     staffer(A).rotate(reason="r").perform()
-    r = run(app, [*home.cli_args(), "autostart", "--claude", claude, "--socket", socket, "-y"])
+    r = run(app, ["autostart", "--claude", claude, "-y"])
     assert r.exit_code == 0, r.output
     c.refresh()
     new = c.trust.named("mgr").session
@@ -219,15 +203,14 @@ def test_a_specialist_that_starts_at_login_is_the_users_to_rotate(home: Home):
     home.staff_file(A, "mgr", {HERE: "~/top"})
     home.folder("top/sub")
     home.staff_file(B, "spec", {HERE: "~/top/sub"})
-    c = home.acting(HUMAN)
+    home.acting(HUMAN)
     trust_with(home, {A: "folder"}, [B])
-    c._subject = Caller("folder", A, "mgr", 1, folder=top)
+    home.acting(Caller("folder", A, "mgr", 1, folder=top))
     with pytest.raises(Refused, match="rotate a staffer in trust.yaml needs one of: user"):
         staffer(B).rotate("b", "r").perform()
 
 
 def test_a_failed_start_puts_everything_back_and_leaves_the_rotation_pending(home: Home, server):
-    socket, _, _ = server
     w = home.folder("w")
     tr = aged(home.transcript(A, w))
     old = home.staff_file(A, "s", {HERE: "~/w"})
@@ -236,7 +219,8 @@ def test_a_failed_start_puts_everything_back_and_leaves_the_rotation_pending(hom
     staffer(A).rotate(reason="r").perform()
     before = (home.config / "trust.yaml").read_text()
     with pytest.raises(Refused, match="claude is not at"):
-        Session(A).start("/nowhere/claude", socket).perform()
+        Context.current().claude = "/nowhere/claude"
+        Session(A).start().perform()
     c.refresh()
     assert old.exists() and [sf.session for sf in c.trust.staff] == [A] and pending(A).reason == "r"
     assert (home.config / "trust.yaml").read_text() == before and tr.exists()
@@ -246,7 +230,7 @@ def test_a_failed_start_puts_everything_back_and_leaves_the_rotation_pending(hom
 def test_every_plan_names_the_session_its_start_begins(home: Home, server):
     """The new session's ID is chosen when the rotation is logged, so a plan shown and declined, a later plan and
     the start itself all name the session that is begun."""
-    socket, tmp, claude = server
+    tmp, claude = server
     aged(home.transcript(A, home.folder("w")))
     home.staff_file(A, "s", {HERE: "~/w"})
     c = home.acting(HUMAN)
@@ -254,8 +238,8 @@ def test_every_plan_names_the_session_its_start_begins(home: Home, server):
     staffer(A).rotate(reason="r").perform(lambda plan: plans.append(plan) or True)
     chosen = pending(A).session
     assert f"a new session {chosen} begun" in plans[0][0]
-    Session(A).start(claude, socket).perform(lambda plan: plans.append(plan) and False)  # declined
-    out = Session(A).start(claude, socket).perform(lambda plan: plans.append(plan) or True)
+    Session(A).start().perform(lambda plan: plans.append(plan) and False)  # declined
+    out = Session(A).start().perform(lambda plan: plans.append(plan) or True)
     assert all(any(f"{A}.yaml to {chosen}.yaml" in line for line in plan) for plan in plans[1:])
     assert c.trust.named("s").session == chosen and out.endswith(f"session {chosen}")
     assert argv(tmp)[:2] == ["--session-id", chosen]
@@ -285,7 +269,7 @@ def test_a_session_claudestra_stopped_after_its_last_write_is_not_held_back_as_r
 
 def test_a_rotation_may_begin_its_new_session_on_another_model(home: Home, server):
     """The model is logged with the rotation and given to the new session; a resumed one keeps its own."""
-    socket, tmp, claude = server
+    tmp, claude = server
     aged(home.transcript(A, home.folder("w")))
     home.staff_file(A, "s", {HERE: "~/w"})
     home.acting(HUMAN)
@@ -294,5 +278,5 @@ def test_a_rotation_may_begin_its_new_session_on_another_model(home: Home, serve
         lambda plan: plans.append(plan) or True
     )
     assert pending(A).launch.model == "claude-fable-5-2" and plans[0][0].endswith(", on claude-fable-5-2")
-    Session(A).start(claude, socket).perform()
+    Session(A).start().perform()
     assert argv(tmp)[6:8] == ["--model", "claude-fable-5-2"]

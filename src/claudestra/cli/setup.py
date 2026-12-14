@@ -97,7 +97,7 @@ def setup(ctx: typer.Context) -> None:
     c.refresh()
 
     if c.trust.autostart(host):
-        [r] = checks.run(c.fs, c.trust, c.machine, ["login-unit"])
+        [r] = checks.run(checks.CheckInput(c.fs, c.trust, c.machine, c.chain, c.paths.unit), ["login-unit"])
         if _step("the login unit", r.detail if r.status == checks.PASS else None):
             _do(c.install_login_unit(), dry)
 

@@ -55,7 +55,7 @@ def test_ulids_sort_by_time_and_carry_it():
 
 def test_a_manager_keeps_its_own_items_and_the_user_anyones(home: Home):
     c, mgr = project(home)
-    c._subject = mgr
+    home.acting(mgr)
     ulid = add(A, "write the release notes", held_by="spec", waiting_on="user", where="todo.md")
     raw = yaml.safe_load(items_ops.path(home.config, A).read_text())
     assert raw["items"][0] == {
@@ -70,10 +70,10 @@ def test_a_manager_keeps_its_own_items_and_the_user_anyones(home: Home):
         add(C, "x")
     with pytest.raises(Refused, match="not a specialist in the project of 'mgr'"):  # D is the sub-manager's
         add(A, "x", held_by="deep")
-    c._subject = Caller("unscoped", B, "spec", 1)
+    home.acting(Caller("unscoped", B, "spec", 1))
     with pytest.raises(Refused, match="may not"):  # a specialist reports instead
         OpenItemDelete(ulid).perform()
-    c._subject = HUMAN
+    home.acting(HUMAN)
     with pytest.raises(Refused, match="a specialist; open items are its manager's"):
         add(B, "x")
     add(C, "the user adds to any manager's")
@@ -89,11 +89,11 @@ def test_list_follows_the_chain_of_command(home: Home):
     mine = add(A, "mine")
     held = add(A, "held by spec", held_by="spec")
     subs = add(C, "the sub-manager's", waiting_on="mgr")
-    c._subject = mgr
+    home.acting(mgr)
     assert [i["id"] for _, i in OpenItemsList().perform()] == [mine, held]  # not the sub-manager's
-    c._subject = Caller("unscoped", B, "spec", 1)
+    home.acting(Caller("unscoped", B, "spec", 1))
     assert [i["id"] for _, i in OpenItemsList().perform()] == [held]  # a specialist: what it holds
-    c._subject = HUMAN
+    home.acting(HUMAN)
     with pytest.raises(Refused, match="no project of their own"):
         OpenItemsList().perform()
     assert len(OpenItemsList(everything=True).perform()) == 3
@@ -112,7 +112,7 @@ def test_an_item_is_named_by_its_ulid_or_a_unique_ending(home: Home):
 def test_reassign_moves_it_within_this_machine(home: Home):
     c, mgr = project(home)
     ulid = add(A, "x")
-    c._subject = mgr
+    c = home.acting(mgr)
     OpenItemReassign(ulid, "spec").perform()  # within the project: held by the specialist
     assert OpenItemsList(A).perform()[0][1]["held_by"] == B
     OpenItemReassign(ulid, "deep").perform()  # to the sub-manager's project, held by its specialist
@@ -124,7 +124,7 @@ def test_reassign_moves_it_within_this_machine(home: Home):
         f"sessions:\n  {A}:\n    scope: folder\n  {C}:\n    scope: folder\n  {far}:\n    scope: folder\n"
     )
     c.refresh()
-    c._subject = HUMAN
+    c = home.acting(HUMAN)
     with pytest.raises(Refused, match="lives on elsewhere.*delete the item here"):
         OpenItemReassign(ulid, "far").perform()
 
@@ -173,7 +173,7 @@ def test_an_id_from_before_a_rotate_still_reaches_the_staffer(home: Home):
     home.transcript(new, home.folder("top/sub"))
     c.refresh()
     assert c.trust.staffer_now(B).session == new
-    c._subject = Caller("unscoped", new, "spec", 1)
+    c = home.acting(Caller("unscoped", new, "spec", 1))
     assert [i["id"] for _, i in OpenItemsList().perform()] == [ulid]
     assert StaffHistoryList(new).perform()[0] == {
         "at": "2026-11-21T14:05:00+08:00",
@@ -186,7 +186,7 @@ def test_an_id_from_before_a_rotate_still_reaches_the_staffer(home: Home):
 def test_staff_history_add_records_a_rotation_done_by_hand(home: Home):
     c, mgr = project(home)
     old = "88888888-8888-4888-8888-888888888888"
-    c._subject = mgr
+    c = home.acting(mgr)
     st = Context.current().staffer(B)
     with pytest.raises(Refused, match="UTC offset"):
         st.add_history(old, "2026-11-21T14:05:00", "gone").perform()
@@ -196,6 +196,6 @@ def test_staff_history_add_records_a_rotation_done_by_hand(home: Home):
         st.add_history(A, None, "x").perform()
     st.add_history(old, "2026-11-21T14:05:00+08:00", "conversation gone").perform()
     assert c.trust.staffer_now(old).session == B
-    c._subject = Caller("folder", C, "sub", 1, folder=home.home / "top/c")
+    c = home.acting(Caller("folder", C, "sub", 1, folder=home.home / "top/c"))
     with pytest.raises(Refused, match="may not"):  # not its specialist
         Context.current().staffer(B).add_history("77777777-7777-4777-8777-777777777777", None, "x").perform()

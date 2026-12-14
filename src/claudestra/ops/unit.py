@@ -12,12 +12,12 @@ import subprocess
 from pathlib import Path
 
 from ..errors import Refused
-from ..portable import UNIT, atomic_write_text, xdg
+from ..portable import UNIT, atomic_write_text
 
-PACKAGE = Path(__file__).resolve().parents[3]  # scripts/claudestra
+PACKAGE = Path(__file__).resolve().parents[3]  # the checkout, for a claudestra run from one
 
 
-def cam_command() -> list[str]:
+def claudestra_command() -> list[str]:
     """How the unit runs claudestra: the installed `claudestra` if there is one, else through uv from the package."""
     exe = shutil.which("claudestra")
     # Not the package's own .venv, which uv rebuilds per machine; the `uv tool install` one, or uv.
@@ -56,16 +56,13 @@ WantedBy=graphical-session.target
 
 
 def expected() -> str:
-    return unit_text(cam_command(), claude_path())
+    return unit_text(claudestra_command(), claude_path())
 
 
-def unit_path() -> Path:
-    return xdg("XDG_CONFIG_HOME", Path.home(), ".config") / "systemd" / "user" / UNIT
-
-
-def install(dry: bool) -> list[str]:
-    """Write the unit and enable it; what it did, or would do. One that is installed and current is left alone."""
-    path, text = unit_path(), expected()
+def install(path: Path, dry: bool) -> list[str]:
+    """Write the unit at `path` and enable it; what it did, or would do. One that is installed and current is left
+    alone."""
+    text = expected()
     if path.exists() and path.read_text() == text:
         return ["already installed and current"]
     out = [f"{'would write' if dry else 'write'} {path}:", *("    " + line for line in text.splitlines())]
@@ -81,9 +78,8 @@ def install(dry: bool) -> list[str]:
     return out
 
 
-def uninstall(dry: bool) -> list[str]:
-    """Disable and remove the login unit; it stops nothing that is running."""
-    path = unit_path()
+def uninstall(path: Path, dry: bool) -> list[str]:
+    """Disable and remove the login unit at `path`; it stops nothing that is running."""
     if not path.exists():
         return []
     if dry:

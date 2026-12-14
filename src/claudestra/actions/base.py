@@ -14,16 +14,36 @@ import contextlib
 from collections.abc import Callable
 from typing import Any, ClassVar
 
+from .. import checks
 from ..caller import Caller
 from ..context import Context
 from ..errors import Refused
 from ..ops.common import locked
+from ..paths import CONFIG_ENV
+from ..trust import machine_problem
+from ..vocabulary import Kind
 from .permissions import Anyone, Rule
 
 # What a run is refused with when its plan is not the one that was shown.
 PLAN_CHANGED = "something changed while you were deciding; run it again to see the new plan"
 # The doctor checks an action that changes session files depends on.
 FS_CHECKS = ["pid-files", "proc-start", "slug-rule", "transcript-ids"]
+
+
+def preamble(c: Context, needs: list[str], machine_known: bool = True) -> Caller:
+    """What comes before every action that changes something; returns the subject, or refuses. An action that
+    describes this machine in trust.yaml does not need it described already (`machine_known`)."""
+    if machine_known and (why := machine_problem(c.machine.hostname, c.machine.machine_id, c.trust.machines)):
+        raise Refused(f"this machine does not match trust.yaml: {why}")
+    if c.trust.errors:
+        raise Refused("the config has errors; see `claudestra config check`")
+    subject = c.subject
+    if c.overridden and subject.kind != Kind.HUMAN:
+        raise Refused(f"--home, --config and ${CONFIG_ENV} are honoured for the user only")
+    on = checks.CheckInput(c.fs, c.trust, c.machine, c.chain, c.paths.unit)
+    if failed := checks.require(on, needs):
+        raise Refused("claudestra doctor fails " + "; ".join(f"{r.name} ({r.detail})" for r in failed))
+    return subject
 
 
 class Action:
@@ -89,7 +109,7 @@ class Action:
             self.authorize()
             return self.run()
         c = self.context
-        c.act(self.needs, self.machine_known)
+        preamble(c, self.needs, self.machine_known)
         self.check()
         self.authorize()
         plan = self.describe()
@@ -210,14 +230,6 @@ class Workflow:
         if closing:
             raise Refused(f"the work was done, but closing it failed: {'; '.join(closing)}")
         return results
-
-
-def tmux(socket: str | None = None):
-    """claudestra's tmux server; a socket other than the default is for tests. libtmux is imported
-    only by the actions that use it."""
-    from ..runners.tmux import Tmux
-
-    return Tmux(socket)
 
 
 class ReadOnlyAction(Action):

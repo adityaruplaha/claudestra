@@ -90,14 +90,12 @@ class Compact(SessionAction):
     def __init__(
         self,
         session,
-        claude: str,
         instructions: str = "",
         timeout: float = 600.0,
-        socket: str | None = None,
         force: bool = False,
     ):
         super().__init__(session)
-        self.claude, self.instructions, self.timeout, self.socket = claude, instructions, timeout, socket
+        self.instructions, self.timeout = instructions, timeout
         self.force = force
         self.pid = session.running_pid
 
@@ -124,7 +122,7 @@ class Compact(SessionAction):
             self._typed().check()  # refuses one outside claudestra's tmux, or mid-turn
 
     def _typed(self) -> Type:
-        return Type(self.session, f"/compact {self.instructions}".strip(), self.socket)
+        return Type(self.session, f"/compact {self.instructions}".strip())
 
     def describe(self) -> list[str]:
         s = self.session
@@ -166,12 +164,12 @@ class Compact(SessionAction):
             return Workflow([step, *waits])
         return Workflow(
             [
-                Start(s, self.claude, self.socket),
+                Start(s),
                 Wait("the session to come up idle", idle, READY_WAIT),
                 Ask(s, self.instructions, False, True, self._typed()),
                 *waits,
             ],
-            always=[Stop(s, force=True, socket=self.socket)],
+            always=[Stop(s, force=True)],
         )
 
     def authorize(self) -> None:

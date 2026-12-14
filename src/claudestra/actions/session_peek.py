@@ -5,23 +5,23 @@ session in the chain of command and its peers (docs/design.md §3)."""
 from __future__ import annotations
 
 from ..errors import Refused
-from .base import ReadOnlyAction, tmux
+from .base import ReadOnlyAction
 from .permissions import require_may_read
 
 
 class Peek(ReadOnlyAction):
     verb = "session peek"
 
-    def __init__(self, session, lines: int = 40, socket: str | None = None):
+    def __init__(self, session, lines: int = 40):
         super().__init__(session)
-        self.lines, self.socket = lines, socket
+        self.lines = lines
 
     def authorize(self) -> None:
         super().authorize()
         require_may_read("the screen", self, self.object)
 
     def run(self) -> list[str]:
-        t = tmux(self.socket)
+        t = self.context.tmux
         w = t.window(self.object.id)
         if w is None:
             raise Refused(f"{self.object.id} is not running in claudestra's tmux, so there is no screen to show")

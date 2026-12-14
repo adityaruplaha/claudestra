@@ -6,8 +6,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
-import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +17,7 @@ from rich.console import Console
 from rich.text import Text
 
 from ..claude_fs import BUSY
+from ..context import Context
 from ..errors import Refused
 from ..model import SessionRecord
 from ..trust import tilde
@@ -193,7 +192,6 @@ def global_options() -> list:
     ]
 
 
-Socket = Annotated[str | None, typer.Option(hidden=True, help="A tmux socket other than the default (tests).")]
 CopyMemory = Annotated[
     bool,
     typer.Option(
@@ -220,16 +218,14 @@ ClaudePath = Annotated[
 ]
 
 
-def claude_to_run(caller_kind: Kind, override: str | None, socket: str | None) -> str:
-    """The claude to run: --claude from the user or the login unit, a test stand-in on a test socket, or PATH's."""
+def claude_to_run(caller_kind: Kind, override: str | None) -> str:
+    """The claude the context starts sessions with: --claude from the user or the login unit, which the context
+    holds from then on, or else PATH's."""
+    c = Context.current()
     if override:
         if caller_kind not in (Kind.HUMAN, Kind.LOGIN):
             raise fail("refused: --claude is honoured for the user and the login unit only")
-        return override
-    if test := os.environ.get("CAM_CLAUDE"):
-        if not socket:
-            raise fail("refused: CAM_CLAUDE is honoured only with --socket (a test tmux server)")
-        return test
-    if exe := shutil.which("claude"):
-        return exe
-    raise fail("claude is not on PATH; give its path with --claude")
+        c.claude = override
+    if c.claude is None:
+        raise fail("claude is not on PATH; give its path with --claude")
+    return c.claude

@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from claudestra import context as context_mod
 from claudestra.caller import Caller
 from claudestra.cli import app
 from claudestra.ops import guard
@@ -44,37 +43,37 @@ def test_install_adds_the_guard_and_keeps_the_rest(home: Home, as_him):
         json.dumps({"model": "opus", "permissions": {"deny": ["Bash(rm *)"]}, "hooks": {"PreToolUse": [theirs]}})
     )
     before = settings(home).read_text()
-    r = run(app, [*home.cli_args(), "install", "guard", "--dry-run"])
+    r = run(app, ["install", "guard", "--dry-run"])
     assert r.exit_code == 0 and "would add to" in r.output and settings(home).read_text() == before
     assert not (home.config / "guard.py").exists()
-    assert "install guard" in run(app, [*home.cli_args(), "doctor", "guard"]).output
-    assert run(app, [*home.cli_args(), "install", "guard", "-y"]).exit_code == 0
+    assert "install guard" in run(app, ["doctor", "guard"]).output
+    assert run(app, ["install", "guard", "-y"]).exit_code == 0
     data = json.loads(settings(home).read_text())
     assert data["model"] == "opus" and data["permissions"]["deny"] == ["Bash(rm *)", *guard.rules(home.config)]
     assert data["hooks"]["PreToolUse"] == [theirs, guard.hook_entry(home.config)]
     assert "sandbox" not in data  # the sandbox is the user's to turn on
     assert (home.config / "guard.py").is_file()
-    assert "in place" in run(app, [*home.cli_args(), "install", "guard", "-y"]).output
-    assert "kept out of the config" in run(app, [*home.cli_args(), "doctor", "guard"]).output
+    assert "in place" in run(app, ["install", "guard", "-y"]).output
+    assert "kept out of the config" in run(app, ["doctor", "guard"]).output
 
 
 def test_a_changed_guard_is_written_again(home: Home, as_him):
-    run(app, [*home.cli_args(), "install", "guard", "-y"])
+    run(app, ["install", "guard", "-y"])
     (home.config / "guard.py").write_text("# gutted\n")
-    assert "guard.py as claudestra writes it" in run(app, [*home.cli_args(), "doctor", "guard"]).output
-    r = run(app, [*home.cli_args(), "install", "guard", "-y"])
+    assert "guard.py as claudestra writes it" in run(app, ["doctor", "guard"]).output
+    r = run(app, ["install", "guard", "-y"])
     assert r.exit_code == 0 and (home.config / "guard.py").read_text() == guard.GUARD_SOURCE
 
 
-def test_a_session_may_install_it(home: Home, as_him, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(context_mod, "identify", lambda *a, **k: Caller("unscoped", B, "x", 1))
-    r = run(app, [*home.cli_args(), "install", "guard", "-y"])
+def test_a_session_may_install_it(home: Home, as_him):
+    home.caller = Caller("unscoped", B, "x")
+    r = run(app, ["install", "guard", "-y"])
     assert r.exit_code == 0 and json.loads(settings(home).read_text())["permissions"]["deny"]
 
 
 def test_a_sandbox_already_on_hides_the_folder_but_not_from_claudestra(home: Home, as_him):
     settings(home).write_text(json.dumps({"sandbox": {"enabled": True}}))
-    assert run(app, [*home.cli_args(), "install", "guard", "-y"]).exit_code == 0
+    assert run(app, ["install", "guard", "-y"]).exit_code == 0
     sandbox = json.loads(settings(home).read_text())["sandbox"]
     assert sandbox["filesystem"] == {"denyRead": [str(home.config)], "denyWrite": [str(home.config)]}
     assert sandbox["excludedCommands"] == ["claudestra *", "clost *"]
@@ -82,7 +81,7 @@ def test_a_sandbox_already_on_hides_the_folder_but_not_from_claudestra(home: Hom
 
 def test_a_settings_file_it_cannot_read_is_left_alone(home: Home, as_him):
     settings(home).write_text("{ not json")
-    r = run(app, [*home.cli_args(), "install", "guard", "-y"])
+    r = run(app, ["install", "guard", "-y"])
     assert r.exit_code == 1 and "cannot read" in r.output and settings(home).read_text() == "{ not json"
 
 
@@ -105,13 +104,13 @@ def test_the_hook_counts_under_either_name_of_its_python(home: Home, as_him, tmp
     )
     assert guard.missing(fs, home.config) == []
     assert guard.hook_command(home.config).startswith(str(bin_ / "python") + " ")
-    assert run(app, [*home.cli_args(), "install", "guard", "-y"]).exit_code == 0
+    assert run(app, ["install", "guard", "-y"]).exit_code == 0
     assert json.loads(settings(home).read_text())["hooks"]["PreToolUse"] == [guard.hook_entry(home.config)]
 
 
 def test_managed_prints_a_drop_in_and_doctor_counts_it(home: Home, as_him, tmp_path: Path):
     before = settings(home).read_text()
-    r = run(app, [*home.cli_args(), "install", "guard", "--managed"])
+    r = run(app, ["install", "guard", "--managed"])
     assert r.exit_code == 0 and "sudo install" in r.output and settings(home).read_text() == before
     fs = home.setup()[0]
     (home.config / "guard.py").write_text(guard.GUARD_SOURCE)
@@ -193,16 +192,16 @@ def test_uninstall_takes_out_what_claudestra_added_and_keeps_the_rest(
     settings(home).write_text(
         json.dumps({"model": "opus", "permissions": {"deny": ["Bash(rm *)"]}, "remoteControlAtStartup": True})
     )
-    assert run(app, [*home.cli_args(), "install", "guard", "-y"]).exit_code == 0
-    assert run(app, [*home.cli_args(), "install", "completion", "zsh", "-y"]).exit_code == 0
+    assert run(app, ["install", "guard", "-y"]).exit_code == 0
+    assert run(app, ["install", "completion", "zsh", "-y"]).exit_code == 0
     assert "claudestra" in rc.read_text()
     from claudestra.ops import unit
 
-    stand_in = unit.unit_path()  # the test's own, never the user's (conftest.no_real_login_unit)
+    stand_in = home.paths.unit  # the test's own, never the user's (conftest.no_real_login_unit)
     assert not stand_in.is_relative_to(Path.home() / ".config")
     stand_in.parent.mkdir(parents=True)
     stand_in.write_text("[Unit]\n")
-    r = run(app, [*home.cli_args(), "uninstall", "-y"])
+    r = run(app, ["uninstall", "-y"])
     assert r.exit_code == 0, r.output
     assert not stand_in.exists() and ["systemctl", "--user", "disable", unit.UNIT] in no_real_login_unit.ran
     data = json.loads(settings(home).read_text())
@@ -221,9 +220,9 @@ def test_a_settings_file_kept_as_a_symlink_stays_one(home: Home, as_him, tmp_pat
     settings(home).unlink(missing_ok=True)
     settings(home).symlink_to(real)
     if command == ["uninstall"]:
-        assert run(app, [*home.cli_args(), "install", "guard", "-y"]).exit_code == 0
+        assert run(app, ["install", "guard", "-y"]).exit_code == 0
     before = real.read_text()
-    assert run(app, [*home.cli_args(), *command, "-y"]).exit_code == 0
+    assert run(app, [*command, "-y"]).exit_code == 0
     assert settings(home).is_symlink() and settings(home).resolve() == real
     assert real.read_text() != before and json.loads(real.read_text())["model"] == "opus"
     assert [p.name for p in real.parent.iterdir()] == ["settings.json"]  # and nothing is left beside it

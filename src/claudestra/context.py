@@ -1,28 +1,35 @@
 """The context: one per process, holding what every action reads (docs/architecture.md §4).
 
-Claude Code's files, this machine, the trust config, and the subject: who is calling, as the process
-chain shows it. Everything else reaches it through `Context.current()`, so nothing passes these
-around. The model is read from disk when asked and read again with `refresh()`, since Claude Code
-changes those files underneath any copy.
+It is where the process's collaborators are made and kept: Claude Code's files, this machine, the trust config,
+the folders claudestra keeps its own files in, the tmux server, the other machine's transport, the clock, the
+`claude` to run, and where the call came from, which gives the subject: who is calling, as the process chain
+shows it. Everything else reaches them through `Context.current()`, so nothing passes these around.
+`Context.production` makes the real ones; a context built by keyword holds whatever it is given. The model is
+read from disk when asked and read again with `refresh()`, since Claude Code changes those files underneath
+any copy.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+import shutil
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import ClassVar
 
-from . import checks
-from .caller import Caller, identify
+from .caller import Caller, Origin, identify
 from .claude_fs import ClaudeFS
+from .clock import Clock
 from .errors import Refused
 from .model import Machine, Model, build
-from .proctree import ClaudeProc, claude_chain
+from .paths import CONFIG_ENV, Paths
+from .proctree import ClaudeProc
+from .runners.tmux import Tmux
 from .schema import CLAUDE_DEFAULTS, LaunchSettings
-from .trust import CONFIG_ENV, Trust, load, machine_problem, tilde
-from .vocabulary import Kind, Scope
+from .transport import SSHTransport, Transport
+from .trust import MachineConf, Trust, load, tilde
+from .vocabulary import Scope
 
 
 class Context:
@@ -30,28 +37,51 @@ class Context:
 
     def __init__(
         self,
-        home: Path | None = None,
-        config: Path | None = None,
         *,
-        proc: Path | None = None,
-        start_pid: int | None = None,
+        fs: ClaudeFS,
+        machine: Machine,
+        paths: Paths,
+        origin: Origin,
+        tmux: Tmux,
+        transport: Callable[[MachineConf], Transport],
+        clock: Clock,
+        claude: str | None,
+        overridden: bool,
     ):
-        """`home` and `config` are the user's to override; `proc` and `start_pid` are for tests, which point
-        claudestra at a fixture /proc and the process its chain starts from."""
-        if Context._current is not None:
-            raise RuntimeError("a claudestra context already exists in this process; there is one per process")
-        # Pointing claudestra at another home or config could hand a caller a scope it lacks, so
-        # either is honoured for the user only (act).
-        self.overridden = home is not None or config is not None or CONFIG_ENV in os.environ
-        self.fs = ClaudeFS(home, proc=proc) if proc else ClaudeFS(home)
-        self._start_pid = start_pid
-        self.machine = Machine.here(self.fs.home)
-        self._config = config
-        self.trust: Trust = load(self.machine.hostname, self.fs.home, config)
+        self.fs = fs
+        self.machine = machine
+        self.paths = paths
+        self.origin = origin  # where the call came from: read once, since the process chain does not change
+        self.tmux = tmux
+        self.transport = transport  # how another machine is reached, given its entry in trust.yaml
+        self.clock = clock
+        # The claude a session is started with: PATH's, unless the command names another (--claude). None where
+        # PATH has none.
+        self.claude = claude
+        # Pointing claudestra at another home or config could hand a caller a scope it lacks, so either is
+        # honoured for the user only (the preamble of every changing action).
+        self.overridden = overridden
+        self.trust: Trust = load(machine.hostname, fs.home, paths.config)
         self._model: Model | None = None
         self._subject: Caller | None = None
-        self._chain: list[ClaudeProc] | None = None
-        Context._current = self
+
+    @classmethod
+    def production(cls, home: Path | None = None, config: Path | None = None) -> Context:
+        """The context of a real run: this machine, its real collaborators, and this process's own origin. `home`
+        and `config` are the user's to override."""
+        fs = ClaudeFS(home)
+        clock = Clock()
+        return cls(
+            fs=fs,
+            machine=Machine.here(fs.home),
+            paths=Paths.of(fs.home, config),
+            origin=Origin.read(fs, os.getppid()),
+            tmux=Tmux(None, clock),
+            transport=SSHTransport,
+            clock=clock,
+            claude=shutil.which("claude"),
+            overridden=home is not None or config is not None or CONFIG_ENV in os.environ,
+        )
 
     @classmethod
     def current(cls) -> Context:
@@ -59,30 +89,14 @@ class Context:
             raise RuntimeError("no claudestra context; the command line creates it")
         return cls._current
 
-    @classmethod
-    def reset(cls) -> None:
-        """Forget the current context, so another can be created (tests; one command per process otherwise)."""
-        cls._current = None
-
-    @classmethod
     @contextmanager
-    def use(cls, home: Path | None = None, config: Path | None = None, **test_hooks) -> Iterator[Context]:
-        """A context of its own for the duration, the previous one put back after (tests)."""
-        previous, cls._current = cls._current, None
+    def active(self) -> Iterator[Context]:
+        """This context as the current one for the duration, the one before it put back after."""
+        previous, Context._current = Context._current, self
         try:
-            yield cls(home, config, **test_hooks)
+            yield self
         finally:
-            cls._current = previous
-
-    @classmethod
-    def for_test(
-        cls, home: Path, config: Path, subject: Caller, chain: list[ClaudeProc] | None = None, **hooks
-    ) -> Context:
-        """A context for a test that acts as `subject`, with `chain` as the Claude processes found (none
-        unless given). A fixture home and config are then not an override: they are the test's world."""
-        c = cls(home, config, **hooks)
-        c.overridden, c._subject, c._chain = False, subject, list(chain or [])
-        return c
+            Context._current = previous
 
     # --- what it reads ------------------------------------------------------------------------
 
@@ -94,30 +108,25 @@ class Context:
 
     def refresh(self) -> Model:
         """The config and the model read again: inside the lock before an action runs, and after it,
-        since an action may have changed either (a rename changes a staff file's name)."""
-        self.trust = load(self.machine.hostname, self.fs.home, self._config)
+        since an action may have changed either (a rename changes a staff file's name). The subject is
+        worked out again from them when next asked for."""
+        self.trust = load(self.machine.hostname, self.fs.home, self.paths.config)
         self._model = None
+        self._subject = None  # its scope and its folder are the config's to say
         return self.model
 
     @property
     def subject(self) -> Caller:
         """Who is calling, from the process chain, never from an argument (docs/architecture.md §6.4)."""
         if self._subject is None:
-            self._subject = identify(self.fs, self.machine.hostname, self.trust, start_pid=self._start_pid)
+            self._subject = identify(self.fs, self.machine.hostname, self.trust, self.origin)
         return self._subject
 
     @property
     def chain(self) -> list[ClaudeProc]:
         """The Claude processes in the chain that called claudestra, nearest first, each with its session
         where a live session file names it. The nearest is the subject; the rest are those it runs under."""
-        if self._chain is None:
-            self._chain = claude_chain(self.fs, self._start_pid)
-        return self._chain
-
-    def chain_sessions(self) -> list[str | None]:
-        """The session ID of each Claude process in the chain, nearest first; None where none matches.
-        Normally one; two or more when a Claude session runs claudestra inside another's terminal."""
-        return [c.session_id for c in self.chain]
+        return self.origin.claudes
 
     RESTRICTED = (
         "restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it;"
@@ -152,22 +161,6 @@ class Context:
         else:
             where = "on " + ", ".join(sorted(sf.folders)) if sf.folders else "with no folder on any machine"
         return f"caller: {who}, " + (f"{scope} scope {where}" if scope else f"a specialist (no scope), {where}")
-
-    def act(self, needs: list[str], machine_known: bool = True) -> Caller:
-        """The preamble of every action that changes something; returns the subject, or refuses. An action that
-        describes this machine in trust.yaml does not need it described already (`machine_known`)."""
-        if machine_known and (
-            why := machine_problem(self.machine.hostname, self.machine.machine_id, self.trust.machines)
-        ):
-            raise Refused(f"this machine does not match trust.yaml: {why}")
-        if self.trust.errors:
-            raise Refused("the config has errors; see `claudestra config check`")
-        subject = self.subject
-        if self.overridden and subject.kind != Kind.HUMAN:
-            raise Refused(f"--home, --config and ${CONFIG_ENV} are honoured for the user only")
-        if failed := checks.require(self.fs, self.trust, self.machine, needs):
-            raise Refused("claudestra doctor fails " + "; ".join(f"{r.name} ({r.detail})" for r in failed))
-        return subject
 
     # --- sessions -----------------------------------------------------------------------------
 
@@ -245,10 +238,10 @@ class Context:
 
         return Fetch(session_id, host, src, dest, copy_memory)
 
-    def attach(self, socket: str | None = None, session_id: str | None = None, name: str | None = None):
+    def attach(self, session_id: str | None = None, name: str | None = None):
         from .actions.session_attach import Attach
 
-        return Attach(socket, session_id, name)
+        return Attach(session_id, name)
 
     def install_login_unit(self):
         from .actions.install_login_unit import InstallUnit
@@ -263,17 +256,15 @@ class Context:
     def spawn(
         self,
         folder,
-        claude: str,
         prompt=None,
         name=None,
         staff: bool = False,
         description=None,
-        socket=None,
         settings: LaunchSettings = CLAUDE_DEFAULTS,
     ):
         from .actions.session_spawn import Spawn
 
-        return Spawn(folder, claude, prompt, name, staff, description, socket, settings)
+        return Spawn(folder, prompt, name, staff, description, settings)
 
     def install_completion(self, shell=None):
         from .actions.install_completion import InstallCompletion

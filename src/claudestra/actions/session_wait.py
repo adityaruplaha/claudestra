@@ -3,7 +3,6 @@ Workflows use it between steps (Compact waits for a session to come up idle)."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 
 from ..errors import Refused
@@ -23,9 +22,5 @@ class Wait(ReadOnlyAction):
         return [f"wait up to {self.seconds:g}s for {self.what}"]
 
     def run(self) -> None:
-        deadline = time.monotonic() + self.seconds
-        while time.monotonic() < deadline:
-            if self.condition():
-                return
-            time.sleep(POLL)
-        raise Refused(f"gave up waiting {self.seconds:g}s for {self.what}")
+        if not self.context.clock.wait_until(self.condition, self.seconds, POLL):
+            raise Refused(f"gave up waiting {self.seconds:g}s for {self.what}")

@@ -19,7 +19,7 @@ from ..vocabulary import Scope
 from . import listing, select
 from .base import Ctx, Group, refusing, staff_app
 from .output import Changes, Shown
-from .ui import OPTIONS, Socket, fail, interactive
+from .ui import OPTIONS, fail, interactive
 
 HIRABLE = select.Sessions(staff=False, here=True)
 
@@ -187,13 +187,12 @@ def hire(
 def dismiss(
     ctx: typer.Context,
     staffer: STAFFER.arg = None,
-    socket: Socket = None,
 ) -> Changes:
     """Take a staffer off the staff; its session and any scope are kept, and `claudestra staff hire` brings it back."""
     c: Ctx = ctx.obj
     st = c.staffer(STAFFER.get(staffer))
     changes = Changes()
-    changes.one(st.staff_file.name, st.dismiss(socket), said="dismissed; `claudestra staff hire` brings it back")
+    changes.one(st.staff_file.name, st.dismiss(), said="dismissed; `claudestra staff hire` brings it back")
     return changes
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from .claude_fs import (
     KNOWN_RECORD_TYPES,
@@ -23,7 +24,7 @@ from .claude_fs import (
 from .errors import Refused
 from .model import Machine
 from .ops import guard, migrate, remote_control, unit
-from .proctree import claude_chain
+from .proctree import ClaudeProc
 from .trust import Trust, machine_problem
 
 # A warning is reported and blocks nothing: what it reports is worth a look, not a reason to refuse.
@@ -40,11 +41,14 @@ class Result:
 @dataclass(frozen=True)
 class CheckInput:
     """What every check is given: Claude Code's files, the config and this machine as the command read them, so
-    that --home and --config reach each check, and whether to read every record (`doctor --deep`)."""
+    that --home and --config reach each check; the Claude processes in the chain that called claudestra; where
+    the login unit's file is; and whether to read every record (`doctor --deep`)."""
 
     fs: ClaudeFS
     trust: Trust
     machine: Machine
+    chain: list[ClaudeProc]
+    unit: Path
     deep: bool = False
 
 
@@ -170,7 +174,7 @@ def check_env_session(on: CheckInput) -> Result:
     """CLAUDE_CODE_SESSION_ID in a session's children names that session, as the docs say. A warning, since
     claudestra identifies its caller from the process chain, never from this variable (docs/architecture.md §6.4)."""
     env = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    pf = next((p.pid_file for p in claude_chain(on.fs) if p.pid_file is not None), None)
+    pf = next((p.pid_file for p in on.chain if p.pid_file is not None), None)
     if pf is None:
         return Result("env-session-id", NA, "not running under a Claude session")
     if env is None:
@@ -286,7 +290,7 @@ def check_login_unit(on: CheckInput) -> Result:
     """claudestra's login unit is installed and current wherever this machine has sessions to autostart."""
     if not on.trust.autostart(on.machine.hostname):
         return Result("login-unit", NA, f"trust.yaml autostarts nothing on {on.machine.hostname}")
-    path = unit.unit_path()
+    path = on.unit
     if not path.is_file():
         return Result(
             "login-unit",
@@ -366,14 +370,11 @@ CHECKS: dict[str, Callable[[CheckInput], Result]] = {
 }
 
 
-def run(
-    fs: ClaudeFS, trust: Trust, machine: Machine, names: list[str] | None = None, deep: bool = False
-) -> list[Result]:
-    """The named checks, or every one, against the files, the config and the machine the command read."""
-    on = CheckInput(fs, trust, machine, deep)
+def run(on: CheckInput, names: list[str] | None = None) -> list[Result]:
+    """The named checks, or every one."""
     return [CHECKS[n](on) for n in (CHECKS if names is None else names)]
 
 
-def require(fs: ClaudeFS, trust: Trust, machine: Machine, names: list[str]) -> list[Result]:
+def require(on: CheckInput, names: list[str]) -> list[Result]:
     """The named checks that fail; an operation that depends on them refuses if any do."""
-    return [r for r in run(fs, trust, machine, names) if r.status == FAIL]
+    return [r for r in run(on, names) if r.status == FAIL]

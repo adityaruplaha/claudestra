@@ -4,7 +4,6 @@ action refused because a check it needs fails."""
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -13,12 +12,11 @@ from claudestra import checks
 from claudestra import claude_fs as claude_fs_mod
 from claudestra.claude_fs import KNOWN_VERSIONS
 from claudestra.errors import Refused
-from claudestra.model import Machine
 from claudestra.ops import guard
 from claudestra.portable import slug
 from claudestra.session import Session
 
-from conftest import HERE, HOST, HUMAN, A, B, C, Home
+from conftest import HERE, HOST, HUMAN, A, B, C, Home, doctor
 
 VERSION = KNOWN_VERSIONS[-1]
 
@@ -50,9 +48,9 @@ def live(home: Home, pid: int, sid: str, cwd: Path, cmd: bytes = b"claude\0", **
     return rec
 
 
-def run_one(home: Home, name: str, deep: bool = True) -> checks.Result:
-    fs, t, _ = home.setup()
-    return checks.run(fs, t, Machine(HOST, "id-1", home.home), [name], deep)[0]
+def run_one(home: Home, name: str, deep: bool = True, parent: int | None = None) -> checks.Result:
+    """One check on the fixture's files; `parent` is the process claudestra is taken to be the child of."""
+    return doctor(home.files("id-1", parent), [name], deep)[0]
 
 
 # --- the facts about Claude Code's files ------------------------------------------------------------
@@ -134,17 +132,15 @@ def test_env_session_id_missing_or_different_warns(home: Home, monkeypatch: pyte
     shell = home.home / "proc" / "20"  # a shell under the session, which runs claudestra
     shell.mkdir(parents=True)
     (shell / "stat").write_text("20 (zsh) S 10 " + " ".join(["0"] * 17) + " 1020 0\n")
-    monkeypatch.setattr(os, "getppid", lambda: 20)
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
-    r = run_one(home, "env-session-id")
+    r = run_one(home, "env-session-id", parent=20)
     assert r.status == checks.WARN and "not set" in r.detail
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", B)
-    r = run_one(home, "env-session-id")
+    r = run_one(home, "env-session-id", parent=20)
     assert r.status == checks.WARN and f"environment says {B}" in r.detail
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", A)
-    assert run_one(home, "env-session-id").status == checks.PASS
-    monkeypatch.setattr(os, "getppid", lambda: 30)  # a process gone from /proc
-    assert run_one(home, "env-session-id").status == checks.NA
+    assert run_one(home, "env-session-id", parent=20).status == checks.PASS
+    assert run_one(home, "env-session-id", parent=30).status == checks.NA  # a process gone from /proc
 
 
 def test_bridge_ids_that_disagree_warn(home: Home):
@@ -260,8 +256,7 @@ def test_remote_control_set_by_managed_settings(home: Home, tmp_path: Path):
 
 def test_a_full_run_returns_every_check_in_order(home: Home, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(checks, "claude_agents", lambda: (None, "stubbed"))
-    fs, t, _ = home.setup()
-    assert [r.name for r in checks.run(fs, t, Machine(HOST, "id-1", home.home))] == list(checks.CHECKS)
+    assert [r.name for r in doctor(home.files("id-1"))] == list(checks.CHECKS)
 
 
 # --- a changing action refuses when a check it needs fails --------------------------------------------
@@ -272,7 +267,7 @@ def test_an_action_refuses_when_a_check_it_needs_fails(home: Home):
     home.staff_file(A, "one", {HERE: "~/w"})
     home.acting(HUMAN)
     sessions = home.home / ".claude" / "sessions"
-    sessions.mkdir(parents=True)
+    sessions.mkdir(parents=True, exist_ok=True)
     (sessions / "11.json").write_text(json.dumps({"pid": 11, "sessionId": B}))  # pid-files fails
     with pytest.raises(Refused, match=r"claudestra doctor fails pid-files \(11.json lacks"):
         Session(A).stop().perform()
@@ -290,4 +285,4 @@ def test_an_action_reads_the_config_it_was_given_for_its_checks(home: Home):
     (w / ".claude" / "settings.json").write_text('{"remoteControlAtStartup": false}\n')
     home.acting(HUMAN)
     with pytest.raises(Refused, match="claudestra doctor fails remote-control"):
-        Session(A).start("/bin/false", "camtest-never").perform()
+        Session(A).start().perform()

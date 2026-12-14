@@ -12,7 +12,7 @@ from claudestra.ops import staff as staff_ops
 from claudestra.portable import slug
 from claudestra.trust import load
 
-from conftest import HOST, A, B, C, Home
+from conftest import HOST, A, B, C, Home, doctor
 
 
 def test_slug_is_lossy():
@@ -149,13 +149,10 @@ def test_checks_on_fixture(home: Home):
     w = home.folder("w")
     home.transcript(A, w)
     home.transcript(B, w, [{"type": "user", "uuid": "x", "sessionId": A}, {"type": "brand-new"}])
-    fs = ClaudeFS(home.home, proc=home.home / "no-proc")
-    _, t, m = home.setup()
-    by = {r.name: r for r in checks.run(fs, t, m.machine, ["pid-files", "transcript-ids", "record-types"], deep=True)}
+    by = {r.name: r for r in doctor(home.files(), ["pid-files", "transcript-ids", "record-types"], deep=True)}
     assert by["pid-files"].status == checks.NA
     assert by["transcript-ids"].status == checks.FAIL
     assert by["record-types"].status == checks.WARN and "brand-new" in by["record-types"].detail
-    assert checks.require(fs, t, m.machine, []) == []  # a command that needs no check runs none
 
 
 def test_subagents_forked_resumed_and_linked(home: Home):
@@ -173,14 +170,14 @@ def test_subagents_forked_resumed_and_linked(home: Home):
     linked.mkdir(parents=True)
     (linked / "staffer-x.jsonl").symlink_to(real / "staffer-x.jsonl")
     fs, t, m = home.setup()
-    assert checks.run(fs, t, m.machine, ["subagents", "record-types"], deep=True)[0].status == checks.PASS
+    assert doctor(home.files(), ["subagents", "record-types"], deep=True)[0].status == checks.PASS
     sub = audit.subagents(fs, m)
     assert [f.subject for f in sub] == [f"{A}/subagents/staffer-x.jsonl"] and "through a symlink" in sub[0].detail
     assert [f.subject for f in audit.links(fs, m)] == [f"projects/{tb.parent.name}/{B}/subagents/staffer-x.jsonl"]
     (real / "staffer-x.jsonl").unlink()  # a dangling link is reported, never a crash
     fs, t, m = home.setup()
     assert "DANGLING" in audit.links(fs, m)[0].detail
-    assert checks.run(fs, t, m.machine, ["subagents"], deep=True)[0].status == checks.PASS
+    assert doctor(home.files(), ["subagents"], deep=True)[0].status == checks.PASS
 
 
 def test_a_bad_entry_says_which_field_and_why_and_costs_no_other(home: Home):

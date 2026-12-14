@@ -21,20 +21,21 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .. import portable
 from ..caller import Caller
 from ..claude_fs import ClaudeFS
+from ..context import Context
 from ..errors import Refused
 from ..model import SessionRecord
 from ..schema import AsText
 from ..vocabulary import Outcome
 
-STATE_DIR = portable.state_dir(Path.home())
 LIVE_JOB_STATES = ("running", "working", "blocked")
 
 
 @contextlib.contextmanager
 def locked() -> Iterator[None]:
     """claudestra's lock, without waiting: a second claudestra that wants to change something is refused."""
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    with open(STATE_DIR / "lock", "w") as f:
+    state = Context.current().paths.state
+    state.mkdir(parents=True, exist_ok=True)
+    with open(state / "lock", "w") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -76,13 +77,13 @@ def log(caller: Caller, action: str, subject: str, detail: str = "", outcome: Ou
         detail=detail,
         outcome=outcome,
     )
-    portable.log_line(STATE_DIR, entry.written())
+    portable.log_line(Context.current().paths.state, entry.written())
 
 
 def read_log() -> list[LogEntry]:
     """Every line of claudestra's log on this machine, oldest first. A line that is not an entry is passed over."""
     try:
-        lines = (STATE_DIR / "log").read_text().splitlines()
+        lines = (Context.current().paths.state / "log").read_text().splitlines()
     except OSError:
         return []
     entries = []
@@ -94,7 +95,7 @@ def read_log() -> list[LogEntry]:
 
 def backup_dir(what: str, session_id: str) -> Path:
     """Where an operation keeps copies of the files it rewrites, outside the trash."""
-    return STATE_DIR / "backups" / f"{portable.stamp()}-{what}-{session_id}"
+    return Context.current().paths.state / "backups" / f"{portable.stamp()}-{what}-{session_id}"
 
 
 def guard(fs: ClaudeFS, p: Path) -> None:

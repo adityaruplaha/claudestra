@@ -3,6 +3,7 @@ standing in for the other machine; including what happens when they fail part wa
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 
 from claudestra import caller as caller_mod
 from claudestra import portable
-from claudestra.caller import SESSION_ENV, identify
+from claudestra.caller import SESSION_ENV, Origin, identify
 from claudestra.errors import Refused
 from claudestra.ops import compact as compact_ops
 from claudestra.ops import move as move_ops
@@ -24,6 +25,11 @@ from conftest import HOST, HUMAN, A, B, C, Home, aged, far_side
 # --- the process chain and the login caller ---------------------------------------------------------
 
 
+def called(fs, terminal: bool) -> Origin:
+    """The origin of a call from process 30 of the fixture /proc, at a terminal or not."""
+    return dataclasses.replace(Origin.read(fs, 30), terminal=terminal)
+
+
 def test_identify_from_the_process_chain(home: Home, outside_a_session):
     home.fake_proc(
         [
@@ -33,34 +39,34 @@ def test_identify_from_the_process_chain(home: Home, outside_a_session):
         ]
     )
     sess = home.home / ".claude" / "sessions"
-    sess.mkdir(parents=True)
+    sess.mkdir(parents=True, exist_ok=True)
     (sess / "20.json").write_text(
         json.dumps({"pid": 20, "sessionId": A, "procStart": "1020", "cwd": "/x", "kind": "interactive", "name": "mgr"})
     )
     home.trust(f"sessions:\n  {A}:\n    scope: device\n")
     home.staff_file(A, "mgr", {HOST: "~/x"})
     fs, t, _ = home.setup()
-    c = identify(fs, HOST, t, start_pid=30, tty=False)
+    c = identify(fs, HOST, t, called(fs, False))
     assert (c.kind, c.session, c.pid) == ("device", A, 20)
     (home.config / "staff.d" / f"{A}.yaml").rename(home.config / "staff.d" / "x")  # dismissed: its scope waits
     (home.config / "staff-dismissed.d").mkdir()
     (home.config / "staff.d" / "x").rename(home.config / "staff-dismissed.d" / f"{A}.yaml")
     fs, t, _ = home.setup()
-    assert not t.errors and identify(fs, HOST, t, start_pid=30, tty=False).kind == "unscoped"
+    assert not t.errors and identify(fs, HOST, t, called(fs, False)).kind == "unscoped"
     (home.config / "staff-dismissed.d" / f"{A}.yaml").unlink()  # neither on the staff nor dismissed: an error
     fs, t, _ = home.setup()
     assert any("no staff file; hire it, or revoke the scope" in e for e in t.errors)
     (sess / "20.json").unlink()  # a Claude process with no session file is refused, not guessed at
     with pytest.raises(Refused, match="no session file"):
-        identify(fs, HOST, t, start_pid=30, tty=True)
+        identify(fs, HOST, t, called(fs, True))
 
 
 def test_no_claude_and_no_terminal_is_refused(home: Home, outside_a_session):
     home.fake_proc([(30, 1, "bash", "/usr/bin/bash")])
     fs, t, _ = home.setup()
     with pytest.raises(Refused, match="terminal"):
-        identify(fs, HOST, t, start_pid=30, tty=False)
-    assert identify(fs, HOST, t, start_pid=30, tty=True).kind == "human"
+        identify(fs, HOST, t, called(fs, False))
+    assert identify(fs, HOST, t, called(fs, True)).kind == "human"
 
 
 @pytest.mark.parametrize("name", SESSION_ENV)
@@ -73,7 +79,7 @@ def test_a_claude_sessions_environment_without_its_process_is_refused(
     fs, t, _ = home.setup()
     monkeypatch.setenv(name, "1")
     with pytest.raises(Refused, match="environment"):
-        identify(fs, HOST, t, start_pid=30, tty=True)
+        identify(fs, HOST, t, called(fs, True))
 
 
 @pytest.mark.parametrize("name", ["CLAUDESTRA_CONFIG", "CLAUDE_CONFIG_DIR", "CLAUDE_ANYTHING_ELSE"])
@@ -85,7 +91,7 @@ def test_the_user_is_the_user_whatever_else_their_shell_exports(
     home.fake_proc([(30, 1, "bash", "/usr/bin/bash")])
     fs, t, _ = home.setup()
     monkeypatch.setenv(name, str(home.config))
-    assert identify(fs, HOST, t, start_pid=30, tty=True).kind == "human"
+    assert identify(fs, HOST, t, called(fs, True)).kind == "human"
 
 
 def test_login_caller_needs_the_units_invocation_and_cgroup(
@@ -99,9 +105,9 @@ def test_login_caller_needs_the_units_invocation_and_cgroup(
     fs, t, _ = home.setup()
     cgroup.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/run-u7.service\n")
     with pytest.raises(Refused, match="terminal"):  # systemd-run with the unit's ID: another cgroup
-        identify(fs, HOST, t, start_pid=30, tty=False)
+        identify(fs, HOST, t, called(fs, False))
     cgroup.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/claudestra-autostart.service\n")
-    assert identify(fs, HOST, t, start_pid=30, tty=False).kind == "login"
+    assert identify(fs, HOST, t, called(fs, False)).kind == "login"
 
 
 def test_move_carries_every_store_and_rewrites_cwd(home: Home):
@@ -454,7 +460,7 @@ def test_a_session_that_has_not_reported_its_status_yet_is_starting_not_stopped(
 
     home.fake_proc([(50, 1, "claude", "/usr/bin/claude")])
     sess = home.home / ".claude" / "sessions"
-    sess.mkdir(parents=True)
+    sess.mkdir(parents=True, exist_ok=True)
     record = {"pid": 50, "sessionId": A, "procStart": "1050", "kind": "interactive"}
     (sess / "50.json").write_text(json.dumps(record))
     fs, _, _ = home.setup()
@@ -472,17 +478,17 @@ def test_stale_compaction_files_are_pruned(home, tmp_path):
 
     from claudestra.ops import compact as compact_ops
 
+    fs, _, _ = home.setup()
     folder = compact_ops.requests()
     folder.mkdir(parents=True)
-    proc = tmp_path / "proc"
-    (proc / "41").mkdir(parents=True)
+    (fs.proc / "41").mkdir(parents=True)
     (folder / "a.plugin.json").write_text(json.dumps({"pid": 41}))
     (folder / "b.plugin.json").write_text(json.dumps({"pid": 42}))
     (folder / "a.answer.json").write_text("{}")
     old = folder / "b.answer.json"
     old.write_text("{}")
     os.utime(old, (time.time() - 2 * 86400,) * 2)
-    gone = compact_ops.prune(proc)
+    gone = compact_ops.prune()
     assert sorted(f.name for f in gone) == ["b.answer.json", "b.plugin.json"]
     assert sorted(f.name for f in folder.iterdir()) == ["a.answer.json", "a.plugin.json"]
 
@@ -491,7 +497,10 @@ def test_stale_compaction_files_are_pruned(home, tmp_path):
 
 
 @pytest.mark.parametrize("version, alone", [("0.5.1", False), ("0.5.2", True), ("0.7.0rc1", True), ("nonsense", False)])
-def test_the_records_turn_alone_is_for_a_plugin_new_enough_whatever_its_version_looks_like(version: str, alone: bool):
+def test_the_records_turn_alone_is_for_a_plugin_new_enough_whatever_its_version_looks_like(
+    home: Home, version: str, alone: bool
+):
+    home.setup()
     folder = compact_ops.requests()
     folder.mkdir(parents=True)
     (folder / f"{A}.plugin.json").write_text(json.dumps({"pid": 7, "version": version}))

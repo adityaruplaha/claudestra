@@ -8,13 +8,13 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .claude_fs import ClaudeFS, PidFile
 from .errors import Refused
 from .portable import UNIT
-from .proctree import claude_chain
+from .proctree import ClaudeProc, Proc, chain, claudes
 from .trust import Trust
 from .vocabulary import Kind
 
@@ -34,7 +34,7 @@ def login_invocation() -> str | None:
     return v if r.returncode == 0 and v else None
 
 
-def in_login_unit(proc: Path = Path("/proc")) -> bool:
+def in_login_unit(proc: Path) -> bool:
     """Whether this process runs in the login unit's own cgroup. An INVOCATION_ID can be set by
     anyone starting a process (`systemd-run -E`); the cgroup a unit's processes run in cannot."""
     try:
@@ -48,6 +48,31 @@ def in_login_unit(proc: Path = Path("/proc")) -> bool:
 # only starts with CLAUDE proves nothing: the user's own shell may set CLAUDE_CONFIG_DIR, or claudestra's
 # CLAUDESTRA_CONFIG.
 SESSION_ENV = ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID")
+
+
+@dataclass(frozen=True)
+class Origin:
+    """Where this process was called from: its process chain, read once, and what else decides who the caller
+    is when no Claude process is in it. Everything that asks who is calling, or whether a Claude session may
+    be, reads the one Origin the context holds."""
+
+    procs: list[Proc] = field(default_factory=list)  # the parent process and every ancestor, nearest first
+    claudes: list[ClaudeProc] = field(default_factory=list)  # the Claude processes among them, nearest first
+    session_env: bool = False  # Claude Code's variables are in the environment
+    login_unit: bool = False  # this is the current invocation of claudestra's login unit
+    terminal: bool = False  # standard input is a terminal
+
+    @classmethod
+    def read(cls, fs: ClaudeFS, parent: int) -> Origin:
+        """The origin of a process whose parent is `parent`, in this process's environment."""
+        procs = chain(fs, parent)
+        found = claudes(fs, procs)
+        session_env = any(name in os.environ for name in SESSION_ENV)
+        # claudestra's login unit: only the current invocation of that very unit. Asked of systemd only where
+        # it would decide the caller.
+        inv = os.environ.get("INVOCATION_ID")
+        login = not found and not session_env and bool(inv) and in_login_unit(fs.proc) and inv == login_invocation()
+        return cls(procs, found, session_env, login, sys.stdin.isatty())
 
 
 @dataclass
@@ -110,13 +135,7 @@ def validated_folder(fs: ClaudeFS, host: str, trust: Trust, pf: PidFile) -> tupl
     return me.folder, ""
 
 
-def identify(
-    fs: ClaudeFS,
-    host: str,
-    trust: Trust,
-    start_pid: int | None = None,
-    tty: bool | None = None,
-) -> Caller:
+def identify(fs: ClaudeFS, host: str, trust: Trust, origin: Origin) -> Caller:
     """The caller, from the Claude processes in its process chain (proctree.py).
 
     The nearest Claude process is the caller, and its session must be one Claude Code registered for
@@ -124,9 +143,8 @@ def identify(
     refused rather than guessed at. With no Claude process in the chain, the caller is the user only at
     a terminal and without a Claude session's environment.
     """
-    procs = claude_chain(fs, start_pid)
-    if procs:
-        nearest = procs[0]
+    if origin.claudes:
+        nearest = origin.claudes[0]
         pf = nearest.pid_file
         if pf is None or not pf.session_id:
             raise Refused(
@@ -139,13 +157,10 @@ def identify(
         if kind == Kind.FOLDER:
             caller.folder, caller.note = validated_folder(fs, host, trust, pf)
         return caller
-    if any(name in os.environ for name in SESSION_ENV):
+    if origin.session_env:
         raise Refused("called with a Claude session's environment but no Claude process above it in the process tree")
-    # claudestra's login unit: only the current invocation of that very unit, which may only start this
-    # machine's managers.
-    inv = os.environ.get("INVOCATION_ID")
-    if inv and in_login_unit(fs.proc) and inv == login_invocation():
+    if origin.login_unit:  # it may only start this machine's managers
         return Caller(Kind.LOGIN)
-    if not (sys.stdin.isatty() if tty is None else tty):
+    if not origin.terminal:
         raise Refused("not called from a terminal or from a known Claude session")
     return Caller(Kind.HUMAN)

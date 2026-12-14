@@ -37,7 +37,7 @@ class Fetch(Action):
             c.trust,
             self.subject,
             self.object,
-            transfer.SSHTransport(conf),
+            c.transport(conf),
             self.src,
             self.dest,
             sf.folders if sf else {},

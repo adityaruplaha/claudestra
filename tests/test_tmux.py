@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shutil
 import time
-import uuid
 from pathlib import Path
 
 import pytest
@@ -13,28 +12,10 @@ from claudestra.caller import Caller
 from claudestra.cli import app
 from claudestra.context import Context
 from claudestra.errors import Refused
-from claudestra.runners import tmux as runner
 
 from conftest import HERE, HUMAN, A, B, Home, run
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
-
-
-@pytest.fixture
-def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    fake = tmp_path / "claude"
-    # Records its arguments and environment, then waits; exits on Ctrl-C, as Claude Code does.
-    fake.write_text(
-        f'#!/bin/sh\necho "$@" > {tmp_path}/argv\nenv > {tmp_path}/env\ntrap "exit 0" INT\nwhile :; do sleep 1; done\n'
-    )
-    fake.chmod(0o755)
-    # The caller's own Claude variables, which must never reach a staffer.
-    monkeypatch.setenv("CLAUDECODE", "1")
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "caller-session")
-    monkeypatch.setattr(runner, "STARTUP_WAIT", 1.0)
-    t = runner.Tmux(f"camtest-{uuid.uuid4().hex[:8]}")
-    yield t, tmp_path, str(fake)
-    t.server.cmd("kill-server")
 
 
 def _compacting_claude(home: Home, tmp_path: Path, tr: Path) -> tuple[Path, Path]:
@@ -58,29 +39,25 @@ done
 
 def test_compact_a_stopped_session(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Resumed in tmux, compacted when idle, stopped again, and the plan warns against it."""
-    from claudestra.actions import session_wait as wait
     from claudestra.session import Session
 
     tr = home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     fake, sessions = _compacting_claude(home, tmp_path, tr)
-    monkeypatch.setattr(wait, "POLL", 0.1)
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
-    try:
-        c = home.acting(HUMAN)
-        plans: list[list[str]] = []
-        action = Session(A).compact(str(fake), "keep the decisions", timeout=10, socket=socket)
-        out = action.perform(lambda plan: plans.append(plan) or True)
-        assert plans[0][0].startswith("warning: this starts the session only to compact it")
-        assert out[0].startswith("started") and out[1] == f"compacted {A}" and out[2].startswith("stopped")
-        assert '"note":"/compact keep the decisions"' in tr.read_text()
-        assert t.window(A) is None and not list(sessions.glob("*.json"))
-        c._subject = Caller("unscoped", B, "x", 1)
-        with pytest.raises(Refused, match="relation to it is none"):
-            Session(A).compact(str(fake), socket=socket).perform()
-    finally:
-        t.server.cmd("kill-server")
+    t = home.tmux
+    home.acting(HUMAN)
+    plans: list[list[str]] = []
+    Context.current().claude = str(fake)
+    action = Session(A).compact("keep the decisions", timeout=10)
+    out = action.perform(lambda plan: plans.append(plan) or True)
+    assert plans[0][0].startswith("warning: this starts the session only to compact it")
+    assert out[0].startswith("started") and out[1] == f"compacted {A}" and out[2].startswith("stopped")
+    assert '"note":"/compact keep the decisions"' in tr.read_text()
+    assert t.window(A) is None and not list(sessions.glob("*.json"))
+    home.acting(Caller("unscoped", B, "x", 1))
+    with pytest.raises(Refused, match="relation to it is none"):
+        Context.current().claude = str(fake)
+        Session(A).compact().perform()
 
 
 def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -97,52 +74,47 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
     tr = home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     fake, _ = _compacting_claude(home, tmp_path, tr)
-    monkeypatch.setattr(wait, "POLL", 0.1)
     monkeypatch.setattr(compact_action, "ANSWER_WAIT", 2.0)
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
-    try:
-        home.acting(HUMAN)
-        Session(A).start(str(fake), socket).perform()
-        wait.Wait("it to come up", lambda: compact_ops.status(Context.current().fs, A) == "idle", 10).run()
-        pid = Session(A).running_pid
-        out = Session(A).compact("", "", timeout=10, socket=socket).perform()
-        assert out == [f"compacted {A}"] and tr.read_text().count("compact_boundary") == 1
-        assert Session(A).running_pid == pid
+    home.acting(HUMAN)
+    Context.current().claude = str(fake)
+    Session(A).start().perform()
+    wait.Wait("it to come up", lambda: compact_ops.status(Context.current().fs, A) == "idle", 10).run()
+    pid = Session(A).running_pid
+    out = Session(A).compact("", timeout=10).perform()
+    assert out == [f"compacted {A}"] and tr.read_text().count("compact_boundary") == 1
+    assert Session(A).running_pid == pid
 
-        folder = compact_ops.requests()
-        folder.mkdir(parents=True)
-        (folder / f"{A}.plugin.json").write_text(json.dumps({"pid": pid}))
+    folder = compact_ops.requests()
+    folder.mkdir(parents=True)
+    (folder / f"{A}.plugin.json").write_text(json.dumps({"pid": pid}))
 
-        def plugin(outcome: str, reason: str = "") -> threading.Thread:
-            def answer() -> None:
-                while not (req := folder / f"{A}.request.json").exists():
-                    time.sleep(0.05)
-                body = json.loads(req.read_text())
-                assert body["records"] is True and body["force"] is False
-                (folder / f"{A}.answer.json").write_text(
-                    json.dumps({"id": body["id"], "outcome": outcome, "reason": reason})
-                )
-                if outcome == "compacting":
-                    with tr.open("a") as f:
-                        f.write('{"type":"system","subtype":"compact_boundary"}\n')
+    def plugin(outcome: str, reason: str = "") -> threading.Thread:
+        def answer() -> None:
+            while not (req := folder / f"{A}.request.json").exists():
+                time.sleep(0.05)
+            body = json.loads(req.read_text())
+            assert body["records"] is True and body["force"] is False
+            (folder / f"{A}.answer.json").write_text(
+                json.dumps({"id": body["id"], "outcome": outcome, "reason": reason})
+            )
+            if outcome == "compacting":
+                with tr.open("a") as f:
+                    f.write('{"type":"system","subtype":"compact_boundary"}\n')
 
-            th = threading.Thread(target=answer)
-            th.start()
-            return th
+        th = threading.Thread(target=answer)
+        th.start()
+        return th
 
-        th = plugin("compacting")
-        out = Session(A).compact("", "", timeout=10, socket=socket).perform()
-        th.join()
-        assert out == [f"compacted {A}", f"the plugin in {A} is compacting it"]
-        assert not (folder / f"{A}.request.json").exists()
+    th = plugin("compacting")
+    out = Session(A).compact("", timeout=10).perform()
+    th.join()
+    assert out == [f"compacted {A}", f"the plugin in {A} is compacting it"]
+    assert not (folder / f"{A}.request.json").exists()
 
-        th = plugin("skipped", "the context holds only 40000 tokens")
-        with pytest.raises(Refused, match="only 40000 tokens"):
-            Session(A).compact("", "", timeout=10, socket=socket).perform()
-        th.join()
-    finally:
-        t.server.cmd("kill-server")
+    th = plugin("skipped", "the context holds only 40000 tokens")
+    with pytest.raises(Refused, match="only 40000 tokens"):
+        Session(A).compact("", timeout=10).perform()
+    th.join()
 
 
 def test_stop_without_the_plugin_notes_the_records_and_a_rotation_waits_for_the_restart_that_carries_it_out(
@@ -159,32 +131,28 @@ def test_stop_without_the_plugin_notes_the_records_and_a_rotation_waits_for_the_
     tr = home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     fake, sessions = _compacting_claude(home, tmp_path, tr)
-    monkeypatch.setattr(wait, "POLL", 0.1)
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
-    try:
-        c = Context.for_test(home.home, home.config, HUMAN)
-        Session(A).start(str(fake), socket).perform()
-        wait.Wait("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 10).run()
-        with pytest.raises(Refused, match="stop it first"):
-            c.staffer(A).rotate("b", "r").perform()
-        r = run(app, [*home.cli_args(), "session", "stop", "one", "-y", "--socket", socket])
-        assert r.exit_code == 0, r.output
-        assert "stopped" in r.output and "compact_boundary" not in tr.read_text()
-        assert "not brought up to date" in r.output
-        assert t.window(A) is None and not list(sessions.glob("*.json"))
-        c.refresh()
-        c.staffer(A).rotate("pick it up", "done", recent_minutes=0).perform()
-        args = ["session", "restart", "one", "-y", "--socket", socket, "--claude", str(fake)]
-        r = run(app, [*home.cli_args(), *args])
-        assert r.exit_code == 0, r.output
-        c.refresh()
-        new = c.trust.named("one").session
-        assert new != A and A not in c.model.sessions and t.window(new) is not None
-        [(_, mf)] = trash_ops.entries(c.fs)
-        assert mf["session_id"] == A and mf["reason"] == f"rotated to {new}"
-    finally:
-        t.server.cmd("kill-server")
+    t = home.tmux
+    c = home.acting(HUMAN)
+    Context.current().claude = str(fake)
+    Session(A).start().perform()
+    wait.Wait("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 10).run()
+    with pytest.raises(Refused, match="stop it first"):
+        c.staffer(A).rotate("b", "r").perform()
+    r = run(app, ["session", "stop", "one", "-y"])
+    assert r.exit_code == 0, r.output
+    assert "stopped" in r.output and "compact_boundary" not in tr.read_text()
+    assert "not brought up to date" in r.output
+    assert t.window(A) is None and not list(sessions.glob("*.json"))
+    c.refresh()
+    c.staffer(A).rotate("pick it up", "done", recent_minutes=0).perform()
+    args = ["session", "restart", "one", "-y", "--claude", str(fake)]
+    r = run(app, args)
+    assert r.exit_code == 0, r.output
+    c.refresh()
+    new = c.trust.named("one").session
+    assert new != A and A not in c.model.sessions and t.window(new) is not None
+    [(_, mf)] = trash_ops.entries(c.fs)
+    assert mf["session_id"] == A and mf["reason"] == f"rotated to {new}"
 
 
 class _Plugin:
@@ -233,7 +201,7 @@ class _Plugin:
         self.thread.join()
 
 
-def _running(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, socket: str):
+def _running(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A staffer running in tmux, idle, with its transcript; returns the context, the transcript and its pid."""
     from claudestra.actions import session_wait as wait
     from claudestra.ops import compact as compact_ops
@@ -242,36 +210,32 @@ def _running(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, socket
     tr = home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     fake, sessions = _compacting_claude(home, tmp_path, tr)
-    monkeypatch.setattr(wait, "POLL", 0.1)
-    c = Context.for_test(home.home, home.config, HUMAN)
-    Session(A).start(str(fake), socket).perform()
+    c = home.acting(HUMAN)
+    Context.current().claude = str(fake)
+    Session(A).start().perform()
     wait.Wait("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 10).run()
     return c, tr, Session(A).running_pid, sessions
 
 
-def _stop(home: Home, socket: str, *extra: str):
-    return run(app, [*home.cli_args(), "session", "stop", "one", "-y", "--socket", socket, "--timeout", "10", *extra])
+def _stop(home: Home, *extra: str):
+    return run(app, ["session", "stop", "one", "-y", "--timeout", "10", *extra])
 
 
 def test_stop_gives_a_running_staffer_its_records_turn_first(
     home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
 ):
     """The plugin is asked for the records turn alone; the staffer is stopped once it has ended, uncompacted."""
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
+    t = home.tmux
+    _, tr, pid, sessions = _running(home, tmp_path, monkeypatch)
+    plugin = _Plugin(A, pid, tr)
     try:
-        _, tr, pid, sessions = _running(home, tmp_path, monkeypatch, socket)
-        plugin = _Plugin(A, pid, tr)
-        try:
-            r = _stop(home, socket)
-        finally:
-            plugin.close()
-        assert r.exit_code == 0, r.output
-        assert [b.get("compact", True) for b in plugin.asked] == [False]
-        assert "brought its records up to date" in r.output and "stopped" in r.output
-        assert "compact_boundary" not in tr.read_text() and t.window(A) is None
+        r = _stop(home)
     finally:
-        t.server.cmd("kill-server")
+        plugin.close()
+    assert r.exit_code == 0, r.output
+    assert [b.get("compact", True) for b in plugin.asked] == [False]
+    assert "brought its records up to date" in r.output and "stopped" in r.output
+    assert "compact_boundary" not in tr.read_text() and t.window(A) is None
 
 
 @pytest.mark.parametrize("how", ["flag", "preference"])
@@ -282,23 +246,19 @@ def test_stop_compacts_after_the_records_turn_when_asked_or_at_every_stop(
     first, inside the plugin's compaction), and then it is stopped."""
     from claudestra.ops import preferences as prefs
 
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
+    t = home.tmux
+    _, tr, pid, _ = _running(home, tmp_path, monkeypatch)
+    if how == "preference":
+        prefs.save(home.config, "compact-when", "every-stop")
+    plugin = _Plugin(A, pid, tr)
     try:
-        _, tr, pid, _ = _running(home, tmp_path, monkeypatch, socket)
-        if how == "preference":
-            prefs.save(home.config, "compact-when", "every-stop")
-        plugin = _Plugin(A, pid, tr)
-        try:
-            r = _stop(home, socket, *(["--compact"] if how == "flag" else []))
-        finally:
-            plugin.close()
-        assert r.exit_code == 0, r.output
-        [asked] = plugin.asked
-        assert asked.get("compact", True) and asked["records"] is True
-        assert tr.read_text().count("compact_boundary") == 1 and t.window(A) is None
+        r = _stop(home, *(["--compact"] if how == "flag" else []))
     finally:
-        t.server.cmd("kill-server")
+        plugin.close()
+    assert r.exit_code == 0, r.output
+    [asked] = plugin.asked
+    assert asked.get("compact", True) and asked["records"] is True
+    assert tr.read_text().count("compact_boundary") == 1 and t.window(A) is None
 
 
 def test_stop_refuses_a_staffer_mid_turn_and_force_stops_it_at_once(
@@ -308,62 +268,50 @@ def test_stop_refuses_a_staffer_mid_turn_and_force_stops_it_at_once(
     with --force it is stopped at once, and its plugin is asked nothing."""
     import json
 
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
+    t = home.tmux
+    _, tr, pid, sessions = _running(home, tmp_path, monkeypatch)
+    pf = sessions / f"{pid}.json"
+    pf.write_text(json.dumps({**json.loads(pf.read_text()), "status": "busy"}))
+    plugin = _Plugin(A, pid, tr)
     try:
-        _, tr, pid, sessions = _running(home, tmp_path, monkeypatch, socket)
-        pf = sessions / f"{pid}.json"
-        pf.write_text(json.dumps({**json.loads(pf.read_text()), "status": "busy"}))
-        plugin = _Plugin(A, pid, tr)
-        try:
-            r = _stop(home, socket)
-            assert r.exit_code != 0 and "session wait one" in r.output and t.window(A) is not None
-            r = _stop(home, socket, "--force")
-        finally:
-            plugin.close()
-        assert r.exit_code == 0, r.output
-        assert not plugin.asked and t.window(A) is None
+        r = _stop(home)
+        assert r.exit_code != 0 and "session wait one" in r.output and t.window(A) is not None
+        r = _stop(home, "--force")
     finally:
-        t.server.cmd("kill-server")
+        plugin.close()
+    assert r.exit_code == 0, r.output
+    assert not plugin.asked and t.window(A) is None
 
 
 def test_stop_of_a_staffer_whose_plugin_is_too_old_says_its_records_were_not_kept(
     home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
 ):
     """A plugin older than the records turn alone is not asked; the stop goes on, and says so."""
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
+    t = home.tmux
+    _, tr, pid, _ = _running(home, tmp_path, monkeypatch)
+    plugin = _Plugin(A, pid, tr, version="0.5.1")
     try:
-        _, tr, pid, _ = _running(home, tmp_path, monkeypatch, socket)
-        plugin = _Plugin(A, pid, tr, version="0.5.1")
-        try:
-            r = _stop(home, socket)
-        finally:
-            plugin.close()
-        assert r.exit_code == 0, r.output
-        assert not plugin.asked and "not brought up to date" in r.output and t.window(A) is None
+        r = _stop(home)
     finally:
-        t.server.cmd("kill-server")
+        plugin.close()
+    assert r.exit_code == 0, r.output
+    assert not plugin.asked and "not brought up to date" in r.output and t.window(A) is None
 
 
 def test_restart_gives_its_records_turn_before_it_starts_again(
     home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
 ):
     """`session restart` stops as `session stop` does, records turn first, then resumes the same session."""
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
+    t = home.tmux
+    c, tr, pid, _ = _running(home, tmp_path, monkeypatch)
+    fake = tmp_path / "claude-compacting"
+    plugin = _Plugin(A, pid, tr)
     try:
-        c, tr, pid, _ = _running(home, tmp_path, monkeypatch, socket)
-        fake = tmp_path / "claude-compacting"
-        plugin = _Plugin(A, pid, tr)
-        try:
-            args = ["session", "restart", "one", "-y", "--socket", socket, "--timeout", "10", "--claude", str(fake)]
-            r = run(app, [*home.cli_args(), *args])
-        finally:
-            plugin.close()
-        assert r.exit_code == 0, r.output
-        assert [b.get("compact", True) for b in plugin.asked] == [False]
-        c.refresh()
-        assert c.trust.named("one").session == A and t.window(A) is not None
+        args = ["session", "restart", "one", "-y", "--timeout", "10", "--claude", str(fake)]
+        r = run(app, args)
     finally:
-        t.server.cmd("kill-server")
+        plugin.close()
+    assert r.exit_code == 0, r.output
+    assert [b.get("compact", True) for b in plugin.asked] == [False]
+    c.refresh()
+    assert c.trust.named("one").session == A and t.window(A) is not None

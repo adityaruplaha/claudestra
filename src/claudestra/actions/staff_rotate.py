@@ -34,10 +34,11 @@ from ..ops import trash as trash_ops
 from ..ops import trust_file
 from ..ops.common import log
 from ..runners import Launch, sentence
+from ..runners import tmux as runner
 from ..schema import CLAUDE_DEFAULTS, LaunchSettings, PendingRotation
 from ..trust import tilde
 from ..vocabulary import Kind, Outcome, Relation, Tag
-from .base import SessionAction, tmux
+from .base import SessionAction
 from .permissions import Relations, on_this_machine, require_user_if_tagged
 
 
@@ -173,9 +174,8 @@ class Rotation:
     which runs it in place of resuming the staffer, under the start's own rule and lock. Not an action of its
     own, since who may rotate was settled when the rotation was logged."""
 
-    def __init__(self, start, staffer, claude: str, socket: str | None = None):
+    def __init__(self, start, staffer):
         self.start, self.staffer = start, staffer
-        self.claude, self.socket = claude, socket
         self.new = self.pending.session or str(uuid.uuid4())  # chosen when it was logged
         self.plan: trash_ops.Plan | None = None
         self.entry = None  # the old session's trash entry, once trashed
@@ -231,8 +231,6 @@ class Rotation:
         return Launch(self.new, sf.name, sf.folder, new=True, prompt=self.prompt, settings=self.pending.launch)
 
     def describe(self) -> list[str]:
-        from ..runners import tmux as runner
-
         c, st = self.context, self.staffer
         sf = st.staff_file
         out = [f"carry out the rotation pending for {sf.name!r} ({self.pending.reason}), in place of resuming it"]
@@ -243,13 +241,11 @@ class Rotation:
         out.append(f"staff file of {sf.name!r}: {st.id}.yaml to {self.new}.yaml")
         if in_trust(c, st.id):
             out.append(f"trust.yaml: {st.id}'s scope, tags and autostart to {self.new}")
-        would = runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=True)
+        would = runner.start(c.fs, c.machine.hostname, c.tmux, self.launch, c.claude, dry=True)
         out.append(sentence(would))
         return out
 
     def run(self) -> str:
-        from ..runners import tmux as runner
-
         c, st, subject = self.context, self.staffer, self.start.subject
         old, name = st.id, st.staff_name
         reason = self.pending.reason
@@ -268,7 +264,7 @@ class Rotation:
                 self.trust_before = trust_file.change(c.trust.trust_file, self._renamer(old, self.new), c.name_of)
                 self.trust_changed = True
             log(subject, "rotate", self.new, f"{name!r}, replacing {old}")
-            result = runner.start(c.fs, c.machine.hostname, tmux(self.socket), launch, self.claude, dry=False)
+            result = runner.start(c.fs, c.machine.hostname, c.tmux, launch, c.claude, dry=False)
         except Exception:
             self.undo()
             raise
@@ -292,12 +288,10 @@ class Rotation:
     def undo(self) -> None:
         """Put the staffer back on its old session, its rotation still pending: the new one stopped and trashed,
         trust.yaml and the staff file as they were, and the old session back from the trash."""
-        from ..runners import tmux as runner
-
         c, old = self.context, self.staffer.id
         failed = []
         try:
-            runner.stop(c.fs, tmux(self.socket), self.new, self.new[:8], dry=False, force=True)
+            runner.stop(c.fs, c.tmux, self.new, self.new[:8], dry=False, force=True)
             c.refresh()
             if (r := c.model.sessions.get(self.new)) is not None:
                 trash_ops.apply(

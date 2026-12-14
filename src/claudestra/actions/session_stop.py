@@ -21,8 +21,9 @@ from ..ops import compact as compact_ops
 from ..ops import preferences as prefs
 from ..ops.common import log, refuse_if_recent
 from ..runners import sentence
+from ..runners import tmux as runner
 from ..vocabulary import Outcome, Relation
-from .base import SessionAction, Workflow, tmux
+from .base import SessionAction, Workflow
 from .permissions import Relations
 from .session_wait import Wait
 
@@ -80,13 +81,12 @@ class Stop(SessionAction):
         self,
         session,
         force: bool = False,
-        socket: str | None = None,
         compact: bool | None = None,
         timeout: float = 600.0,
         recent_minutes: float | None = None,
     ):
         super().__init__(session)
-        self.force, self.socket, self.timeout = force, socket, timeout
+        self.force, self.timeout = force, timeout
         self.recent_minutes = recent_minutes  # given, a session written this recently is left alone, as in use
         self.compact = compact  # None: as the user's `compact-when` says
         self.first: str | None = None  # what comes before the stop: "records", "compact" or "unrecorded"
@@ -111,7 +111,7 @@ class Stop(SessionAction):
             refuse_if_recent(s.record, self.recent_minutes, "it may be in use; name it to restart it anyway")
         if self.force or not s.on_staff or (pid := s.running_pid) is None:
             return
-        w = s.window(self.socket)
+        w = s.window
         if w is None or w.dead:
             return  # running outside claudestra's tmux, or exited: the stop itself says so
         if compact_ops.status(self.context.fs, s.id) != IDLE:
@@ -128,7 +128,7 @@ class Stop(SessionAction):
     def _compaction(self):
         from .session_compact import Compact  # it stops sessions itself, through this action
 
-        return Compact(self.session, "", timeout=self.timeout, socket=self.socket)
+        return Compact(self.session, timeout=self.timeout)
 
     def _records(self) -> Workflow:
         fs, sid = self.context.fs, self.session.id
@@ -158,19 +158,15 @@ class Stop(SessionAction):
             self._records().authorize()
 
     def describe(self) -> list[str]:
-        from ..runners import tmux as runner
-
         before = {
             "compact": lambda: self._compaction().describe(),
             "records": lambda: self._records().describe(),
             "unrecorded": lambda: [f"note: {self.unrecorded}"],
         }.get(self.first or "", list)()
-        stop = runner.stop(self.context.fs, tmux(self.socket), self.session.id, self.label, dry=True, force=self.force)
+        stop = runner.stop(self.context.fs, self.context.tmux, self.session.id, self.label, dry=True, force=self.force)
         return [*before, sentence(stop)]
 
     def run(self) -> str:
-        from ..runners import tmux as runner
-
         out: list[str] = []
         if self.first == "compact":
             out += [line for line in self._compaction().run() if isinstance(line, str)]
@@ -179,7 +175,7 @@ class Stop(SessionAction):
         elif self.first == "unrecorded":
             out.append(f"not recorded  {self.unrecorded}")
         result = runner.stop(
-            self.context.fs, tmux(self.socket), self.session.id, self.label, dry=False, force=self.force
+            self.context.fs, self.context.tmux, self.session.id, self.label, dry=False, force=self.force
         )
         line = sentence(result)
         if result.kind in (Outcome.STOPPED, Outcome.CLEARED):

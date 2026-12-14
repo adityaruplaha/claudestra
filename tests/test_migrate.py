@@ -11,14 +11,13 @@ from claudestra.actions.config_migrate import ConfigMigrate, needed
 from claudestra.cli import app
 from claudestra.context import Context
 from claudestra.errors import Refused
-from claudestra.model import Machine
 from claudestra.ops import migrate
 from claudestra.ops import open_items as items_ops
 from claudestra.ops import preferences as prefs
 from claudestra.portable import machine_id
 from claudestra.preferences import PREFERENCES
 
-from conftest import HERE, HUMAN, A, Home, run
+from conftest import HERE, HUMAN, A, Home, doctor, run
 
 OTHER = "othermachine"
 
@@ -125,7 +124,7 @@ def test_a_machine_keeps_its_record_and_rewrites_it_only_when_it_changes(home: H
 
 def test_any_command_leaves_this_machines_record(home: Home, as_him):
     _trust(home, other=False)
-    r = run(app, [*home.cli_args(), "preferences", "list"])
+    r = run(app, ["preferences", "list"])
     assert r.exit_code == 0, r.output
     assert migrate.read_record(home.config, HERE)["reads"] == migrate.ours("x")["reads"]
 
@@ -160,13 +159,12 @@ def test_doctor_warns_while_another_machine_has_left_no_record(home: Home):
     _trust(home)
     c = Context.current()
     c.refresh()
-    machine = Machine(HERE, machine_id(), home.home)
-    [r] = checks.run(c.fs, c.trust, machine, ["config-sync"])
+    [r] = doctor(c, ["config-sync"])
     assert r.status == checks.WARN and OTHER in r.detail and "synced" in r.detail
     migrate.keep_record(home.config, OTHER, "0.9.0")
-    [r] = checks.run(c.fs, c.trust, machine, ["config-sync"])
+    [r] = doctor(c, ["config-sync"])
     assert r.status == checks.PASS and "0.9.0" in r.detail
     _trust(home, other=False)
     c.refresh()
-    [r] = checks.run(c.fs, c.trust, machine, ["config-sync"])
+    [r] = doctor(c, ["config-sync"])
     assert r.status == checks.NA

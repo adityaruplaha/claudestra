@@ -16,16 +16,16 @@ import re
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from pathlib import Path
-
-import libtmux
+from typing import NoReturn
 
 from .. import portable
 from ..caller import filed_under, transcript_problem
 from ..claude_fs import BUSY, ClaudeFS
+from ..clock import Clock
 from ..errors import Refused
 from . import (
     TMUX_SESSION,
@@ -48,12 +48,14 @@ DESKTOP_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_B
 HOLD = "sleep 2147483647"  # a window's placeholder until its options are set
 STARTUP_WAIT = 20.0  # seconds to wait for Claude Code to write the new run's session file
 RENAME_WAIT = 10.0  # seconds to wait for a typed /rename to reach custom-title.json
+INTERRUPT_WAIT = 0.5  # seconds between the two Ctrl-Cs that end Claude Code, and after them
+STOP_WAIT = 15.0  # seconds to wait for a session to exit after them
+TERM_WAIT = 3.0  # seconds to wait for it to exit after SIGTERM
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 DIM = "\x1b[2m"
 LEAD = re.compile(r"^(?:[ \xa0]|\x1b\[(?!2m)[0-9;]*m)*")  # spaces, and any styling but dim
-
-
 OPTION = "@claudestra_session"  # the window option holding its session's ID; its name is the session's name
+WINDOW_OPTIONS = (("remain-on-exit", "on"), ("automatic-rename", "off"), ("allow-rename", "off"))
 
 
 @dataclass
@@ -63,32 +65,52 @@ class Window:
     dead: bool
     status: str
     pid: int | None
-    session: str = ""  # its session's ID, from the window option, or from the name a window had before 0.2.0
+    session: str = ""  # its session's ID, from the window option
 
 
 class Tmux:
-    def __init__(self, socket_name: str | None = None):
-        self.session = TMUX_SESSION
-        self.socket_name = socket_name
-        self.server = libtmux.Server(socket_name=socket_name)
+    """The tmux server claudestra keeps its sessions in, and everything claudestra does to it. tmux is driven by
+    its command line: what claudestra needs of it (a window respawned with its environment, one listing that
+    carries a window option and an exit status, targets matched exactly) is what that offers directly.
 
-    def run(self, *args: str, check: bool = True) -> list[str]:
-        r = self.server.cmd(*args)
-        if check and r.stderr:
-            raise Refused(f"tmux {' '.join(args[:2])}: {' '.join(r.stderr)}")
-        return r.stdout
+    `socket` names a server other than the user's default one."""
+
+    def __init__(self, socket: str | None, clock: Clock):
+        self.session = TMUX_SESSION
+        self.socket = socket
+        self.clock = clock
+
+    @property
+    def _argv(self) -> list[str]:
+        return ["tmux", *(["-L", self.socket] if self.socket else [])]
+
+    def _tmux(self, *args: str) -> subprocess.CompletedProcess[str]:
+        try:
+            return subprocess.run([*self._argv, *args], capture_output=True, text=True)
+        except FileNotFoundError:
+            raise Refused("tmux is not on PATH") from None
+
+    def _run(self, *args: str) -> list[str]:
+        """A tmux command's output, line by line; refused with what tmux said if it complained."""
+        r = self._tmux(*args)
+        if r.stderr.strip():
+            raise Refused(f"tmux {' '.join(args[:2])}: {' '.join(r.stderr.split())}")
+        return r.stdout.rstrip("\n").split("\n") if r.stdout.strip("\n") else []
+
+    # --- what is there ------------------------------------------------------------------------
 
     def exists(self) -> bool:
-        return self.server.cmd("has-session", "-t", f"={self.session}").returncode == 0
+        """Whether claudestra's tmux session exists on the server."""
+        return self._tmux("has-session", "-t", f"={self.session}").returncode == 0
 
     def windows(self) -> list[Window]:
         if not self.exists():
             return []
         fmt = "#{window_id}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_pid}\t#{" + OPTION + "}\t#{window_name}"
         out = []
-        for line in self.run("list-windows", "-t", f"={self.session}", "-F", fmt):
+        for line in self._run("list-windows", "-t", f"={self.session}", "-F", fmt):
             wid, dead, status, pid, sid, name = line.split("\t", 5)
-            out.append(Window(wid, name, dead == "1", status, int(pid) if pid.isdigit() else None, sid or name))
+            out.append(Window(wid, name, dead == "1", status, int(pid) if pid.isdigit() else None, sid))
         return out
 
     def window(self, session_id: str) -> Window | None:
@@ -97,13 +119,9 @@ class Tmux:
         Matched here exactly: tmux would read a target as a pattern."""
         return next((w for w in self.windows() if w.session == session_id), None)
 
-    def name_window(self, wid: str, name: str) -> None:
-        """Show the session's name on its window; the ID it is found by stays in its option."""
-        self.run("rename-window", "-t", wid, name)
-
     def screen(self, wid: str, lines: int) -> list[str]:
         """The window's last `lines` lines of screen and scrollback, as plain text, trailing blank lines dropped."""
-        rows = self.run("capture-pane", "-p", "-J", "-S", f"-{lines}", "-t", wid)
+        rows = self._run("capture-pane", "-p", "-J", "-S", f"-{lines}", "-t", wid)
         while rows and not rows[-1].strip():
             rows.pop()
         return rows[-lines:]
@@ -114,7 +132,7 @@ class Tmux:
         The prompt is the last line beginning with ❯, and runs to the rule drawn under it. Claude Code
         shows a suggestion there dimmed; typing replaces it, so it does not count as text.
         """
-        rows = self.run("capture-pane", "-e", "-p", "-t", wid)
+        rows = self._run("capture-pane", "-e", "-p", "-t", wid)
         plain = [ANSI.sub("", r) for r in rows]
         at = next((i for i in range(len(plain) - 1, -1, -1) if plain[i].lstrip().startswith("❯")), None)
         if at is None:
@@ -130,8 +148,77 @@ class Tmux:
 
     def claude_vars(self) -> list[str]:
         """Claude Code's variables in the server's global environment, once there is a server."""
-        lines = self.run("show-environment", "-g", check=False) if self.exists() else []
+        lines = self._tmux("show-environment", "-g").stdout.splitlines() if self.exists() else []
         return [n for line in lines if (n := line.split("=", 1)[0].lstrip("-")).startswith("CLAUDE")]
+
+    # --- what claudestra does to it -----------------------------------------------------------
+
+    def open_window(self, session_id: str, folder: Path) -> str:
+        """A window for the session, in claudestra's tmux session (made if there is none), holding a placeholder
+        until `respawn` runs something in it; its ID. It is found by the session's ID from here on, keeps what
+        it ran once that has exited, and cannot rename itself."""
+        made = ["-d", "-P", "-F", "#{window_id}", "-n", session_id, "-c", str(folder), HOLD]
+        if self.exists():
+            wid = self._run("new-window", "-t", f"={self.session}:", *made)[0]
+        else:
+            wid = self._run("new-session", "-s", self.session, *made)[0]
+        self.hold(wid, session_id)
+        return wid
+
+    def hold(self, wid: str, session_id: str) -> None:
+        """Mark the window as the session's, and set it to keep what it ran and its name."""
+        for option, value in WINDOW_OPTIONS:
+            self._run("set-option", "-w", "-t", wid, option, value)
+        self._run("set-option", "-w", "-t", wid, OPTION, session_id)
+
+    def name_window(self, wid: str, name: str) -> None:
+        """Show the session's name on its window; the ID it is found by stays in its option."""
+        self._run("rename-window", "-t", wid, name)
+
+    def respawn(self, wid: str, folder: Path, env: dict[str, str], command: str) -> None:
+        """Run `command` in the window, in `folder`, with `env` added to its environment, in place of what it holds."""
+        variables = [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
+        self._run("respawn-window", "-k", "-t", wid, "-c", str(folder), *variables, command)
+
+    def interrupt(self, wid: str) -> None:
+        """Press Ctrl-C in the window."""
+        self._run("send-keys", "-t", wid, "C-c")
+
+    def type(self, wid: str, text: str) -> None:
+        """Type `text` into the window as it is, and press Enter."""
+        self._run("send-keys", "-t", wid, "-l", text)
+        self._run("send-keys", "-t", wid, "Enter")
+
+    def kill_window(self, wid: str) -> None:
+        self._run("kill-window", "-t", wid)
+
+    def kill_server(self) -> None:
+        """End the server and everything in it."""
+        self._tmux("kill-server")
+
+    def attach(self, wid: str | None) -> NoReturn:
+        """Replace this process with a tmux client on claudestra's session, at the window if one is given."""
+        env = dict(os.environ)
+        here = os.environ.get("TMUX", "").split(",")[0]
+        same_server = bool(here) and os.path.basename(here) == (self.socket or "default")
+        if here and not same_server:
+            env.pop("TMUX", None)  # inside another tmux server: nest, which tmux allows once told
+        target = f"={self.session}"
+        argv = self._argv
+        if not wid:
+            argv += ["switch-client" if same_server else "attach-session", "-t", target]
+        else:
+            # A session of its own, grouped with claudestra's, so that going to this window moves no one else who
+            # is attached. It is destroyed once unattached, which tmux would do at once to one not yet attached,
+            # so that is set after the client is on it.
+            view = f"{self.session}-view-{os.getpid()}"
+            if same_server:
+                argv += ["new-session", "-d", "-t", target, "-s", view, ";", "select-window", "-t", f"{view}:{wid}"]
+                argv += [";", "switch-client", "-t", view, ";", "set-option", "-t", view, "destroy-unattached", "on"]
+            else:
+                argv += ["new-session", "-t", target, "-s", view, ";", "set-option", "destroy-unattached", "on"]
+                argv += [";", "select-window", "-t", f"{view}:{wid}"]
+        os.execvpe("tmux", argv, env)
 
 
 def launch_path(claude: str) -> str:
@@ -153,7 +240,7 @@ def drop_claude_env() -> None:
         del os.environ[k]
 
 
-def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bool) -> StartResult:
+def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str | None, dry: bool) -> StartResult:
     """Resume the session in a window of its own, named by its session ID. Who may is the action's to
     decide (actions/start.py); this checks only that it can be done."""
     w = t.window(launch.session)
@@ -170,6 +257,8 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bo
         raise Refused(why)
     if not launch.folder.is_dir():
         raise Refused(f"{launch.folder} does not exist")
+    if claude is None:
+        raise Refused("claude is not on PATH; give its path with --claude")
     if not Path(claude).is_file():
         raise Refused(
             f"claude is not at {claude}; if the login unit named that path, reinstall it with `claudestra install login-unit`"
@@ -187,36 +276,9 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bo
     drop_claude_env()
     if w:
         wid = w.id
-    elif t.exists():
-        wid = t.run(
-            "new-window",
-            "-d",
-            "-P",
-            "-F",
-            "#{window_id}",
-            "-t",
-            f"={t.session}:",
-            "-n",
-            launch.session,
-            "-c",
-            str(launch.folder),
-            HOLD,
-        )[0]
+        t.hold(wid, launch.session)
     else:
-        t.server.new_session(
-            session_name=t.session,
-            window_name=launch.session,
-            start_directory=str(launch.folder),
-            window_command=HOLD,
-            attach=False,
-        )
-        made = t.window(launch.session)
-        if made is None:
-            raise Refused(f"tmux made no window for {launch.name!r}")
-        wid = made.id
-    for opt, val in (("remain-on-exit", "on"), ("automatic-rename", "off"), ("allow-rename", "off")):
-        t.run("set-option", "-w", "-t", wid, opt, val)
-    t.run("set-option", "-w", "-t", wid, OPTION, launch.session)  # found by this from now on
+        wid = t.open_window(launch.session, launch.folder)
     t.name_window(wid, launch.name)
     # Asked of the server only now that it exists: one started earlier, by anyone, may hold them.
     # PATH goes on env's command line: the shell tmux runs the command in, and tmux itself, would
@@ -224,24 +286,16 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str, dry: bo
     command = shlex.join(
         ["env", *(x for n in sorted(set(t.claude_vars())) for x in ("-u", n)), f"PATH={launch_path(claude)}", *argv]
     )
-    t.run(
-        "respawn-window",
-        "-k",
-        "-t",
-        wid,
-        "-c",
-        str(launch.folder),
-        *(x for k, v in env.items() for x in ("-e", f"{k}={v}")),
-        command,
-    )
-    deadline = time.monotonic() + STARTUP_WAIT
-    while time.monotonic() < deadline:
+    t.respawn(wid, launch.folder, env, command)
+
+    def outcome() -> StartResult | None:
         if pid := portable.running_pid(fs.sessions, fs.proc, launch.session):
             return Started(launch.name, pid)
         if (now := t.window(launch.session)) and now.dead:
             return Exited(launch.name, now.status)
-        time.sleep(0.25)
-    return Unconfirmed(launch.name, STARTUP_WAIT)
+        return None
+
+    return t.clock.wait_until(outcome, STARTUP_WAIT) or Unconfirmed(launch.name, STARTUP_WAIT)
 
 
 def stop(fs: ClaudeFS, t: Tmux, sid: str, name: str, dry: bool, force: bool) -> StopResult:
@@ -252,30 +306,33 @@ def stop(fs: ClaudeFS, t: Tmux, sid: str, name: str, dry: bool, force: bool) -> 
     if w.dead:
         if dry:
             return WouldClear(name, w.status)
-        t.run("kill-window", "-t", w.id)
+        t.kill_window(w.id)
         return Cleared(name, w.status)
     pf = fs.live_pid_file(w.pid) if w.pid else None
     if pf and pf.get("status") == BUSY and not force:
         raise Refused(f"{name!r} is in the middle of a turn; wait, or pass --force")
     if dry:
         return WouldStop(name, w.pid)
+
+    def gone() -> bool:
+        now = t.window(sid)
+        return now is None or now.dead
+
     # Claude Code exits on a second Ctrl-C; the conversation is kept and can be resumed.
     for _ in range(2):
-        t.run("send-keys", "-t", w.id, "C-c")
-        time.sleep(0.5)
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline and (now := t.window(sid)) is not None and not now.dead:
-        time.sleep(0.5)
+        t.interrupt(w.id)
+        t.clock.sleep(INTERRUPT_WAIT)
+    t.clock.wait_until(gone, STOP_WAIT, poll=0.5)
     now = t.window(sid)
     if now and not now.dead and now.pid:
         with contextlib.suppress(ProcessLookupError):
             os.kill(now.pid, signal.SIGTERM)
-        time.sleep(3)
+        t.clock.wait_until(gone, TERM_WAIT, poll=0.5)
         now = t.window(sid)
     if now and not now.dead:
         raise Refused(f"{name!r} (pid {now.pid}) did not exit; its window is left as it was")
     if now:
-        t.run("kill-window", "-t", now.id)
+        t.kill_window(now.id)
     return Stopped(name)
 
 
@@ -316,20 +373,21 @@ def type_into(fs: ClaudeFS, t: Tmux, sid: str, w: Window, text: str) -> None:
     if running_window(fs, t, sid)[1] != w:
         raise Refused(f"{sid} is no longer running in window {w.id}; run it again")
     ready(fs, t, w, sid)
-    t.run("send-keys", "-t", w.id, "-l", check_text(text))
-    t.run("send-keys", "-t", w.id, "Enter")
+    t.type(w.id, check_text(text))
 
 
 def rename_in_window(fs: ClaudeFS, t: Tmux, sid: str, title: Path, w: Window, name: str) -> None:
     """Type /rename into the window and wait until custom-title.json carries the new name."""
     type_into(fs, t, sid, w, f"/rename {name}")
-    deadline = time.monotonic() + RENAME_WAIT
-    while time.monotonic() < deadline:
+
+    def taken() -> bool:
         with contextlib.suppress(OSError, ValueError):
-            if json.loads(title.read_text()).get("customTitle") == name:
-                t.name_window(w.id, name)
-                return
-        time.sleep(0.25)
+            return json.loads(title.read_text()).get("customTitle") == name
+        return False
+
+    if t.clock.wait_until(taken, RENAME_WAIT):
+        t.name_window(w.id, name)
+        return
     raise Refused(
         f"typed /rename into {w.id}, but it had not taken after {RENAME_WAIT:g}s; look with `claudestra session attach`"
     )

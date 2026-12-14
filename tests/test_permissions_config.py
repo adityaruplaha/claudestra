@@ -89,7 +89,7 @@ def test_what_cannot_be_changed_is_refused(home: Home, mode, key, who, why):
 
 def test_changing_the_rules_is_the_users_alone(home: Home):
     c, _ = _staff(home)
-    c._subject = Caller("device", A, "dev", 1)
+    home.acting(Caller("device", A, "dev", 1))
     with pytest.raises(Refused, match="permissions is for the user"):
         ChangePermissions("allow", "session stop", "device-over-managed").perform()
 
@@ -106,10 +106,10 @@ def test_the_rules_follow_the_overrides(home: Home):
         Relation.D_UNMANAGED,
         Relation.D_MANAGED,
     }
-    c._subject = Caller("folder", B, "mgr", 1, folder=w)
+    c = home.acting(Caller("folder", B, "mgr", 1, folder=w))
     with pytest.raises(Refused, match="relation to it is manager; session stop needs one of"):
         perm.require_on_session("session stop", c.subject, Session(C), rules["session stop"].effective("session stop"))
-    c._subject = Caller("device", A, "dev", 1)
+    c = home.acting(Caller("device", A, "dev", 1))
     perm.require_on_session("session stop", c.subject, Session(C), rules["session stop"].effective("session stop"))
 
 
@@ -121,7 +121,7 @@ def test_a_device_scope_takes_over_trust_changes_the_user_delegates(home: Home):
     ChangePermissions("allow", "staff scope", "device-over-unmanaged").perform()
     ChangePermissions("allow", "staff autostart", "device-over-manager").perform()
     ChangePermissions("allow", "tags", "device").perform()
-    c._subject = Caller("device", A, "dev", 1)
+    home.acting(Caller("device", A, "dev", 1))
     StaffScope(B, None).perform()
     assert Context.current().trust.scope(B) is None
     StaffScope(B, Scope.FOLDER).perform()  # B is now a specialist no manager holds: device-over-unmanaged
@@ -141,28 +141,28 @@ def test_a_device_scope_takes_over_trust_changes_the_user_delegates(home: Home):
 
 def test_purging_moved_copies_and_restoring_specialists_can_be_delegated(home: Home):
     c, w = _staff(home)
-    c._subject = Caller("device", A, "dev", 1)
+    home.acting(Caller("device", A, "dev", 1))
     with pytest.raises(Refused, match="purge moved copies is for the user"):
         Purge(trash_ops.Choice(moved=True)).authorize()
     with pytest.raises(Refused, match="trash purge is for the user"):
         Purge(trash_ops.Choice(older_than_days=1)).authorize()
-    c._subject = HUMAN
+    home.acting(HUMAN)
     ChangePermissions("allow", "purge moved copies", "device").perform()
-    c._subject = Caller("device", A, "dev", 1)
+    home.acting(Caller("device", A, "dev", 1))
     Purge(trash_ops.Choice(moved=True)).authorize()
     with pytest.raises(Refused, match="trash purge is for the user"):
         Purge(trash_ops.Choice(older_than_days=1)).authorize()  # any other purge stays the user's
 
-    c._subject = HUMAN
+    home.acting(HUMAN)
     home.transcript(D, home.folder("w/x"))
     Context.current().refresh()
     Session(D).trash(0).perform()
-    c._subject = Caller("folder", B, "mgr", 1, folder=w)
+    home.acting(Caller("folder", B, "mgr", 1, folder=w))
     with pytest.raises(Refused, match="restore is for"):
         Restore(D[:8]).perform()
-    c._subject = HUMAN
+    home.acting(HUMAN)
     ChangePermissions("allow", "restore a specialist", "manager").perform()
-    c._subject = Caller("folder", B, "mgr", 1, folder=w)
+    home.acting(Caller("folder", B, "mgr", 1, folder=w))
     assert Restore(D[:8]).perform()
 
 

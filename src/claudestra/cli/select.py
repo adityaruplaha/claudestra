@@ -39,7 +39,7 @@ def _context():
     """The process's context; completion runs before any command, so it makes its own."""
     from ..context import Context
 
-    return Context._current or Context(None, None)
+    return Context._current or Context.production()
 
 
 class _Title(list):
@@ -511,16 +511,10 @@ class Windows(Selector):
     help = "The session whose window to open, or `all` for the whole tmux session; picked at a terminal."
     columns = ("session", "name")
 
-    def __init__(self, *, socket: str | None = None, **kw):
-        super().__init__(**kw)
-        self.socket = socket
-
     def choices(self) -> list[tuple[str, Row]]:
-        from ..runners import tmux as runner
-
         c = _context()
         rows: list[tuple[str, Row]] = [("all", (listing.name("all"), listing.dim("the whole tmux session")))]
-        windows = runner.Tmux(self.socket).windows()
+        windows = c.tmux.windows()
         return rows + [
             (w.session, (listing.short_id(w.session), listing.name(c.name_of(w.session) or w.name)))
             for w in windows

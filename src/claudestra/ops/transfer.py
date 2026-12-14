@@ -10,11 +10,7 @@ laptop are §6.3.
 from __future__ import annotations
 
 import json
-import os
-import shlex
 import shutil
-import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -22,8 +18,10 @@ from pathlib import Path
 from .. import portable
 from ..caller import Caller
 from ..claude_fs import KEYED_STORES, UUID, ClaudeFS
+from ..context import Context
 from ..errors import Refused
 from ..model import SessionRecord, stores
+from ..transport import Transport
 from ..trust import MachineConf, Trust, expand, machine_problem, set_staff_folder
 from ..vocabulary import Transfer
 from . import memory as memory_ops
@@ -37,108 +35,6 @@ from .common import (
     refuse_link_conflicts,
     remove_tree,
 )
-
-PACKAGE_DIR = Path(__file__).resolve().parent.parent
-STAGING = portable.xdg("XDG_CACHE_HOME", Path.home(), ".cache") / portable.STATE / "staging"
-
-
-def helper_script() -> str:
-    """portable.py's source, then remote_helper.py's: the far side runs the same shared code."""
-    return (PACKAGE_DIR / "portable.py").read_text() + "\n\n" + (PACKAGE_DIR / "remote_helper.py").read_text()
-
-
-class Transport:
-    """The other machine: run the helper there, and copy files under its ~/.claude."""
-
-    hostname: str
-    home: Path
-
-    def helper(self, req: dict) -> dict:
-        raise NotImplementedError
-
-    def push(self, staging: Path, rels: list[str]) -> None:
-        raise NotImplementedError
-
-    def pull(self, rels: list[str], staging: Path) -> None:
-        raise NotImplementedError
-
-
-def _parse(out: str, err: str, code: int) -> dict:
-    try:
-        data = json.loads(out.strip().splitlines()[-1]) if out.strip() else None
-    except ValueError:
-        data = None
-    if code != 0 or not isinstance(data, dict) or "error" in data:
-        why = data.get("error") if isinstance(data, dict) else (err.strip() or out.strip())[:300]
-        raise Refused(f"on the other machine: {why}")
-    return data
-
-
-class SSHTransport(Transport):
-    def __init__(self, conf: MachineConf):
-        if not conf.ssh:
-            raise Refused(
-                f"trust.yaml gives {conf.hostname} no ssh address, so it accepts no connections (docs/architecture.md §8)"
-            )
-        self.hostname, self.home, self.target = conf.hostname, conf.home, conf.ssh
-
-    def helper(self, req: dict) -> dict:
-        r = subprocess.run(
-            ["ssh", self.target, "python3 - " + shlex.quote(json.dumps(req))],
-            input=helper_script(),
-            capture_output=True,
-            text=True,
-            timeout=300,
-        )
-        return _parse(r.stdout, r.stderr, r.returncode)
-
-    def _rsync(self, src: str, dst: str, rels: list[str]) -> None:
-        r = subprocess.run(
-            ["rsync", "-a", "--checksum", "--files-from=-", src, dst],
-            input="\n".join(rels) + "\n",
-            capture_output=True,
-            text=True,
-            timeout=3600,
-        )
-        if r.returncode != 0:
-            raise Refused(f"rsync failed ({r.returncode}): {r.stderr.strip()[:300]}")
-
-    def push(self, staging: Path, rels: list[str]) -> None:
-        self._rsync(f"{staging}/", f"{self.target}:.claude/", rels)
-
-    def pull(self, rels: list[str], staging: Path) -> None:
-        self._rsync(f"{self.target}:.claude/", f"{staging}/", rels)
-
-
-class LocalTransport(Transport):
-    """Another home folder on this disk standing in for the other machine (tests)."""
-
-    def __init__(self, hostname: str, home: Path):
-        self.hostname, self.home = hostname, home
-
-    def helper(self, req: dict) -> dict:
-        r = subprocess.run(
-            [sys.executable, "-", json.dumps(req)],
-            input=helper_script(),
-            capture_output=True,
-            text=True,
-            env={
-                **os.environ,
-                "CAM_REMOTE_HOME": str(self.home),
-                "XDG_STATE_HOME": str(self.home / ".local" / "state"),
-            },
-        )
-        return _parse(r.stdout, r.stderr, r.returncode)
-
-    def push(self, staging: Path, rels: list[str]) -> None:
-        for rel in rels:
-            (dst := self.home / ".claude" / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(staging / rel, dst)
-
-    def pull(self, rels: list[str], staging: Path) -> None:
-        for rel in rels:
-            (dst := staging / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(self.home / ".claude" / rel, dst)
 
 
 def relabel(rel: str, src_slugs: set[str], dest_slug: str) -> str:
@@ -292,7 +188,7 @@ def send(
     if not confirm(s.session_id):
         raise Refused("the user did not confirm sending this session off this machine")
 
-    staging = STAGING / f"{portable.stamp()}-{s.session_id}"
+    staging = Context.current().paths.staging / f"{portable.stamp()}-{s.session_id}"
     pushed = False
     try:
         for rel, dst in plan.files.items():
@@ -423,7 +319,7 @@ def fetch(
     if dry:
         return plan
 
-    staging = STAGING / f"{portable.stamp()}-{sid}"
+    staging = Context.current().paths.staging / f"{portable.stamp()}-{sid}"
     journal = Journal()
     try:
         t.pull(listing, staging / "in")
@@ -470,7 +366,7 @@ def fetch(
 
 def _send_memory(fs: ClaudeFS, t: Transport, sid: str, files: dict[str, str]) -> None:
     """After the session has arrived: push the memory files the far side lacks, and check they arrived."""
-    staging = STAGING / f"{portable.stamp()}-{sid}-memory"
+    staging = Context.current().paths.staging / f"{portable.stamp()}-{sid}-memory"
     try:
         for src, dst in files.items():
             (staging / dst).parent.mkdir(parents=True, exist_ok=True)
@@ -490,7 +386,7 @@ def _send_memory(fs: ClaudeFS, t: Transport, sid: str, files: dict[str, str]) ->
 
 def _fetch_memory(fs: ClaudeFS, t: Transport, sid: str, files: dict[str, str]) -> None:
     """After the session has arrived: pull the memory files this machine lacks, check them, and add them."""
-    staging = STAGING / f"{portable.stamp()}-{sid}-memory"
+    staging = Context.current().paths.staging / f"{portable.stamp()}-{sid}-memory"
     try:
         t.pull(list(files), staging)
         want = t.helper({"action": "sha", "files": list(files)})

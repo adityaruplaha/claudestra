@@ -20,7 +20,7 @@ from pathlib import Path
 
 from .. import portable
 from ..claude_fs import ClaudeFS
-from . import common
+from ..context import Context
 from .compact import BOUNDARY
 
 CHUNK = 1 << 24
@@ -56,7 +56,7 @@ class Metrics:
 
 
 def _cache_file() -> Path:
-    return common.STATE_DIR / "metrics.json"
+    return Context.current().paths.state / "metrics.json"
 
 
 def _load() -> dict[str, dict]:

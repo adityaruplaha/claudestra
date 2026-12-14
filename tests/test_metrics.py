@@ -78,8 +78,8 @@ def test_session_list_gives_the_metrics(home: Home, as_him):
     folder = home.folder("w")
     home.transcript(A, folder, records(folder, 1, 200_000))
     home.staff_file(A, "one", {HERE: "~/w"})
-    r = run(app, [*home.cli_args(), "--json", "session", "list"])
+    r = run(app, ["--json", "session", "list"])
     [row] = [x for x in json.loads(r.output) if x["session"] == A]
     assert row["compactions"] == 1 and row["context_tokens"] == 200_010 and row["started"].startswith("2026-12-01")
-    r = run(app, [*home.cli_args(), "session", "list"])
+    r = run(app, ["session", "list"])
     assert "200K" in r.output and "1, " in r.output

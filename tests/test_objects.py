@@ -3,30 +3,29 @@
 from __future__ import annotations
 
 import json
-import socket
 
 import pytest
 
 from claudestra.actions.audit import Audit
 from claudestra.actions.session_list import List
 from claudestra.actions.whoami import Whoami
+from claudestra.caller import Caller
 from claudestra.context import Context
 from claudestra.errors import Refused
 from claudestra.session import Session
 
-from conftest import HUMAN, A, B, C, Home
-
-HERE = socket.gethostname()  # a context reads this machine's hostname
+from conftest import HERE, HUMAN, A, B, C, Home
 
 
-def test_the_context_is_one_per_process(home: Home):
-    first = Context(home.home, home.config)
+def test_a_context_is_the_current_one_while_it_is_active(home: Home):
+    first = home.context()
     assert Context.current() is first
-    with pytest.raises(RuntimeError, match="one per process"):
-        Context(home.home, home.config)
-    with Context.use(home.home, home.config) as inner:  # a test's own, the previous put back after
+    inner = home.context()
+    with inner.active():
         assert Context.current() is inner is not first
-    assert Context.current() is first
+        with first.active():
+            assert Context.current() is first
+        assert Context.current() is inner  # the one before is put back
 
 
 def test_a_session_reads_through_the_context(home: Home):
@@ -36,7 +35,7 @@ def test_a_session_reads_through_the_context(home: Home):
     home.staff_file(B, "inner", {HERE: "~/top/sub"})
     home.staff_file(C, "far", {"elsewhere": "~/x"})
     home.trust(f"sessions:\n  {A}:\n    scope: folder\n")
-    c = Context(home.home, home.config)
+    c = home.context()
     inner, mgr, far = c.staffer("inner"), c.staffer(A[:8]), c.staffer("far")
     assert type(c.session("inner")) is Session and c.session("inner") == inner  # a session, whoever asks
     assert (
@@ -69,24 +68,24 @@ def test_restricted_under_claude_with_every_claude_in_the_chain(home: Home):
         ]
     )
     sess = home.home / ".claude" / "sessions"
-    sess.mkdir(parents=True)
+    sess.mkdir(parents=True, exist_ok=True)
     for pid, sid, name in ((30, A, "inner"), (10, B, "outer")):
         (sess / f"{pid}.json").write_text(
             json.dumps(
                 {"pid": pid, "sessionId": sid, "procStart": str(1000 + pid), "kind": "interactive", "name": name}
             )
         )
-    c = Context(home.home, home.config, proc=home.home / "proc", start_pid=40)
+    c = home.context(proc=home.home / "proc", parent=40)
     assert c.restricted
-    assert c.chain_sessions() == [A, B]
+    assert [p.session_id for p in c.chain] == [A, B]
     assert [(p.depth, p.proc.pid, p.session_name) for p in c.chain] == [(2, 30, "inner"), (4, 10, "outer")]
     assert c.chain[0].describe().startswith("depth 2: pid 30, /opt/claude-code/bin/claude, session " + A)
 
 
 def test_not_restricted_without_claude(home: Home):
     home.fake_proc([(40, 1, "bash", "/usr/bin/bash")])
-    c = Context(home.home, home.config, proc=home.home / "proc", start_pid=40)
-    assert not c.restricted and c.chain == [] and c.chain_sessions() == []
+    c = home.context(proc=home.home / "proc", parent=40)
+    assert not c.restricted and c.chain == []
 
 
 def test_reading_actions(home: Home):
@@ -108,7 +107,7 @@ def test_reading_actions(home: Home):
 def test_whoami_reports_restriction_and_reach(home: Home):
     home.fake_proc([(40, 30, "zsh", "/usr/bin/zsh"), (30, 1, "claude", "/opt/claude-code/bin/claude")])
     sess = home.home / ".claude" / "sessions"
-    sess.mkdir(parents=True)
+    sess.mkdir(parents=True, exist_ok=True)
     (sess / "30.json").write_text(
         json.dumps({"pid": 30, "sessionId": A, "procStart": "1030", "kind": "interactive", "name": "mgr"})
     )
@@ -117,7 +116,7 @@ def test_whoami_reports_restriction_and_reach(home: Home):
     home.staff_file(A, "mgr", {HERE: "~/top"})
     home.staff_file(B, "inner", {HERE: "~/top/sub"})
     home.trust(f"sessions:\n  {A}:\n    scope: folder\n")
-    Context(home.home, home.config, proc=home.home / "proc", start_pid=40)
+    home.context(proc=home.home / "proc", parent=40)
     me = Whoami().perform()
     assert me.restricted and me.subject.kind == "folder" and me.subject.session == A
     assert [p.session_id for p in me.chain] == [A]
@@ -137,7 +136,7 @@ def test_whoami_reports_restriction_and_reach(home: Home):
 def test_caller_line_names_the_staffer_and_its_reach(home: Home, scope, folders, expected):
     home.fake_proc([(40, 30, "zsh", "/usr/bin/zsh"), (30, 1, "claude", "/opt/claude-code/bin/claude")])
     sess = home.home / ".claude" / "sessions"
-    sess.mkdir(parents=True)
+    sess.mkdir(parents=True, exist_ok=True)
     (sess / "30.json").write_text(
         json.dumps({"pid": 30, "sessionId": A, "procStart": "1030", "kind": "interactive", "name": "from-pid-file"})
     )
@@ -146,12 +145,24 @@ def test_caller_line_names_the_staffer_and_its_reach(home: Home, scope, folders,
         home.staff_file(A, "mgr", folders)
     if scope in ("folder", "device"):
         home.trust(f"sessions:\n  {A}:\n    scope: {scope}\n")
-    c = Context(home.home, home.config, proc=home.home / "proc", start_pid=40)
+    c = home.context(proc=home.home / "proc", parent=40)
     assert c.restricted
     assert c.caller_line() == f"caller: session {A} {expected}"
 
 
 def test_caller_line_without_a_session_file(home: Home):
     home.fake_proc([(40, 30, "zsh", "/usr/bin/zsh"), (30, 1, "claude", "/opt/claude-code/bin/claude")])
-    c = Context(home.home, home.config, proc=home.home / "proc", start_pid=40)
+    c = home.context(proc=home.home / "proc", parent=40)
     assert c.caller_line() == "caller: a Claude process (pid 30) with no session file, so no session can be named"
+
+
+def test_the_subject_is_read_again_with_the_config(home: Home):
+    """Who the caller is depends on trust.yaml, so a scope given since the last read is the caller's at the next."""
+    home.transcript(A, home.folder("w"))
+    home.staff_file(A, "one", {HERE: "~/w"})
+    c = home.acting(Caller("unscoped", A, "one"))
+    assert c.subject.kind == "unscoped"
+    home.this_machine({A: "device"})
+    assert c.subject.kind == "unscoped"  # one command sees one caller, until it reads the files again
+    c.refresh()
+    assert c.subject.kind == "device"

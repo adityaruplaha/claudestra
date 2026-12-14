@@ -10,9 +10,10 @@ from __future__ import annotations
 from ..errors import Refused
 from ..ops import rename as rename_ops
 from ..ops.common import log, refuse_if_running
+from ..runners import tmux as runner
 from ..trust import set_staff_name
 from ..vocabulary import Relation
-from .base import FS_CHECKS, SessionAction, tmux
+from .base import FS_CHECKS, SessionAction
 from .permissions import Relations
 
 
@@ -24,16 +25,14 @@ class Rename(SessionAction):
     needs = FS_CHECKS
     reversible = True
 
-    def __init__(self, session, name: str, socket: str | None = None):
+    def __init__(self, session, name: str):
         super().__init__(session)
-        self.name, self.socket = name, socket
+        self.name = name
         self.new = self.window = None
         self.old: str | None = None  # the session's title before, and its staff file's name before
         self.old_staff_name: str | None = None
 
     def check(self) -> None:
-        from ..runners import tmux as runner
-
         c, s = self.context, self.session
         r = s.record
         if r is None:
@@ -41,7 +40,7 @@ class Rename(SessionAction):
         self.new = rename_ops.check(c.trust, r, self.name)
         self.window = None
         if r.runs:
-            self.window = runner.window_to_type_into(c.fs, tmux(self.socket), s.id)
+            self.window = runner.window_to_type_into(c.fs, c.tmux, s.id)
         else:
             refuse_if_running(c.fs, r)
 
@@ -58,15 +57,13 @@ class Rename(SessionAction):
         return [f"rename {s.id}: {s.name!r} -> {self.new!r}{how}{staff_file}"]
 
     def run(self) -> None:
-        from ..runners import tmux as runner
-
         c, s, st = self.context, self.session, self.staffer
         self.old, self.old_staff_name = s.name, st.staff_name if st else None
         if self.window is None:
             rename_ops.write(c.fs, self.subject, s.record, self.new)
             return
         title = s.transcript.parent / s.id / "custom-title.json"
-        runner.rename_in_window(c.fs, tmux(self.socket), s.id, title, self.window, self.new)
+        runner.rename_in_window(c.fs, c.tmux, s.id, title, self.window, self.new)
         if st:
             set_staff_name(st.staff_file.file, self.new)
         log(self.subject, "rename", s.id, f"{self.old!r} -> {self.new!r} (typed into {self.window.id})")

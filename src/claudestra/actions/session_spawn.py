@@ -23,10 +23,11 @@ from ..ops.common import log
 from ..ops.rename import check_name
 from ..portable import given_folder
 from ..runners import Launch, sentence
+from ..runners import tmux as runner
 from ..schema import CLAUDE_DEFAULTS, LaunchSettings
 from ..session import Session
 from ..vocabulary import Kind, Outcome, Relation
-from .base import SessionAction, tmux
+from .base import SessionAction
 from .permissions import ToFolder, relation_to_folder
 from .staff_hire import Hire
 
@@ -39,17 +40,14 @@ class Spawn(SessionAction):
     def __init__(
         self,
         folder: Path,
-        claude: str,
         prompt: str | None = None,
         name: str | None = None,
         staff: bool = False,
         description: str | None = None,
-        socket: str | None = None,
         settings: LaunchSettings = CLAUDE_DEFAULTS,
     ):
         super().__init__(Session(str(uuid.uuid4())))
         self.folder = given_folder(folder)
-        self.claude, self.socket = claude, socket
         self.prompt = (prompt or "").strip() or None
         self.settings = settings
         self.name = check_name(name) if name else None
@@ -101,22 +99,18 @@ class Spawn(SessionAction):
         )
 
     def describe(self) -> list[str]:
-        from ..runners import tmux as runner
-
         c = self.context
-        out = [sentence(runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=True))]
+        out = [sentence(runner.start(c.fs, c.machine.hostname, c.tmux, self.launch, c.claude, dry=True))]
         if self.hire:
             out += self.hire.describe()
         return out
 
     def run(self) -> str:
-        from ..runners import tmux as runner
-
         c = self.context
         if self.hire:  # first, so that the session is a staffer from its first turn
             self.hire.run()
         try:
-            result = runner.start(c.fs, c.machine.hostname, tmux(self.socket), self.launch, self.claude, dry=False)
+            result = runner.start(c.fs, c.machine.hostname, c.tmux, self.launch, c.claude, dry=False)
         except Exception:
             if self.hire:
                 self.hire.undo()

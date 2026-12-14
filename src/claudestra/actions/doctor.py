@@ -20,4 +20,5 @@ class Doctor(ReadOnlyAction):
 
     def run(self) -> list[checks.Result]:
         c = self.context
-        return checks.run(c.fs, c.trust, c.machine, self.names or None, self.deep)
+        on = checks.CheckInput(c.fs, c.trust, c.machine, c.chain, c.paths.unit, self.deep)
+        return checks.run(on, self.names or None)

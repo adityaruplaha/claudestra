@@ -1,28 +1,41 @@
-"""What every test shares: fixture homes (a fake ~/.claude and config/ in a temporary folder), a fake
-/proc, claudestra's state redirected into the temporary folder, and the stand-ins for the user and the other
-machine. Tests never read real sessions."""
+"""What every test shares: the fixture home, which is every test's world (a fake ~/.claude and config folder in a
+temporary folder, claudestra's own folders beside them, a tmux server on a socket of its own, a stand-in for the
+other machine, and whoever is calling), and the context it builds from them. Tests never read real sessions."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import shutil
 import socket
+import subprocess
+import sys
+import tempfile
+import uuid
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from typer.testing import CliRunner
 
-from claudestra import context as context_mod
-from claudestra import portable
-from claudestra import trust as trust_mod
-from claudestra.caller import SESSION_ENV, Caller
+from claudestra import checks, portable, proctree
+from claudestra.caller import SESSION_ENV, Caller, Origin
 from claudestra.claude_fs import ClaudeFS
 from claudestra.cli import ui
+from claudestra.clock import Clock
 from claudestra.context import Context
-from claudestra.model import Machine, Model, build
-from claudestra.ops import common, transfer, unit, updates
+from claudestra.errors import Refused
+from claudestra.model import Machine, Model
+from claudestra.ops import trust_file, unit, updates
+from claudestra.paths import Paths
 from claudestra.portable import slug
-from claudestra.trust import VERSION, MachineConf, Trust, load
+from claudestra.runners import tmux as runner
+from claudestra.runners.tmux import Tmux
+from claudestra.transport import Transport, helper_reply, helper_script
+from claudestra.trust import VERSION, MachineConf, Trust
+from claudestra.trust import load as load_trust
 from claudestra.vocabulary import Kind
 
 A = "aaaaaaaa-1111-4111-8111-111111111111"
@@ -32,10 +45,59 @@ D = "dddddddd-4444-4444-8444-444444444444"
 HOST = "testhost"
 HERE = socket.gethostname()  # what a context reads as this machine
 HUMAN = Caller(Kind.HUMAN)
+LOGIN = Caller(Kind.LOGIN)
+PROC = Path("/proc")
+
+
+class LocalTransport(Transport):
+    """Another home folder on this disk standing in for the other machine: the helper runs here, as that home's
+    user, and files are copied between the two folders."""
+
+    def __init__(self, hostname: str, home: Path):
+        self.hostname, self.home = hostname, home
+
+    def helper(self, req: dict) -> dict:
+        r = subprocess.run(
+            [sys.executable, "-", json.dumps(req)],
+            input=helper_script(),
+            capture_output=True,
+            text=True,
+            env={**os.environ, "HOME": str(self.home), "XDG_STATE_HOME": str(self.home / ".local" / "state")},
+        )
+        return helper_reply(r.stdout, r.stderr, r.returncode)
+
+    def push(self, staging: Path, rels: list[str]) -> None:
+        for rel in rels:
+            (dst := self.home / ".claude" / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(staging / rel, dst)
+
+    def pull(self, rels: list[str], staging: Path) -> None:
+        for rel in rels:
+            (dst := staging / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.home / ".claude" / rel, dst)
+
+
+def no_other_machine(conf: MachineConf) -> Transport:
+    raise Refused(f"this test gave its home no way to reach {conf.hostname}")
+
+
+class Brisk(Clock):
+    """The machine's clock, with every wait asking its question at least twenty times a second, so that a test
+    goes on as soon as the stand-in it waits for has done its part."""
+
+    def wait_until[T](self, condition: Callable[[], T], seconds: float, poll: float = 0.25) -> T | None:
+        return super().wait_until(condition, seconds, min(poll, 0.05))
 
 
 class Home:
+    """A test's world, and the builder of the context that acts in it. What a test sets here (`caller`,
+    `transport`, `claude`, `clock`, `overridden`) is what the next context is made with; `context()` makes one
+    and makes it the current one, as one command's process would have it."""
+
+    current: ClassVar[Home]  # the running test's
+
     def __init__(self, root: Path):
+        self.root = root
         self.home = root / "home"
         self.config = root / "config"
         (self.home / ".claude" / "projects").mkdir(parents=True)
@@ -43,6 +105,28 @@ class Home:
         self.settings = self.home / ".claude" / "settings.json"
         # claudestra requires it (docs/architecture.md §7.1)
         self.settings.write_text('{"remoteControlAtStartup": true}\n')
+        self.paths = Paths(
+            config=self.config,
+            state=root / "state",
+            staging=root / "staging",
+            cache=root / "cache",
+            unit=root / "systemd" / "user" / portable.UNIT,
+        )
+        self.clock: Clock = Brisk()
+        self.tmux = Tmux(f"clost-test-{uuid.uuid4().hex[:8]}", self.clock)  # never the user's own server
+        self.claude: str | None = None  # the claude a start runs, as PATH would give it: a test's stand-in
+        self.transport = no_other_machine
+        self.caller: Caller = HUMAN  # who calls: the user at a terminal, until a test says otherwise
+        # A test of a process chain of its own making gives the /proc that holds it and names the process in it
+        # that claudestra would be the child of; the chain is then read as claudestra reads its own.
+        self.proc = PROC  # the real one, where the stand-ins for claude run
+        self.parent: int | None = None
+        self.overridden = False
+        self._active = contextlib.ExitStack()
+
+    def close(self) -> None:
+        self._active.close()
+        self.tmux.kill_server()
 
     @property
     def projects(self) -> Path:
@@ -90,6 +174,26 @@ class Home:
         """trust.yaml as given, in the current layout unless the text names its version."""
         (self.config / "trust.yaml").write_text(text if text.startswith("version:") else f"version: {VERSION}\n{text}")
 
+    def this_machine(self, scopes: dict[str, str] | None = None) -> None:
+        """trust.yaml describing this machine, and the sessions given a scope."""
+        sessions = "".join(f"  {sid}:\n    scope: {sc}\n" for sid, sc in (scopes or {}).items())
+        self.trust(
+            f"machines:\n  {HERE}:\n    home: {self.home}\n    machine_id: {portable.machine_id()}\n"
+            + (f"sessions:\n{sessions}" if sessions else "")
+        )
+
+    def keys(self, window: str, *keys: str) -> None:
+        """Press keys in a window of the test's tmux server, as someone at it would."""
+        subprocess.run(["tmux", "-L", self.tmux.socket, "send-keys", "-t", window, *keys], check=True)
+
+    def manager(self, sid: str, name: str, folder: Path) -> Caller:
+        """A manager as it calls: its staff file in `folder`, where its session is filed (with a transcript
+        of the test's, or a plain one); `acting` gives it its scope."""
+        if not list(self.projects.glob(f"*/{sid}.jsonl")):
+            self.transcript(sid, folder)
+        self.staff_file(sid, name, {HERE: str(folder)})
+        return Caller(Kind.FOLDER, sid, name, folder=folder)
+
     def fake_proc(self, chain: list[tuple[int, int, str, str]]) -> Path:
         """A /proc holding (pid, ppid, comm, exe) for each process, from the caller upwards."""
         root = self.home / "proc"
@@ -101,22 +205,99 @@ class Home:
             (d / "exe").symlink_to(exe)
         return root
 
-    def setup(self) -> tuple[ClaudeFS, Trust, Model]:
-        fs = ClaudeFS(self.home, proc=self.home / "proc")
-        t = load(HOST, self.home, self.config)
-        return fs, t, build(fs, t, Machine(HOST, None, self.home))
+    # --- who is calling -----------------------------------------------------------------------
 
-    def acting(self, subject: Caller, scopes: dict[str, str] | None = None, **hooks) -> Context:
-        """A context acting as `subject` on this machine, as trust.yaml describes it with `scopes`."""
-        sessions = "".join(f"  {sid}:\n    scope: {sc}\n" for sid, sc in (scopes or {}).items())
-        self.trust(
-            f"machines:\n  {HERE}:\n    home: {self.home}\n    machine_id: {portable.machine_id()}\n"
-            + (f"sessions:\n{sessions}" if sessions else "")
+    def origin(self, fs: ClaudeFS) -> Origin:
+        """Where a call by `self.caller` comes from. The user is at a terminal with no Claude process above; the
+        login unit is its own invocation. A session is a Claude process that Claude Code registered: this very
+        test process stands in for it, with a session file naming the session, as one mid-turn has. Who that
+        makes the caller (its scope, its folder) is then claudestra's to work out from the fixture's config."""
+        mine = self.home / ".claude" / "sessions" / f"{os.getpid()}.json"
+        mine.unlink(missing_ok=True)
+        who = self.caller
+        if who.kind == Kind.HUMAN:
+            return Origin(terminal=True)
+        if who.kind == Kind.LOGIN:
+            return Origin(login_unit=True)
+        ppid, start = portable.proc_stat(PROC, os.getpid())
+        record = {
+            "pid": os.getpid(),
+            "sessionId": who.session,
+            "cwd": str(who.folder or self.home),
+            "procStart": start,
+            "kind": "interactive",
+            "status": "busy",
+            "name": who.name,
+        }
+        mine.parent.mkdir(exist_ok=True)
+        mine.write_text(json.dumps(record))
+        me = proctree.read_proc(fs, os.getpid())
+        return Origin([me], proctree.claudes(fs, [me]))
+
+    # --- the context --------------------------------------------------------------------------
+
+    def context(
+        self, *, machine: Machine | None = None, proc: Path | None = None, parent: int | None = None
+    ) -> Context:
+        """A context on this world as it is now, made the current one; `proc` and `parent` are this call's, in
+        place of the home's."""
+        fs = ClaudeFS(self.home, proc=proc or self.proc)
+        parent = parent or self.parent
+        c = Context(
+            fs=fs,
+            machine=machine or Machine.here(self.home),
+            paths=self.paths,
+            origin=self.origin(fs) if parent is None else Origin.read(fs, parent),
+            tmux=self.tmux,
+            transport=self.transport,
+            clock=self.clock,
+            claude=self.claude,
+            overridden=self.overridden,
         )
-        return Context.for_test(self.home, self.config, subject, **hooks)
+        self._active.close()
+        self._active.enter_context(c.active())
+        return c
 
-    def cli_args(self) -> list[str]:
-        return ["--home", str(self.home), "--config", str(self.config)]
+    def acting(self, caller: Caller, scopes: dict[str, str] | None = None) -> Context:
+        """A context called by `caller`. This machine is described in trust.yaml, with `scopes`, when scopes are
+        given or the test has written no trust.yaml of its own, and a calling session has the scope its kind
+        says, a device scope with a staff file in the home folder if the test wrote it none. The rest of what
+        makes a session that caller (a manager's staff file and transcript, in its folder) is the test's to lay
+        out, and claudestra must find the caller the test named."""
+        file = self.config / "trust.yaml"
+        if scopes is not None or not file.exists():
+            self.this_machine(scopes)
+        if caller.kind == Kind.DEVICE and not (self.config / "staff.d" / f"{caller.session}.yaml").exists():
+            self.staff_file(caller.session, caller.name or "device", {HERE: str(self.home)})  # a scope is a staffer's
+        if caller.kind in (Kind.DEVICE, Kind.FOLDER):
+
+            def scoped(raw: dict) -> None:
+                raw.setdefault("sessions", {}).setdefault(caller.session, {})["scope"] = str(caller.kind)
+
+            if load_trust(HERE, self.home, self.config).scope(caller.session) != caller.kind:
+                trust_file.change(file, scoped, lambda sid: None)
+        self.caller = caller
+        c = self.context()
+        if caller.session:
+            found = c.subject
+            assert (found.kind, found.session, found.folder) == (caller.kind, caller.session, caller.folder), (
+                found.note or found.describe()
+            )
+        return c
+
+    def files(self, machine_id: str | None = None, parent: int | None = None) -> Context:
+        """For a test of the files alone: a context on a machine named HOST, reading the fixture /proc, where only
+        what the test put there runs."""
+        return self.context(machine=Machine(HOST, machine_id, self.home), proc=self.home / "proc", parent=parent)
+
+    def setup(self) -> tuple[ClaudeFS, Trust, Model]:
+        c = self.files()
+        return c.fs, c.trust, c.model
+
+
+def doctor(c: Context, names: list[str] | None = None, deep: bool = False) -> list[checks.Result]:
+    """The named doctor checks, or every one, on what the context holds."""
+    return checks.run(checks.CheckInput(c.fs, c.trust, c.machine, c.chain, c.paths.unit, deep), names)
 
 
 def aged(p: Path, seconds: int = 3600) -> Path:
@@ -128,45 +309,67 @@ def aged(p: Path, seconds: int = 3600) -> Path:
 
 def far_side(
     tmp_path: Path, ssh: str | None = "stand-in", machine_id: str | None = None
-) -> tuple[transfer.LocalTransport, dict[str, MachineConf], Path]:
+) -> tuple[LocalTransport, dict[str, MachineConf], Path]:
     """A second home standing in for the other machine. The helper reports this machine's real hostname
     and derived ID, so the stand-in takes them, unless `machine_id` says otherwise."""
     far_home = tmp_path / "far"
     (far_home / ".claude" / "projects").mkdir(parents=True)
     name = socket.gethostname()
     conf = MachineConf(name, Path("/"), ssh, machine_id or portable.machine_id(), [])
-    return transfer.LocalTransport(name, far_home), {name.lower(): conf}, far_home
+    return LocalTransport(name, far_home), {name.lower(): conf}, far_home
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path: Path) -> Iterator[Home]:
+    """Every test's world. No test has a context but the ones it builds, so none reaches the user's files."""
+    h = Home(tmp_path)
+    Home.current = h
+    yield h
+    h.close()
 
 
 @pytest.fixture
-def home(tmp_path: Path) -> Home:
-    return Home(tmp_path)
-
-
-@pytest.fixture(autouse=True)
-def isolated_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """claudestra's log, lock, backups and staging go into the temporary folder, never ~/.local or ~/.cache."""
-    monkeypatch.setattr(common, "STATE_DIR", tmp_path / "state")
-    monkeypatch.setattr(transfer, "STAGING", tmp_path / "staging")
-
-
-@pytest.fixture(autouse=True)
-def no_real_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """No test reads the user's ~/.config/claudestra: a load given no config folder, and no $CLAUDESTRA_CONFIG,
-    reads an empty one in the temporary folder."""
-    monkeypatch.setattr(
-        trust_mod, "config_dir", lambda: Path(os.environ.get(trust_mod.CONFIG_ENV) or tmp_path / "no-config")
+def server(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    """A stand-in for claude, which the home's sessions start: it records its arguments and its environment in
+    the test's folder, then waits, and exits on Ctrl-C as Claude Code does. It registers no session file, so a
+    start waits as long as it ever does, which is cut short here."""
+    fake = tmp_path / "claude"
+    fake.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > {tmp_path}/argv\nenv > {tmp_path}/env\n'
+        'trap "exit 0" INT\nwhile :; do sleep 1; done\n'
     )
+    fake.chmod(0o755)
+    monkeypatch.setattr(runner, "STARTUP_WAIT", 1.0)
+    home.claude = str(fake)
+    return tmp_path, str(fake)
+
+
+def argv(tmp: Path) -> list[str]:
+    """What the stand-in was started with, once it has said."""
+    Home.current.clock.wait_until((tmp / "env").exists, 5)
+    return (tmp / "argv").read_text().splitlines()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def no_real_tmux() -> Iterator[None]:
+    """tmux itself keeps every test off the user's server: its sockets go in a folder made for this run, and the
+    server the tests may be running inside is forgotten, so even a command given no socket finds no session of
+    the user's. On 2026-10-17, 630 dead sockets had piled up in /tmp/tmux-<uid>; the folder goes with the run."""
+    with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory(prefix="clost-") as folder:
+        patch.setenv("TMUX_TMPDIR", folder)
+        patch.delenv("TMUX", raising=False)
+        yield
+        for sock in Path(folder).glob("tmux-*/*"):
+            subprocess.run(["tmux", "-S", str(sock), "kill-server"], capture_output=True)
 
 
 @pytest.fixture(autouse=True)
 def no_real_xdg(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The XDG folders and ZDOTDIR are the fixture home's defaults, whatever the user's environment sets, so
-    shell completion and the far side's log never reach the user's own."""
+    shell completion never reaches the user's own."""
     home = tmp_path / "home"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
-    monkeypatch.setenv("XDG_STATE_HOME", str(home / ".local" / "state"))
     monkeypatch.delenv("ZDOTDIR", raising=False)
 
 
@@ -178,21 +381,13 @@ def outside_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-@pytest.fixture(autouse=True)
-def no_context_left():
-    """Each test starts with no claudestra context, and leaves none behind."""
-    Context.reset()
-    yield
-    Context.reset()
-
-
 # --- the command line, as the CLI tests drive it -------------------------------------------------
 
 
-def run(*args, **kwargs):
-    """One command, as one process would run it: with a context of its own."""
-    Context.reset()
-    return CliRunner().invoke(*args, **kwargs)
+def run(app, args, **kwargs):
+    """One command, as one process would run it: with a context of its own, made from the test's world as it is
+    when the command runs."""
+    return CliRunner().invoke(app, args, obj=Home.current.context(), **kwargs)
 
 
 class Answer:
@@ -209,20 +404,17 @@ def at_terminal(monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.fixture
-def as_him(home: Home, monkeypatch: pytest.MonkeyPatch):
-    """This machine described in the fixture's trust.yaml, and the caller taken to be the user."""
-    home.trust(f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable.machine_id()}\n")
-    monkeypatch.setattr(context_mod, "identify", lambda *a, **k: Caller(Kind.HUMAN))
-    # The tests may themselves run under Claude; the user at a terminal has no Claude in the chain.
-    monkeypatch.setattr(context_mod, "claude_chain", lambda *a, **k: [])
+def as_him(home: Home) -> None:
+    """This machine described in the fixture's trust.yaml, and the caller the user at a terminal."""
+    home.this_machine()
+    home.caller = HUMAN
 
 
 @pytest.fixture(autouse=True)
 def no_update_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """No test asks a real repository for its tags, and none reads the user's cache."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    """No test asks a real repository for its tags."""
     monkeypatch.setattr(updates, "latest", lambda timeout=5: None)
-    monkeypatch.setattr(updates, "refresh_later", lambda home: None)
+    monkeypatch.setattr(updates, "refresh_later", lambda cache_dir: None)
 
 
 @pytest.fixture(autouse=True)
@@ -249,32 +441,9 @@ class _NoSystemctl:
 
 @pytest.fixture(autouse=True)
 def no_real_login_unit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """No test reads, writes or removes the user's real login unit, or runs systemctl: on 2026-10-17 the
-    uninstall test, with the unit found through Path.home(), deleted the real one on every run."""
-    monkeypatch.setattr(unit, "unit_path", lambda: tmp_path / "systemd" / "user" / unit.UNIT)
+    """No test runs systemctl; the unit's file is the fixture home's (`Home.paths`)."""
     # Nor does the unit depend on a claude being on this machine's PATH, which a CI runner lacks.
     monkeypatch.setattr(unit, "claude_path", lambda: "/usr/bin/claude")
     fake = _NoSystemctl()
     monkeypatch.setattr(unit, "subprocess", fake)
     return fake
-
-
-@pytest.fixture(autouse=True, scope="session")
-def no_stale_test_sockets():
-    """Every tmux server a test started on a socket of its own (camtest-*) is killed and its socket removed when
-    the run ends, however the test ended: on 2026-10-17, 630 dead sockets had piled up in /tmp/tmux-<uid>."""
-    import subprocess
-    import time
-
-    started = time.time()
-    yield
-    folder = Path(os.environ.get("TMUX_TMPDIR") or "/tmp") / f"tmux-{os.getuid()}"
-    for sock in folder.glob("camtest-*") if folder.is_dir() else []:
-        try:
-            if sock.stat().st_mtime < started - 1:
-                continue  # not this run's
-        except OSError:
-            continue
-        subprocess.run(["tmux", "-L", sock.name, "kill-server"], capture_output=True)
-        if sock.exists():
-            sock.unlink()

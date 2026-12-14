@@ -18,7 +18,6 @@ classifiers = [
     "Topic :: Software Development",
 ]
 dependencies = [
-    "libtmux>=0.62,<0.63",
     "packaging>=24",
     "pydantic>=2.11,<3",
     "pyyaml>=6,<7",

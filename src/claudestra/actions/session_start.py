@@ -14,8 +14,9 @@ from __future__ import annotations
 from ..context import Context
 from ..ops.common import log
 from ..runners import Launch, sentence
+from ..runners import tmux as runner
 from ..vocabulary import Outcome, Relation
-from .base import SessionAction, tmux
+from .base import SessionAction
 from .permissions import Relations
 from .staff_rotate import Rotation
 
@@ -33,9 +34,8 @@ class Start(SessionAction):
     )
     needs = ["pid-files", "proc-start", "slug-rule", "remote-control"]
 
-    def __init__(self, session, claude: str, socket: str | None = None):
+    def __init__(self, session):
         super().__init__(session)
-        self.claude, self.socket = claude, socket
         self.rotation: Rotation | None = None  # the rotation it carries out, for a staffer with one pending
 
     def check(self) -> None:
@@ -44,25 +44,21 @@ class Start(SessionAction):
         if st is None or st.staff_file.pending_rotation is None:
             self.rotation = None
             return
-        self.rotation = self.rotation or Rotation(self, st, self.claude, self.socket)
+        self.rotation = self.rotation or Rotation(self, st)
         self.rotation.check()
 
     def describe(self) -> list[str]:
-        from ..runners import tmux as runner
-
         c = self.context
         if self.rotation is not None:
             return self.rotation.describe()
-        would = runner.start(c.fs, c.machine.hostname, tmux(self.socket), launch(self.session), self.claude, dry=True)
+        would = runner.start(c.fs, c.machine.hostname, c.tmux, launch(self.session), c.claude, dry=True)
         return [sentence(would)]
 
     def run(self) -> str:
-        from ..runners import tmux as runner
-
         if self.rotation is not None:
             return self.rotation.run()
         c = self.context
-        result = runner.start(c.fs, c.machine.hostname, tmux(self.socket), launch(self.session), self.claude, dry=False)
+        result = runner.start(c.fs, c.machine.hostname, c.tmux, launch(self.session), c.claude, dry=False)
         line = sentence(result)
         if result.kind in (Outcome.STARTED, Outcome.UNCONFIRMED, Outcome.EXITED):
             log(self.subject, "start", self.session.id, line, result.kind)

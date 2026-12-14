@@ -17,8 +17,8 @@ from pathlib import Path
 
 from .. import portable
 from ..claude_fs import ClaudeFS
+from ..context import Context
 from ..versions import version_key
-from . import common
 
 STARTING = "starting"  # claudestra's word for a run whose pid file gives no status yet
 BOUNDARY = b'"compact_boundary"'  # what a transcript records once it is compacted
@@ -26,7 +26,7 @@ BOUNDARY = b'"compact_boundary"'  # what a transcript records once it is compact
 
 def requests() -> Path:
     """The folder of the files through which claudestra and its plugin talk about compacting."""
-    return common.STATE_DIR / "compact"
+    return Context.current().paths.state / "compact"
 
 
 def status(fs: ClaudeFS, sid: str) -> str | None:
@@ -69,11 +69,11 @@ def records_alone(sid: str, pid: int) -> bool:
 ANSWER_DAYS = 1  # how long an answer is kept once given
 
 
-def prune(proc: Path = Path("/proc")) -> list[Path]:
+def prune() -> list[Path]:
     """Remove what no one will read again: a plugin's marker once its process is gone, and an answer a day
     after it was given. The plugin cannot remove files, so claudestra does, whenever it asks. Returns what
     went."""
-    folder, gone = requests(), []
+    folder, gone, proc = requests(), [], Context.current().fs.proc
     if not folder.is_dir():
         return gone
     now = time.time()

@@ -53,10 +53,10 @@ def test_a_sessions_tags_are_its_own_and_its_folders(home: Home):
 def test_no_trash_leaves_trashing_to_the_user(home: Home):
     c, _ = _setup(home)
     Tags(home.folder("w/lab"), add=["no-trash"]).perform()
-    c._subject = Caller("device", A, "dev", 1)
+    home.acting(Caller("device", A, "dev", 1))
     with pytest.raises(Refused, match="trashing of a session tagged no-trash is for the user"):
         Session(C).trash(0).perform()
-    c._subject = HUMAN
+    home.acting(HUMAN)
     assert Session(C).trash(0).perform()  # the user may; a tagged folder is no longer refused outright
 
 
@@ -65,11 +65,11 @@ def test_rotating_in_a_tagged_folder_needs_no_trash_to_be_absent(home: Home):
     home.staff_file(C, "spec", {HERE: "~/w/lab"})
     Context.current().refresh()
     Tags(home.folder("w"), add=["folder-bound"]).perform()
-    c._subject = Caller("folder", B, "mgr", 1, folder=w)
+    home.acting(Caller("folder", B, "mgr", 1, folder=w))
     Context.current().staffer(C).rotate("brief", "r").authorize()  # folder-bound alone: fine
-    c._subject = HUMAN
+    home.acting(HUMAN)
     Tags(home.folder("w"), add=["no-trash"]).perform()
-    c._subject = Caller("folder", B, "mgr", 1, folder=w)
+    home.acting(Caller("folder", B, "mgr", 1, folder=w))
     with pytest.raises(Refused, match="tagged no-trash is for the user"):
         Context.current().staffer(C).rotate("brief", "r").authorize()
 
@@ -102,12 +102,12 @@ def test_a_conversation_is_read_by_those_above_it_and_its_peers(home: Home):
         "a peer specialist": Caller("unscoped", D, "d", 1),
     }
     for who in readers.values():
-        c._subject = who
+        home.acting(who)
         Session(C).summary().perform()
-    c._subject = Caller("folder", e, "mgr2", 1, folder=v)  # managers are each other's peers
+    home.acting(Caller("folder", e, "mgr2", 1, folder=v))  # managers are each other's peers
     Session(B).summary().perform()
     for who in (Caller("unscoped", C, "c", 1), Caller("unscoped", f, "f", 1)):  # below it; under another manager
-        c._subject = who
+        home.acting(who)
         with pytest.raises(Refused, match="whoever is above it in the chain of command, and its peers"):
             Session(B if who.session == C else C).summary().perform()
 
@@ -178,5 +178,5 @@ def test_migrate_rewrites_the_staff_files_claudestra_did_not_write(home: Home):
 
 def test_a_newer_trust_yaml_is_refused(home: Home):
     home.trust("version: 99\n")
-    t = Context(home.home, home.config).trust
+    t = home.context().trust
     assert any("version 99" in e and "update claudestra" in e for e in t.errors)

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import layouts, schema
 from .claude_fs import UUID
 from .errors import Refused
-from .portable import atomic_write_text, slug, xdg
+from .portable import atomic_write_text, slug
 from .vocabulary import Scope, Tag
 
 # trust.yaml's layout version (layouts.py). An older one is read through its steps, and `claudestra config migrate`
@@ -31,14 +31,6 @@ DISMISSED = "staff-dismissed.d"  # a dismissed staffer's staff file, as it was; 
 STAFF_HEADER = (
     "# Written by `claudestra staff hire`; claudestra changes it, as rename, move, fix-name and describe do.\n"
 )
-CONFIG_ENV = "CLAUDESTRA_CONFIG"  # overrides where the config is; honoured for the user only, as --config is
-
-
-def config_dir() -> Path:
-    """Where trust.yaml and staff.d/ are: $CLAUDESTRA_CONFIG, or $XDG_CONFIG_HOME/claudestra."""
-    if p := os.environ.get(CONFIG_ENV):
-        return Path(p)
-    return xdg("XDG_CONFIG_HOME", Path.home(), ".config") / "claudestra"
 
 
 def expand(p: str, home: Path) -> Path:
@@ -330,8 +322,7 @@ def _load_yaml(path: Path, label: str, errors: list[str]) -> dict:
     return data
 
 
-def load(host: str, home: Path, config: Path | None = None) -> Trust:
-    config = config or config_dir()
+def load(host: str, home: Path, config: Path) -> Trust:
     errors: list[str] = []
     warnings: list[str] = []
     trust_file = config / "trust.yaml"

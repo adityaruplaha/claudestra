@@ -7,7 +7,6 @@ import json
 import os
 import shutil
 import time
-import uuid
 from pathlib import Path
 
 import pytest
@@ -71,35 +70,28 @@ def test_restart_outdated_restarts_only_staffers_on_an_older_claude_and_leaves_a
         if sid != C:  # C was written just now, so may be in use
             os.utime(tr, (stale, stale))
     monkeypatch.setattr(runner, "STARTUP_WAIT", 1.0)
-    socket = f"camtest-{uuid.uuid4().hex[:8]}"
-    t = runner.Tmux(socket)
-    try:
-        for name, exe in (("old", old), ("current", new), ("busy", old)):
-            r = run(app, [*home.cli_args(), "session", "start", name, "-y", "--socket", socket, "--claude", str(exe)])
-            assert r.exit_code == 0, r.output
+    for name, exe in (("old", old), ("current", new), ("busy", old)):
+        r = run(app, ["session", "start", name, "-y", "--claude", str(exe)])
+        assert r.exit_code == 0, r.output
 
-        monkeypatch.setattr(claude_version, "current", lambda exe=None: "2.1.100")
-        r = run(app, [*home.cli_args(), "session", "list", "--json"])
-        marked = {s["staffer"]: (s["claude_versions"], s["outdated"]) for s in json.loads(r.output) if s.get("staffer")}
-        assert marked == {"old": (["2.1.99"], True), "current": (["2.1.100"], False), "busy": (["2.1.99"], True)}
-        r = run(app, [*home.cli_args(), "session", "show", "old", "--json"])
-        assert json.loads(r.output)["outdated"] is True
+    monkeypatch.setattr(claude_version, "current", lambda exe=None: "2.1.100")
+    r = run(app, ["session", "list", "--json"])
+    marked = {s["staffer"]: (s["claude_versions"], s["outdated"]) for s in json.loads(r.output) if s.get("staffer")}
+    assert marked == {"old": (["2.1.99"], True), "current": (["2.1.100"], False), "busy": (["2.1.99"], True)}
+    r = run(app, ["session", "show", "old", "--json"])
+    assert json.loads(r.output)["outdated"] is True
 
-        args = ["session", "restart", "--outdated", "-y", "--json", "--socket", socket, "--claude", str(new)]
-        r = run(app, [*home.cli_args(), *args])
-        changes = {ch["target"]: ch for ch in json.loads(r.output)["changes"]}
-        assert set(changes) == {"old", "busy"} and r.exit_code == 1  # the refusal is reported
-        assert changes["old"]["done"] and not changes["old"]["refused"]
-        assert "min ago; it may be in use" in changes["busy"]["refused"]
-        r = run(app, [*home.cli_args(), "session", "list", "--json"])
-        versions = {s["staffer"]: s["claude_versions"] for s in json.loads(r.output) if s.get("staffer")}
-        assert versions == {"old": ["2.1.100"], "current": ["2.1.100"], "busy": ["2.1.99"]}
+    args = ["session", "restart", "--outdated", "-y", "--json", "--claude", str(new)]
+    r = run(app, args)
+    changes = {ch["target"]: ch for ch in json.loads(r.output)["changes"]}
+    assert set(changes) == {"old", "busy"} and r.exit_code == 1  # the refusal is reported
+    assert changes["old"]["done"] and not changes["old"]["refused"]
+    assert "min ago; it may be in use" in changes["busy"]["refused"]
+    r = run(app, ["session", "list", "--json"])
+    versions = {s["staffer"]: s["claude_versions"] for s in json.loads(r.output) if s.get("staffer")}
+    assert versions == {"old": ["2.1.100"], "current": ["2.1.100"], "busy": ["2.1.99"]}
 
-        r = run(app, [*home.cli_args(), *args, "--recent-minutes", "0"])
-        assert r.exit_code == 0 and [ch["target"] for ch in json.loads(r.output)["changes"]] == ["busy"]
-        r = run(
-            app, [*home.cli_args(), "session", "restart", "--outdated", "-y", "--socket", socket, "--claude", str(new)]
-        )
-        assert r.exit_code == 0 and "no running staffer is on a Claude Code older than 2.1.100" in r.output
-    finally:
-        t.server.cmd("kill-server")
+    r = run(app, [*args, "--recent-minutes", "0"])
+    assert r.exit_code == 0 and [ch["target"] for ch in json.loads(r.output)["changes"]] == ["busy"]
+    r = run(app, ["session", "restart", "--outdated", "-y", "--claude", str(new)])
+    assert r.exit_code == 0 and "no running staffer is on a Claude Code older than 2.1.100" in r.output
