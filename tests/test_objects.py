@@ -14,7 +14,7 @@ from claudestra.actions.whoami import Whoami
 from claudestra.caller import Caller
 from claudestra.context import Context
 from claudestra.errors import Refused
-from claudestra.session import Session
+from claudestra.session import Session, Staffer
 
 from conftest import HERE, HUMAN, A, B, C, Home
 
@@ -38,16 +38,19 @@ def test_a_session_reads_through_the_context(home: Home):
     home.staff_file(C, "far", {"elsewhere": "~/x"})
     home.trust(f"sessions:\n  {A}:\n    scope: folder\n")
     c = home.context()
-    inner, mgr, far = c.staffer("inner"), c.staffer(A[:8]), c.staffer("far")
-    assert type(c.session("inner")) is Session and c.session("inner") == inner  # a session, whoever asks
+    inner, mgr, far = Staffer.find("inner"), Staffer.find(A[:8]), Staffer.find("far")
+    assert type(Session.find("inner")) is Session and Session.find("inner") == inner  # a session, whoever asks
     assert (
-        inner == c.session(B[:8]) and inner.here and inner.state == "stopped" and inner.folder == home.folder("top/sub")
+        inner == Session.find(B[:8])
+        and inner.here
+        and inner.state == "stopped"
+        and inner.folder == home.folder("top/sub")
     )
     assert inner.managers == [mgr] and inner.managed_by == "mgr" and mgr.scope == "folder"
     assert not far.here and far.staff_name == "far" and far.state == "not on this machine"
-    assert c.session("far").on_staff and sorted(x.id for x in c.staff()) == [A, B, C]
+    assert Session.find("far").on_staff and sorted(sf.session for sf in c.trust.staff) == [A, B, C]
     with pytest.raises(Refused, match="no session matches"):
-        c.session("nothing-like-it")
+        Session.find("nothing-like-it")
     assert inner.running_pid is None and far.stores is None
     assert {label.split("/")[-1] for label, _ in inner.stores.items} == {f"{B}.jsonl"}
     (home.config / "staff.d" / f"{B}.yaml").unlink()  # dismissed by hand: what it read is refused from now on
@@ -56,7 +59,7 @@ def test_a_session_reads_through_the_context(home: Home):
     with pytest.raises(Refused, match="no longer on the staff"):
         _ = inner.staff_name
     with pytest.raises(Refused, match="not on the staff"):
-        c.staffer(B)
+        Staffer.find(B)
 
 
 def test_restricted_under_claude_with_every_claude_in_the_chain(home: Home):

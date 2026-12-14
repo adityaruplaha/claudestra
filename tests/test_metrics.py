@@ -74,7 +74,7 @@ def test_only_what_was_appended_is_scanned_unless_the_transcript_was_rewritten(h
     assert m.compactions == 3
 
 
-def test_session_list_gives_the_metrics(home: Home, as_him):
+def test_session_list_gives_the_metrics(home: Home, as_the_user):
     folder = home.folder("w")
     home.transcript(A, folder, records(folder, 1, 200_000))
     home.staff_file(A, "one", {HERE: "~/w"})

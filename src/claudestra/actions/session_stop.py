@@ -24,7 +24,7 @@ from ..errors import Refused
 from ..ops import compact as compact_ops
 from ..ops import preferences as prefs
 from ..ops.common import Logged, Undo, refuse_if_recent
-from ..plan import Plan, note
+from ..plan import Item, Plan, note
 from ..runners import StopPlan, StopResult, planned, sentence
 from ..runners import tmux as runner
 from ..vocabulary import Relation, Reply
@@ -58,8 +58,7 @@ class RecordsTurn(Step):
             answer = compact_ops.answer(sid, asked.id)
             return answer if answer is not None and answer.outcome in ended else None
 
-        wait_for("the records turn to end", latest, self.timeout)
-        answer = latest()
+        answer = wait_for("the records turn to end", latest, self.timeout)
         if answer.outcome != Reply.RECORDED:
             raise Refused(f"{sid} did not bring its records up to date: {answer.reason or 'no reason given'}")
         return f"{c.name_of(sid) or sid} brought its records up to date"
@@ -178,11 +177,13 @@ class Stop(SessionAction):
         the stop would do to the session's window."""
         c = self.context
         compaction = self._compaction().plan() if self.first == "compact" else None
-        before = {
-            "compact": lambda: compaction.items,
-            "records": lambda: self._records().plan(),
-            "unrecorded": lambda: (note(f"note: {self.unrecorded}"),),
-        }.get(self.first or "", tuple)()
+        before: tuple[Item, ...] = ()
+        if compaction is not None:
+            before = compaction.items
+        elif self.first == "records":
+            before = self._records().plan()
+        elif self.first == "unrecorded":
+            before = (note(f"note: {self.unrecorded}"),)
         would = runner.plan_stop(c.fs, c.tmux, self.session.id, self.label, self.force)
         return Plan((*before, planned(would)), (self.first, compaction, would))
 

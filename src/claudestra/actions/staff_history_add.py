@@ -26,7 +26,7 @@ class StaffHistoryAdd(SessionAction):
     who = Relations(
         frozenset({Relation.USER, Relation.SELF, Relation.MANAGER, Relation.D_UNMANAGED})
     )  # as for describe
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, staffer, session_id: str, at: str | None = None, reason: str | None = None):
         super().__init__(staffer)

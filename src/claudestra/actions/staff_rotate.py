@@ -24,7 +24,7 @@ start's own rule.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 
 from .. import portable
@@ -284,10 +284,9 @@ class TakingOver(Step):
     @property
     def launch(self) -> Launch:
         """How the new session is begun: as the rotation was logged, but for what the start itself asks."""
-        sf = self.staffer.staff_file
         asked = {name: value for name, value in self.asked if value}  # at the start, which wins
         settings = self.pending.launch.model_copy(update=asked)
-        return Launch(self.new, sf.name, sf.folder, new=True, prompt=self.prompt, settings=settings)
+        return replace(self.staffer.launch, session=self.new, new=True, prompt=self.prompt, settings=settings)
 
     def plan(self) -> Plan:
         st = self.staffer

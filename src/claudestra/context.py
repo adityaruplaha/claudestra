@@ -22,7 +22,6 @@ from .caller import Caller, Origin, identify
 from .claude_fs import ClaudeFS
 from .clock import Clock
 from .config import load
-from .errors import NoMatch
 from .lock import Lock
 from .model import Machine, Model, build
 from .paths import CONFIG_ENV, Paths
@@ -166,55 +165,6 @@ class Context:
         else:
             where = "on " + ", ".join(sorted(sf.folders)) if sf.folders else "with no folder on any machine"
         return f"caller: {who}, " + (f"{scope} scope {where}" if scope else f"a specialist (no scope), {where}")
-
-    # --- sessions -----------------------------------------------------------------------------
-
-    def resolve(self, token: str) -> list:
-        """Sessions matching a full ID, an 8+ character prefix, a bridge ID, a job's short ID, or a name."""
-        from .session import Session
-
-        return [Session(r.session_id) for r in self.model.resolve(token)]
-
-    def session(self, ref: str):
-        """Any session, by a full ID, an 8+ character prefix, a bridge ID, a job's short ID, its title,
-        or a staffer's name. Always a plain Session, for callers that do not care whether it is on the
-        staff; one that does asks `on_staff`, and one that needs a staffer calls `staffer` instead."""
-        from .session import Session
-
-        if (sf := self.trust.named(ref)) is not None or (sf := self.trust.staff_file(ref.strip().lower())) is not None:
-            return Session(sf.session)  # a staffer whose session may be on another machine
-        hits = self.resolve(ref)
-        if not hits:
-            raise NoMatch(f"no session matches {ref!r}")
-        if len(hits) > 1:
-            raise NoMatch(f"{ref!r} matches {len(hits)} sessions: " + ", ".join(f"{s.id} ({s.name})" for s in hits))
-        return hits[0]
-
-    def staffer(self, ref: str):
-        """A staffer, by its name, its session's full ID or an 8+ character prefix of it, or anything
-        `session` takes; refused if no staff file names it."""
-        from .session import Staffer
-
-        t = ref.strip()
-        sf = self.trust.named(t) or next(
-            (f for f in self.trust.staff if len(t) >= 8 and f.session.startswith(t.lower())), None
-        )
-        if sf is None:
-            s = self.session(t)
-            if (sf := self.trust.staff_file(s.id)) is None:
-                raise NoMatch(f"{ref!r} is not on the staff")
-        return Staffer(sf.session)
-
-    def staff(self) -> list:
-        """Every staffer, as the staff files list them."""
-        from .session import Staffer
-
-        return [Staffer(sf.session) for sf in self.trust.staff]
-
-    def sessions(self) -> list:
-        from .session import Session
-
-        return [Session(sid) for sid in self.model.sessions]
 
     def name_of(self, session_id: str) -> str | None:
         """A session's name: its staff file's, or its title on this machine."""

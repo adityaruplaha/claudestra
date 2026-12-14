@@ -25,7 +25,7 @@ class Lock:
 
     def __init__(self, state: Path, wait: float = LOCK_WAIT):
         self.state, self.wait = state, wait
-        self._file: FileLock | None = None
+        self._file = FileLock(state / "lock")  # made on disk when it is first taken
         self._holder: str | None = None  # what holds it in this process, while it is held
 
     @property
@@ -33,9 +33,7 @@ class Lock:
         return self.state / "lock-holder"
 
     def _take(self, holder: str, wait: float) -> None:
-        if self._file is None:
-            self.state.mkdir(parents=True, exist_ok=True)
-            self._file = FileLock(self.state / "lock")
+        self.state.mkdir(parents=True, exist_ok=True)
         try:
             self._file.acquire(timeout=wait)
         except Timeout:

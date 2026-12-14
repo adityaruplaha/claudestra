@@ -4,6 +4,7 @@ again from a fresh read of the disk and refuses if anything changed while the us
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -15,6 +16,7 @@ from ..actions.trash_purge import Purge
 from ..actions.trash_restore import Restore
 from ..context import Context
 from ..ops import trash as trash_ops
+from ..schema import Manifest
 from . import listing, select
 from .base import trash_app
 from .output import Changes, Shown
@@ -36,7 +38,7 @@ PURGEABLE = select.TrashEntries(
 def trash_list(ctx: typer.Context) -> Shown:
     """The trash: each entry, the title of the session in it, when it was trashed, and why, for a copy a send or a
     fetch left behind."""
-    return listing.Listing(
+    return listing.Listing[tuple[Path, Manifest | None]](
         [
             listing.Column("entry", lambda em: Text(em[0].name, style="cyan")),
             listing.Column("title", lambda em: (em[1].title or "-") if em[1] else Text("(no manifest)", style="red")),
@@ -50,7 +52,7 @@ def trash_list(ctx: typer.Context) -> Shown:
 @trash_app.command("add")
 def trash(
     ctx: typer.Context,
-    sessions: TRASHABLE.arg = None,
+    sessions: Annotated[list[str] | None, TRASHABLE.argument] = None,
     recent_minutes: Annotated[float, typer.Option(help="Refuse a session written this recently.")] = 10.0,
 ) -> Changes:
     """Move sessions to the trash, every store with them."""
@@ -66,19 +68,19 @@ def trash(
 @trash_app.command()
 def restore(
     ctx: typer.Context,
-    entry: ENTRY.arg = None,
+    entry: Annotated[str | None, ENTRY.argument] = None,
 ) -> Changes:
     """Put a trashed session back where it came from."""
-    entry = ENTRY.get(entry)
+    name = ENTRY.get(entry)
     changes = Changes()
-    changes.one(entry, Restore(entry), style="green")
+    changes.one(name, Restore(name), style="green")
     return changes
 
 
 @trash_app.command()
 def purge(
     ctx: typer.Context,
-    entries: PURGEABLE.arg = None,
+    entries: Annotated[list[str] | None, PURGEABLE.argument] = None,
     older_than: Annotated[
         float | None,
         typer.Option("--older-than", metavar="DAYS", help="Only entries trashed more than DAYS ago, at least 1."),

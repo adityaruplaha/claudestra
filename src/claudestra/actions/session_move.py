@@ -23,7 +23,7 @@ class Move(SessionAction):
     def __init__(self, session, dest: Path, src: Path | None = None, exact: bool = False, copy_memory: bool = False):
         super().__init__(session)
         self.dest, self.src, self.exact, self.copy_memory = dest, src, exact, copy_memory
-        self.move: move_ops.MovePlan | None = None
+        self.move: move_ops.MovePlan  # made by check()
         self.backups: Path | None = None  # where the files it rewrote are backed up, once it has run
         self.memory: list[tuple[str, list[str]]] = []  # (source slug, files to copy into the destination's)
 

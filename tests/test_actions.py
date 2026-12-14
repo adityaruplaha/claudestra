@@ -100,7 +100,7 @@ def test_a_manager_has_its_specialist_before_claude_code_writes_the_transcript(h
     assert perm.relation(mgr, Session(C)) == Relation.NONE
 
 
-def test_him_under_claude_is_restricted(home: Home):
+def test_the_user_under_claude_is_restricted(home: Home):
     """A Claude process in the chain is restricted mode: what needs the user is refused, whoever the subject is
     taken to be, the user included."""
     home.transcript(A, home.folder("w"))
@@ -198,7 +198,7 @@ def test_start_then_stop(home: Home, server, monkeypatch: pytest.MonkeyPatch):
 
 
 @needs_tmux
-def test_a_resumed_session_is_given_an_effort_only_when_one_is_asked_for(home: Home, server, as_him):
+def test_a_resumed_session_is_given_an_effort_only_when_one_is_asked_for(home: Home, server, as_the_user):
     """A resumed session keeps its model and its effort; `--effort` on a start or a restart sets the effort from
     then on, and no model is ever given to one."""
     tmp, claude = server
@@ -234,7 +234,7 @@ def test_stop_clears_an_exited_window_and_a_dry_run_only_says_so(home: Home, ser
 
 
 @needs_tmux
-def test_start_any_session_whose_folder_is_known_but_off_the_staff_only_he_does(home: Home, server):
+def test_start_any_session_whose_folder_is_known_but_off_the_staff_only_the_user_does(home: Home, server):
     home.transcript(A, home.folder("w"))
     home.transcript(B, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
@@ -537,6 +537,7 @@ def test_trust_commands_write_their_own_layout_and_undo(home: Home):
 
 def test_audit_errors_are_typed_and_say_whether_they_can_be_fixed(home: Home):
     from claudestra.actions.audit import Audit
+    from claudestra.actions.fix_audit import fix_of
     from claudestra.actions.set_staff_name import SetStaffName
     from claudestra.audit_errors import NameMismatch, Orphan
 
@@ -547,8 +548,8 @@ def test_audit_errors_are_typed_and_say_whether_they_can_be_fixed(home: Home):
     home.acting(HUMAN)
     found = Audit(["names", "orphans"]).perform()
     [mismatch], [orphan] = found["names"], found["orphans"]
-    assert isinstance(mismatch, NameMismatch) and isinstance(mismatch.fix(), SetStaffName)
-    assert isinstance(orphan, Orphan) and orphan.fix() is None  # left for the user to settle
+    assert isinstance(mismatch, NameMismatch) and isinstance(fix_of(mismatch), SetStaffName)
+    assert isinstance(orphan, Orphan) and fix_of(orphan) is None  # left for the user to settle
 
 
 # --- hire and dismiss ------------------------------------------------------------------------------

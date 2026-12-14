@@ -17,7 +17,7 @@ class StaffAutostart(Action):
     who = Relations(
         frozenset({Relation.USER}), frozenset({Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED})
     )
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, session_id: str, add: bool, host: str | None = None):
         super().__init__(session_id)
@@ -26,7 +26,7 @@ class StaffAutostart(Action):
     @property
     def session(self) -> Session:
         """The staffer it is about, which its rule asks the subject's relation to."""
-        return self.context.session(self.object)
+        return Session.find(self.object)
 
     def _host(self) -> str:
         return self.host or self.context.machine.hostname

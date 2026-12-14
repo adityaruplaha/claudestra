@@ -6,6 +6,7 @@ those are what happened on this machine. Anyone's."""
 from __future__ import annotations
 
 from ..ops.common import read_log, verb_of
+from ..session import Staffer
 from .base import ReadOnlyAction
 
 # The actions that make a staffer's history, by their verbs; a line that names its action more shortly counts as
@@ -25,7 +26,7 @@ class StaffHistoryList(ReadOnlyAction):
     verb = "staff history list"
 
     def run(self) -> list[dict]:
-        sf = self.context.staffer(self.object).staff_file
+        sf = Staffer.find(self.object).staff_file
         sessions = {sf.session, *sf.past_sessions}
         rows = [{"at": h.rotated, "event": "rotated", "session": h.session, "detail": h.reason} for h in sf.history]
         rows += [

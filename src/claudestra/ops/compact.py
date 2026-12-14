@@ -7,7 +7,7 @@ protocol defined here, once, as a model: the plugin (plugin/hooks/register.ts) w
 `Marker`, when its session starts; claudestra writes `<session>.request.json`, a `Request`; the plugin answers in
 `<session>.answer.json`, an `Answer` under the request's id. Every message carries the protocol's number, and
 each side takes only messages of its own: a plugin speaking another protocol counts as not loaded, which a restart
-of its session puts right. The plugin's types for the three are written from these models (plugin/commands.py).
+of its session puts right. The plugin's types for the three are written from these models (plugin/generate.py).
 """
 
 from __future__ import annotations

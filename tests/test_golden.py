@@ -309,7 +309,13 @@ SCENARIOS = [files, staff, settings, installs, lifecycle, between_machines, refu
 @pytest.mark.parametrize("mode", ["text", "json"])
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.__name__)
 def test_the_commands_print_what_they_always_have(
-    scenario, mode: str, home: Home, as_him, server, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+    scenario,
+    mode: str,
+    home: Home,
+    as_the_user,
+    server,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
 ):
     monkeypatch.setattr(guard, "MANAGED", home.root / "etc")  # managed settings are never /etc's
     # The unit records where claudestra and claude are installed, which is this machine's own business.

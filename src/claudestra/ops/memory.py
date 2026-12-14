@@ -9,6 +9,7 @@ and nothing is merged by guesswork.
 from __future__ import annotations
 
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
 
 from .. import portable
@@ -33,7 +34,7 @@ def local(fs: ClaudeFS, slug: str) -> dict[str, str]:
     }
 
 
-def plan(src: dict[str, str], dest: dict[str, str | None]) -> list[str]:
+def plan(src: Mapping[str, str], dest: Mapping[str, str | None]) -> list[str]:
     """The files to copy: those missing at the destination. Refuses if one there differs."""
     if clash := sorted(n for n, h in src.items() if dest.get(n) not in (None, h)):
         raise Refused(

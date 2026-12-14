@@ -28,7 +28,7 @@ from .permissions import ToFolder
 class Hire(SessionAction):
     verb = "staff hire"
     who = ToFolder(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
-    needs: list[str] = ["slug-rule"]
+    needs = ["slug-rule"]
     reversible = True
 
     def __init__(
@@ -42,7 +42,8 @@ class Hire(SessionAction):
         super().__init__(session)
         self.name, self.folder, self.description = name, folder, description
         self.new = new  # a session spawn is about to begin, which has no transcript yet
-        self.terms: tuple[str, dict[str, str], str, Path] | None = None  # name, folders, description, folder here
+        self.terms: tuple[str, dict[str, str], str]  # name, folders, description; made by check()
+        self.here: Path | None = None  # the folder it was checked to work in on this machine
         self.was_dismissed: str | None = None
 
     def check(self) -> None:
@@ -67,19 +68,19 @@ class Hire(SessionAction):
         description = (self.description or (old.description if old else None) or "").strip()
         if not description:
             raise NeedsDescription("a staffer's description says what it works on; give one with --description")
-        self.terms = (name, folders, description, here)
+        self.terms, self.here = (name, folders, description), here
 
     @property
     def folder_here(self) -> Path:
         """The folder it will work in on this machine, which decides who may hire it (ToFolder)."""
-        here = self.terms[3] if self.terms else (self.folder or self.session.folder)
+        here = self.here or self.folder or self.session.folder
         if here is None:
             raise Refused(f"the folder {self.session.id} would work in is not known; give it with --folder")
         return given_folder(here)
 
     def plan(self) -> Plan:
         """The facts are the name, the folder on each machine and the description its staff file is written with."""
-        name, folders, description, _ = self.terms
+        name, folders, description = self.terms
         s = self.session
         again = (
             " again, from staff-dismissed.d/"

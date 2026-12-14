@@ -37,7 +37,7 @@ def test_the_rules_name_the_default_folder_and_any_other():
     assert len(guard.rules(Path("/home/u/x/.config/claudestra"))) == 4  # * does not cross a /
 
 
-def test_install_adds_the_guard_and_keeps_the_rest(home: Home, as_him):
+def test_install_adds_the_guard_and_keeps_the_rest(home: Home, as_the_user):
     theirs = {"matcher": "Bash", "hooks": [{"type": "command", "command": "their-hook"}]}
     settings(home).write_text(
         json.dumps({"model": "opus", "permissions": {"deny": ["Bash(rm *)"]}, "hooks": {"PreToolUse": [theirs]}})
@@ -57,7 +57,7 @@ def test_install_adds_the_guard_and_keeps_the_rest(home: Home, as_him):
     assert "kept out of the config" in run(app, ["doctor", "guard"]).output
 
 
-def test_a_changed_guard_is_written_again(home: Home, as_him):
+def test_a_changed_guard_is_written_again(home: Home, as_the_user):
     run(app, ["install", "guard", "-y"])
     (home.config / "guard.py").write_text("# gutted\n")
     assert "guard.py as claudestra writes it" in run(app, ["doctor", "guard"]).output
@@ -65,13 +65,13 @@ def test_a_changed_guard_is_written_again(home: Home, as_him):
     assert r.exit_code == 0 and (home.config / "guard.py").read_text() == guard.GUARD_SOURCE
 
 
-def test_a_session_may_install_it(home: Home, as_him):
+def test_a_session_may_install_it(home: Home, as_the_user):
     home.caller = Caller("unscoped", B, "x")
     r = run(app, ["install", "guard", "-y"])
     assert r.exit_code == 0 and json.loads(settings(home).read_text())["permissions"]["deny"]
 
 
-def test_a_sandbox_already_on_hides_the_folder_but_not_from_claudestra(home: Home, as_him):
+def test_a_sandbox_already_on_hides_the_folder_but_not_from_claudestra(home: Home, as_the_user):
     settings(home).write_text(json.dumps({"sandbox": {"enabled": True}}))
     assert run(app, ["install", "guard", "-y"]).exit_code == 0
     sandbox = json.loads(settings(home).read_text())["sandbox"]
@@ -79,13 +79,13 @@ def test_a_sandbox_already_on_hides_the_folder_but_not_from_claudestra(home: Hom
     assert sandbox["excludedCommands"] == ["claudestra *", "clost *"]
 
 
-def test_a_settings_file_it_cannot_read_is_left_alone(home: Home, as_him):
+def test_a_settings_file_it_cannot_read_is_left_alone(home: Home, as_the_user):
     settings(home).write_text("{ not json")
     r = run(app, ["install", "guard", "-y"])
     assert r.exit_code == 1 and "cannot read" in r.output and settings(home).read_text() == "{ not json"
 
 
-def test_the_hook_counts_under_either_name_of_its_python(home: Home, as_him, tmp_path: Path, monkeypatch):
+def test_the_hook_counts_under_either_name_of_its_python(home: Home, as_the_user, tmp_path: Path, monkeypatch):
     """A venv's python3 is its python; a reinstall can switch which one sys.executable names. doctor accepts
     either, and install guard writes the plain name, replacing the entry rather than adding a second."""
     bin_ = tmp_path / "venv" / "bin"
@@ -108,7 +108,7 @@ def test_the_hook_counts_under_either_name_of_its_python(home: Home, as_him, tmp
     assert json.loads(settings(home).read_text())["hooks"]["PreToolUse"] == [guard.hook_entry(home.config)]
 
 
-def test_managed_prints_a_drop_in_and_doctor_counts_it(home: Home, as_him, tmp_path: Path):
+def test_managed_prints_a_drop_in_and_doctor_counts_it(home: Home, as_the_user, tmp_path: Path):
     before = settings(home).read_text()
     r = run(app, ["install", "guard", "--managed"])
     assert r.exit_code == 0 and "sudo install" in r.output and settings(home).read_text() == before
@@ -182,7 +182,7 @@ def test_the_hook_fails_open_on_input_it_cannot_read(hook):
 
 
 def test_uninstall_takes_out_what_claudestra_added_and_keeps_the_rest(
-    home: Home, as_him, monkeypatch, no_real_login_unit
+    home: Home, as_the_user, monkeypatch, no_real_login_unit
 ):
     monkeypatch.setenv("SHELL", "/bin/zsh")
     monkeypatch.delenv("ZDOTDIR", raising=False)
@@ -211,7 +211,7 @@ def test_uninstall_takes_out_what_claudestra_added_and_keeps_the_rest(
 
 
 @pytest.mark.parametrize("command", [["install", "guard"], ["install", "remote-control"], ["uninstall"]])
-def test_a_settings_file_kept_as_a_symlink_stays_one(home: Home, as_him, tmp_path: Path, command: list[str]):
+def test_a_settings_file_kept_as_a_symlink_stays_one(home: Home, as_the_user, tmp_path: Path, command: list[str]):
     """The user's settings may be a link into a folder they keep elsewhere: a change is written to the file the
     link points to."""
     real = tmp_path / "dotfiles" / "settings.json"

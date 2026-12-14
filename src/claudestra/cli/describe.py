@@ -1,7 +1,7 @@
 """The command line described as data: every command with its arguments and options, read from the app itself.
 
 What is built from the command line elsewhere is built from this description, so it cannot say something the command
-line does not: the plugin's tools take each option's flag, type and choices from the copy `plugin/commands.py`
+line does not: the plugin's tools take each option's flag, type and choices from the copy `plugin/generate.py`
 writes into the plugin, and a test holds that copy to the app.
 """
 

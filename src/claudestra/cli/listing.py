@@ -105,7 +105,8 @@ def name(text: str | None) -> Text:
 
 def scope(sc: Scope | None) -> Text:
     """A scope: a device scope stands out more than a folder one; a specialist has none."""
-    return Text(sc or "-", style={Scope.DEVICE: "bold magenta", Scope.FOLDER: "magenta"}.get(sc, "dim"))
+    styles = {Scope.DEVICE: "bold magenta", Scope.FOLDER: "magenta"}
+    return Text(sc or "-", style=styles[sc] if sc else "dim")
 
 
 def machine(host: str, here: str) -> Text:
@@ -256,7 +257,7 @@ def where(c, sf) -> Text:
 
 def local_folder(c, sf) -> Cell:
     """A staffer's folder on this machine, or nothing: never its folder on another machine, which would read as
-    one here (his ruling, 2026-10-18); `lives on` says where it lives."""
+    one here; `lives on` says where it lives."""
     return tilde(sf.folder, c.fs.home) if sf.folder is not None else ""
 
 

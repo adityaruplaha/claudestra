@@ -34,8 +34,10 @@ from .state import Cli
 from .ui import err, fail, out, text_only
 
 MANAGER = select.DeviceManagers()
-SSH = select.Text("Its ssh address (user@host), if other machines connect to it; else leave empty:", "its ssh address")
-NAME = select.Text("Its name:", "its name")
+SSH = select.FreeText(
+    "Its ssh address (user@host), if other machines connect to it; else leave empty:", "its ssh address"
+)
+NAME = select.FreeText("Its name:", "its name")
 
 
 def _step(title: str, done: str | None) -> bool:

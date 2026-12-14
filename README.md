@@ -69,10 +69,14 @@ uv sync
 uv run pytest
 uv run ruff check
 uv run ruff format
+uv run lint-imports
+uv run pyright
+uv run python plugin/generate.py --check
+claude plugin validate --strict plugin
 claude plugin test plugin
 ```
 
-Install a checkout with `uv tool install --editable .`. Tests never touch real sessions. See [Architecture](docs/architecture.md) for the code layout and how to release.
+Install a checkout with `uv tool install --editable .`. Tests never touch real sessions. [AGENTS.md](AGENTS.md) gives the rules the code keeps to and [Architecture](docs/architecture.md) how it is built; `.agents/skills/` holds a recipe for each kind of change, a release among them.
 
 ## Privacy and security
 

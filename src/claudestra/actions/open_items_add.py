@@ -17,12 +17,13 @@ class OpenItemAdd(SessionAction):
 
     verb = "open-items add"
     who = Relations(frozenset({Relation.USER, Relation.SELF}))
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, owner, fields: dict):
         super().__init__(owner)
         self.fields = fields
-        self.item: OpenItem | None = None
+        self.id = items_ops.new_id()  # the item's, the same however often it is checked
+        self.item: OpenItem  # made by check()
 
     def check(self) -> None:
         c = self.context
@@ -42,7 +43,7 @@ class OpenItemAdd(SessionAction):
                 raise Refused(f"{held!r} is not a specialist in the project of {self.label!r}")
             held = sf.session
         self.item = OpenItem(
-            id=self.item.id if self.item else items_ops.new_id(),
+            id=self.id,
             title=title,
             description=(f.get("description") or "").strip(),
             state=ItemState(state),

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any
@@ -68,7 +68,7 @@ class Shown(Result):
     """What a reading command read: its record, and how it reads at a terminal."""
 
     data: Any
-    text: list[RenderableType] = field(default_factory=list)
+    text: Sequence[RenderableType] = ()
     status: int = 0
 
     @property
@@ -143,7 +143,7 @@ def told(result: Any) -> Told:
             return Told.plainly(result.splitlines(), result)
         case Path():
             return Told([], str(result))
-        case _ if is_dataclass(result):
+        case _ if is_dataclass(result) and not isinstance(result, type):
             return Told([], asdict(result))
     raise TypeError(f"no way to tell a {type(result).__name__}")
 

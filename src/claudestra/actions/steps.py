@@ -25,10 +25,11 @@ from .base import Action
 POLL = 0.5  # seconds between two looks at what a wait is for
 
 
-def wait_for(what: str, condition: Callable[[], object], seconds: float) -> None:
-    """Hold until `condition` is true, refusing once `seconds` have passed without it."""
-    if not Context.current().clock.wait_until(condition, seconds, POLL):
+def wait_for[T](what: str, condition: Callable[[], T | None], seconds: float) -> T:
+    """Hold until `condition` is true, and give what it gave; refused once `seconds` have passed without it."""
+    if not (found := Context.current().clock.wait_until(condition, seconds, POLL)):
         raise Refused(f"gave up waiting {seconds:g}s for {what}")
+    return found
 
 
 class Step:

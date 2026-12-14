@@ -3,6 +3,7 @@ autostart. `setup`, `install` and `uninstall` are in setup.py and install.py."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from typing import Annotated
 
 import typer
@@ -72,7 +73,7 @@ def whoami(
     return Shown(record, text)
 
 
-def _choice(options) -> callable:
+def _choice(options: Iterable[str]) -> Callable[[str], list[str]]:
     return lambda incomplete: [o for o in options if o.startswith(incomplete)]
 
 

@@ -60,7 +60,7 @@ def test_a_claude_s_version_is_what_it_reports(home: Home, tmp_path: Path):
 
 @needs_tmux
 def test_restart_outdated_restarts_only_staffers_on_an_older_claude_and_leaves_a_recent_one(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_the_user
 ):
     old, new = _claude(home, tmp_path, "2.1.99"), _claude(home, tmp_path, "2.1.100")
     stale = time.time() - 3600

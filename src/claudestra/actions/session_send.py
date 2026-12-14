@@ -26,7 +26,7 @@ class Send(SessionAction):
     def __init__(self, session, host: str, dest: str | None = None, src: Path | None = None, copy_memory: bool = False):
         super().__init__(session)
         self.host, self.dest, self.src, self.copy_memory = host, dest, src, copy_memory
-        self.sending: transfer.Sending | None = None
+        self.sending: transfer.Sending  # made by check()
 
     def transport(self) -> Transport:
         conf = self.context.trust.machines.get(self.host.lower())

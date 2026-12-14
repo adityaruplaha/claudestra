@@ -12,6 +12,7 @@ from rich.text import Text
 from ..actions.machine import ChangeMachine
 from ..actions.machine_list import MachineList
 from ..context import Context
+from ..trust import MachineConf
 from . import listing, select
 from .base import machine_app
 from .output import Changes, Shown
@@ -24,7 +25,7 @@ def machine_list(ctx: typer.Context) -> Shown:
     """The machines trust.yaml describes: home, ssh address, and how many staffers start at login."""
     c: Context = ctx.obj
     here = c.machine.hostname
-    return listing.Listing(
+    return listing.Listing[MachineConf](
         [
             listing.Column(
                 "machine",
@@ -69,7 +70,7 @@ def add(
 @machine_app.command()
 def remove(host: Host = None) -> Changes:
     """Take a machine out of trust.yaml."""
-    host = OTHER_OR_THIS.get(host)
+    name = OTHER_OR_THIS.get(host)
     changes = Changes()
-    changes.one(host, ChangeMachine(add=False, host=host))
+    changes.one(name, ChangeMachine(add=False, host=name))
     return changes

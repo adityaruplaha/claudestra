@@ -32,14 +32,14 @@ def test_which_claude_runs(home: Home):
         ui.claude_to_run(Kind.HUMAN, None)
 
 
-def test_autostart_with_nothing_to_start_or_with_names(home: Home, as_him):
+def test_autostart_with_nothing_to_start_or_with_names(home: Home, as_the_user):
     r = run(app, ["autostart", "--claude", "/bin/false", "--dry-run"])
     assert r.exit_code == 1 and "autostarts nothing" in r.output
     with pytest.raises(typer.Exit):
         session._sessions(None, ["one"], True)
 
 
-def test_autostart_dry_run_plans_each_autostart_staffer(home: Home, as_him):
+def test_autostart_dry_run_plans_each_autostart_staffer(home: Home, as_the_user):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     home.trust((home.config / "trust.yaml").read_text() + f"    autostart:\n      - {A}\n")
@@ -49,7 +49,7 @@ def test_autostart_dry_run_plans_each_autostart_staffer(home: Home, as_him):
 
 
 @pytest.fixture
-def staffed(home: Home, as_him):
+def staffed(home: Home, as_the_user):
     """A device scope over the home, a folder manager over ~/w, a specialist under it, and one elsewhere."""
     for sid, rel in ((A, "w"), (B, "w/sub"), (C, ""), (D, "x")):
         home.transcript(sid, home.folder(rel) if rel else home.home)
@@ -81,7 +81,7 @@ def test_staff_list_as_a_table_a_tree_and_json(home: Home, staffed):
     assert rows["far"]["answers_to"] == C  # its transcript is here, so it lives here, whatever folders it names
 
 
-def test_a_manager_with_a_folder_here_answers_to_the_device_scope_of_the_machine_it_lives_on(home: Home, as_him):
+def test_a_manager_with_a_folder_here_answers_to_the_device_scope_of_the_machine_it_lives_on(home: Home, as_the_user):
     """A folder here makes a staffer a visitor, not one of this machine's: staff list names its own machine's
     device scope as its boss, and the tree says where it lives."""
     home.transcript(C, home.home)
@@ -103,7 +103,7 @@ def test_a_manager_with_a_folder_here_answers_to_the_device_scope_of_the_machine
     assert len(line) - len(line.lstrip("│├└─ ")) == len("├── ")  # at the root, not under here-dev
 
 
-def test_hire_asks_for_the_description_at_a_terminal(home: Home, as_him, at_terminal: Scripted):
+def test_hire_asks_for_the_description_at_a_terminal(home: Home, as_the_user, at_terminal: Scripted):
     aged(home.transcript(A, home.folder("w")))
     at_terminal.answer("Works on w.", True)
     r = run(app, ["staff", "hire", A, "--name", "one"])
@@ -111,14 +111,14 @@ def test_hire_asks_for_the_description_at_a_terminal(home: Home, as_him, at_term
     assert "description: Works on w." in (home.config / "staff.d" / f"{A}.yaml").read_text()
 
 
-def test_hire_refused_for_another_reason_says_so(home: Home, as_him):
+def test_hire_refused_for_another_reason_says_so(home: Home, as_the_user):
     aged(home.transcript(A, home.folder("w")))
     home.staff_file(B, "taken", {HERE: "~/w"})
     r = run(app, ["staff", "hire", A, "--name", "taken", "--description", "x", "-y"])
     assert r.exit_code == 1 and "already named 'taken'" in r.output
 
 
-def test_describe_and_dismiss_from_the_command_line(home: Home, as_him):
+def test_describe_and_dismiss_from_the_command_line(home: Home, as_the_user):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     r = run(app, ["staff", "describe", "one", "Works on w now.", "-y"])
@@ -128,7 +128,7 @@ def test_describe_and_dismiss_from_the_command_line(home: Home, as_him):
     assert r.exit_code == 0 and (home.config / "staff.d" / f"{A}.yaml").exists()
 
 
-def test_spawn_dry_run_plans_and_starts_nothing(home: Home, as_him, tmp_path):
+def test_spawn_dry_run_plans_and_starts_nothing(home: Home, as_the_user, tmp_path):
     w = home.folder("w")
     args = ["session", "spawn", str(w), "--claude", "/bin/false", "--dry-run"]
     r = run(app, [*args, "--staff", "--name", "new", "--prompt", "brief", "--description", "d"])
@@ -171,7 +171,7 @@ def test_summary_counts_what_arrived_from_elsewhere(home: Home):
 # --- staffers that live on another machine ------------------------------------------------------------
 
 
-def test_staff_list_filters_and_local_folders(home: Home, as_him):
+def test_staff_list_filters_and_local_folders(home: Home, as_the_user):
     """staff list shows the staff on every machine, filtered by scope and residency; list-missing those that live
     elsewhere with no folder here; local-folder assign and remove give one a folder here and take it away."""
     home.transcript(A, home.folder("w"))
@@ -222,7 +222,7 @@ def test_staff_list_filters_and_local_folders(home: Home, as_him):
     assert r.exit_code == 0 and "removed" in r.output
 
 
-def test_staff_autostart_turns_it_on_and_off_and_says_when_there_is_nothing_to_change(home: Home, as_him):
+def test_staff_autostart_turns_it_on_and_off_and_says_when_there_is_nothing_to_change(home: Home, as_the_user):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     home.trust(f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable_id()}\n    autostart: [{A}]\n")
@@ -237,7 +237,7 @@ def test_staff_autostart_turns_it_on_and_off_and_says_when_there_is_nothing_to_c
 
 
 def test_staff_autostart_at_a_terminal_ticks_the_staffers_that_start_at_login(
-    home: Home, as_him, at_terminal: Scripted
+    home: Home, as_the_user, at_terminal: Scripted
 ):
     """With no staffer named, the machine's staffers are listed with those that start at login ticked; what is
     ticked is what starts, each change its own."""
@@ -267,7 +267,7 @@ def portable_id() -> str:
     return portable.machine_id()
 
 
-def test_tags_are_ticked_set_added_and_removed(home: Home, as_him, at_terminal: Scripted):
+def test_tags_are_ticked_set_added_and_removed(home: Home, as_the_user, at_terminal: Scripted):
     """At a terminal the current tags start ticked and what is ticked is what the target gets; --set, --add and
     --remove change them without asking which, --add and --remove for several targets each on its own."""
     home.transcript(A, home.folder("w"))
@@ -295,7 +295,7 @@ def test_tags_are_ticked_set_added_and_removed(home: Home, as_him, at_terminal: 
     assert {"kind": "folder", "folder": "~/lab", "machine": HERE, "tags": ["machine-bound"]} in json.loads(r.output)
 
 
-def test_scope_and_autostart_with_no_value_off_a_terminal_show_what_it_has(home: Home, as_him):
+def test_scope_and_autostart_with_no_value_off_a_terminal_show_what_it_has(home: Home, as_the_user):
     """At a terminal the picker starts on the current value; off one, leaving the value out reads it."""
     import json
 

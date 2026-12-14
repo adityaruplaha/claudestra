@@ -39,6 +39,8 @@ clost = "claudestra.cli:app"
 
 [dependency-groups]
 dev = [
+    "import-linter>=2",
+    "pyright>=1.1.400",
     "pytest>=8",
     "ruff>=0.15,<0.16",
 ]
@@ -60,3 +62,64 @@ known-local-folder = ["conftest"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+# The layering, checked by `uv run lint-imports` (docs/architecture.md §2).
+[tool.importlinter]
+root_package = "claudestra"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Imports go downward only"
+type = "layers"
+containers = ["claudestra"]
+exhaustive = true
+# Highest first. Modules on one line are siblings that do not import each other.
+layers = [
+    "cli",
+    "actions",
+    "checks",
+    "ops",
+    "session",
+    "context",
+    "runners",
+    "caller | config | model | transport",
+    "config_file | preferences | proctree | trust",
+    "audit_errors | layouts | lock | paths | plan | remote_helper | schema",
+    "claude_fs | clock | typer_internals | versions",
+    "errors | portable | vocabulary",
+]
+
+[[tool.importlinter.contracts]]
+name = "The work on files and on tmux knows nothing of actions or the command line"
+type = "forbidden"
+source_modules = ["claudestra.ops", "claudestra.runners"]
+forbidden_modules = ["claudestra.actions", "claudestra.cli"]
+
+[[tool.importlinter.contracts]]
+name = "What is shipped to the other machine imports the standard library alone"
+type = "forbidden"
+source_modules = ["claudestra.portable", "claudestra.remote_helper"]
+# Every runtime dependency, and every other module of the package. tests/test_design.py holds the two modules
+# to the standard library itself, which no list of names can say.
+forbidden_modules = [
+    "filelock",
+    "packaging",
+    "pydantic",
+    "rich",
+    "textual",
+    "typer",
+    "yaml",
+    "claudestra.*",
+]
+ignore_imports = ["claudestra.remote_helper -> claudestra.portable"]
+
+[[tool.importlinter.contracts]]
+name = "The library that draws a question is imported by the prompt module alone"
+type = "forbidden"
+source_modules = ["claudestra"]
+forbidden_modules = ["textual"]
+ignore_imports = ["claudestra.cli.prompt.** -> textual"]
+
+[tool.pyright]
+include = ["src"]
+pythonVersion = "3.12"

@@ -109,9 +109,10 @@ def _trust_1_to_2(raw: dict) -> list[str]:
     if perms := raw.get("permissions"):
         renamed: dict[str, dict[str, list[str]]] = {}
         for verb, entry in perms.items():
-            if verb in V1_ACTIONS:
-                out.append(f"permissions: {verb} becomes {V1_ACTIONS[verb]}")
-            into = renamed.setdefault(V1_ACTIONS.get(verb, verb), {})
+            name = str(verb)
+            if name in V1_ACTIONS:
+                out.append(f"permissions: {name} becomes {V1_ACTIONS[name]}")
+            into = renamed.setdefault(V1_ACTIONS.get(name, name), {})
             for k, slugs in (entry or {}).items():
                 into[k] = list(dict.fromkeys([*into.get(k, []), *slugs]))
         raw["permissions"] = renamed

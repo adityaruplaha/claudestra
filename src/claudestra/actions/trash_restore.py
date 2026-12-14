@@ -35,11 +35,11 @@ class Restore(Action):
     verb = "trash restore"
     who = Kinds(frozenset({Kind.HUMAN, Kind.DEVICE}))
     sub_rules = (OWN_FOLDER,)
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, entry: str):
         super().__init__(entry)
-        self.restoring: trash_ops.Restore | None = None
+        self.restoring: trash_ops.Restore  # made by check()
 
     @property
     def session(self) -> Session:

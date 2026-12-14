@@ -9,9 +9,10 @@ from ..errors import Refused
 from ..proctree import ClaudeProc
 from ..proctree import describe as describe_chain
 from ..session import Session
-from ..vocabulary import Kind
+from ..trust import tilde
+from ..vocabulary import Kind, Relation
 from .base import ReadOnlyAction
-from .permissions import matrix, require_on_session
+from .permissions import Relations, matrix, require_on_session
 
 VERBS = ("session start", "session stop", "session type", "session rename", "session move", "staff dismiss")
 
@@ -35,9 +36,10 @@ class Whoami(ReadOnlyAction):
         subject = c.subject
         me = c.trust.staff_file(subject.session)
         rules = matrix()
+        on_sessions = {v: rule for v in VERBS if isinstance(rule := rules[v], Relations)}
         may = {
-            v: [a.name for a in c.trust.staff if _may(v, rules[v].effective(v), subject, Session(a.session))]
-            for v in VERBS
+            v: [a.name for a in c.trust.staff if _may(v, rule.effective(v), subject, Session(a.session))]
+            for v, rule in on_sessions.items()
         }
         return Identity(
             subject,
@@ -57,13 +59,11 @@ def _spawn_in(c, subject: Caller) -> str:
     if subject.kind == Kind.DEVICE:
         return f"anywhere on {c.machine.hostname} that no manager holds; elsewhere, ask that manager"
     if subject.kind == Kind.FOLDER and subject.folder is not None:
-        from ..trust import tilde
-
         return f"inside {tilde(subject.folder, c.fs.home)}"
     return "nowhere"
 
 
-def _may(verb: str, allowed: frozenset[str], subject: Caller, session: Session) -> bool:
+def _may(verb: str, allowed: frozenset[Relation], subject: Caller, session: Session) -> bool:
     try:
         require_on_session(verb, subject, session, allowed)
     except Refused:

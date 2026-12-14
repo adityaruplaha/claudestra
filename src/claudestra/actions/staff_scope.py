@@ -21,7 +21,7 @@ class StaffScope(Action):
     who = Relations(
         frozenset({Relation.USER}), frozenset({Relation.D_UNMANAGED, Relation.D_MANAGED, Relation.D_MANAGER})
     )
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, session_id: str, scope: Scope | None):
         super().__init__(session_id)
@@ -30,7 +30,7 @@ class StaffScope(Action):
     @property
     def session(self) -> Session:
         """The staffer it is about, which its rule asks the subject's relation to."""
-        return self.context.session(self.object)
+        return Session.find(self.object)
 
     def check(self) -> None:
         c, sid = self.context, self.object

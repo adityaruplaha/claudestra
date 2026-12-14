@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from claudestra import portable
+from claudestra.actions.fix_audit import fix_of
 from claudestra.actions.session_compact import Compact
 from claudestra.actions.session_start import Start
 from claudestra.actions.staff_rotate import CancelRotation, Pending, Rotate
@@ -25,14 +26,14 @@ from claudestra.ops.common import Logged, write_log
 from claudestra.plan import Plan
 from claudestra.runners import sentence
 from claudestra.schema import LaunchSettings
-from claudestra.session import Session
+from claudestra.session import Session, Staffer
 from claudestra.vocabulary import Outcome
 
 from conftest import HERE, HUMAN, A, B, C, Home, aged, argv, run
 
 
 def staffer(sid: str):
-    return Context.current().staffer(sid)
+    return Staffer.find(sid)
 
 
 def pending(sid: str) -> dict | None:
@@ -60,7 +61,7 @@ def test_a_staffer_for_this_machine_alone_with_no_transcript_is_lost(home: Home)
     c = home.acting(HUMAN)
     assert [sf.session for sf in c.model.lost_staff] == [B]
     [error] = audit.staff(c.fs, c.model)
-    assert error.subject == B and 'staff rotate "dead"' in error.detail and error.fix() is None
+    assert error.subject == B and 'staff rotate "dead"' in error.detail and fix_of(error) is None
 
 
 def test_rotate_only_logs_and_the_next_start_carries_it_out(home: Home, server):
@@ -166,7 +167,7 @@ def test_purge_rotated_takes_the_old_sessions_rotations_trashed_and_only_those(h
 
 
 def test_rotating_a_manager_moves_its_scope_and_autostart_at_autostart_and_its_staffers_follow(
-    home: Home, server, as_him
+    home: Home, server, as_the_user
 ):
     """A device scope may not log a manager's rotation, nor may the manager itself; the user's is carried out by
     the login's `claudestra autostart`."""

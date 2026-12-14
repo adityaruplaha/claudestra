@@ -19,32 +19,32 @@ from .permissions import Kinds
 class Uninstall(Action):
     verb = "uninstall"
     who = Kinds(frozenset({Kind.HUMAN}))
-    needs: list[str] = []
+    needs = []
 
     def plan(self) -> Plan:
-        """The facts are whether the login unit goes, what taking the guard out takes, and each step that
+        """The facts are whether the login unit goes, what taking the guard out takes, and each change to a file that
         removes completion."""
         c = self.context
         the_unit = unit.plan_uninstall(c.paths.unit)
         the_guard = guard.plan_uninstall(c.fs, c.trust.config)
-        steps = completion.plan_uninstall(c.fs.home)
+        changes = completion.plan_uninstall(c.fs.home)
         would = [*the_unit, *(f"would {x}" for x in the_guard.orders()), *guard.root_owned()]
-        would += [f"would {step.order}" for step in steps]
+        would += [f"would {change.order}" for change in changes]
         return Plan(
             (
                 *(Plan.of(would).items or (same("nothing of claudestra's is installed outside its package"),)),
                 note(f"kept: the config folder, {c.trust.config}, and Remote Control in Claude Code's settings"),
             ),
-            (bool(the_unit), the_guard, tuple(steps)),
+            (bool(the_unit), the_guard, tuple(changes)),
         )
 
     def apply(self, plan: Plan) -> Did:
-        _, the_guard, steps = plan.facts
+        _, the_guard, changes = plan.facts
         done = unit.uninstall(self.context.paths.unit)
         guard.uninstall(the_guard)
         done += [*the_guard.orders(), *guard.root_owned()]
-        completion.carry_out(list(steps))
-        done += [step.order for step in steps]
+        completion.carry_out(list(changes))
+        done += [change.order for change in changes]
         return Did.of(
             [
                 *done,

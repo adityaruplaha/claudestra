@@ -107,7 +107,7 @@ def hire(config_dir: Path, sid: str, name: str, folders: dict[str, str], descrip
     if p.exists():
         raise Refused(f"{p} exists already")
     was_dismissed = d.read_text() if d.exists() else None
-    config.STAFF.write(p, StaffEntry(name=name, folders=folders, description=description))
+    config.STAFF.write(p, StaffEntry(name=name, folder=folders, description=description))
     d.unlink(missing_ok=True)
     return was_dismissed
 

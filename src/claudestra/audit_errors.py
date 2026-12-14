@@ -1,9 +1,9 @@
 """What `claudestra audit` finds: one class per kind of problem, each with what it is about and why.
 
-An error that claudestra can fix safely says how: `fix()` returns the action that fixes it, which is
-authorized like any other, and `audit --fix` takes those (actions/fix_audit.py). The rest are reported
-for the user to settle, since fixing them means a judgement (which copy of a fork is the session, which
-of two stores owns a file) that claudestra does not make.
+These are findings only, as data. The kinds claudestra can fix safely, each with the action that fixes it, are
+named where `audit --fix` takes them (actions/fix_audit.py). The rest are reported for the user to settle, since
+fixing them means a judgement (which copy of a fork is the session, which of two stores owns a file) that
+claudestra does not make.
 """
 
 from __future__ import annotations
@@ -11,19 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .errors import Refused
-
 
 @dataclass
 class AuditError:
     report: ClassVar[str]  # the audit report that finds it
     subject: str  # what it is about: a session ID, a path, a slug
     detail: str
-
-    def fix(self):
-        """The action that fixes it, or None where fixing it needs the user's judgement. It is one that can be put
-        back (`reversible`), since the fixes of one audit are made all or nothing."""
-        return None
 
 
 class Fork(AuditError):
@@ -88,12 +81,3 @@ class NameMismatch(AuditError):
     """A staffer's staff file name is not its session's title, as after a /rename typed inside the session."""
 
     report = "names"
-
-    def fix(self):
-        from .actions.set_staff_name import SetStaffName
-        from .context import Context
-
-        try:
-            return SetStaffName(Context.current().staffer(self.subject))
-        except Refused:
-            return None  # off the staff since the audit read it

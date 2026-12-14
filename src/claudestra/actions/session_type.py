@@ -33,7 +33,7 @@ class Type(SessionAction):
     def __init__(self, session, text: str):
         super().__init__(session)
         self.text = text
-        self.window = None
+        self.window: runner.Window  # found by check()
 
     def check(self) -> None:
         runner.check_text(self.text)

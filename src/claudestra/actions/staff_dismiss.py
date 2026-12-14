@@ -20,7 +20,7 @@ class Dismiss(SessionAction):
 
     verb = "staff dismiss"
     who = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, staffer):
         super().__init__(staffer)

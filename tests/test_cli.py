@@ -51,7 +51,7 @@ def test_cancelled_picker_changes_nothing(home: Home, at_terminal: Scripted):
     assert run(app, ["session", "show"]).exit_code == 130
 
 
-def test_confirmation(home: Home, as_him, at_terminal: Scripted):
+def test_confirmation(home: Home, as_the_user, at_terminal: Scripted):
     tr = aged(home.transcript(A, home.folder("w")))
     for answer in (False, None):  # a no, and a question left unanswered, which is one
         at_terminal.answer(answer)
@@ -65,7 +65,7 @@ def test_confirmation(home: Home, as_him, at_terminal: Scripted):
     assert [q.kind for q in at_terminal.asked] == ["confirm", "confirm"]
 
 
-def test_preamble_refuses_another_home_or_config_for_a_claude_session(home: Home, as_him, monkeypatch):
+def test_preamble_refuses_another_home_or_config_for_a_claude_session(home: Home, as_the_user, monkeypatch):
     aged(home.transcript(A, home.folder("w")))
     home.caller, home.overridden = Caller(Kind.UNSCOPED, B, "x"), True
     r = run(app, ["session", "rename", A, "new", "-y"])
@@ -105,7 +105,7 @@ def test_the_global_options_go_before_or_after_the_command(home: Home):
         assert r.exit_code != 0 and "has no JSON form" in r.output
 
 
-def test_a_usage_error_under_json_is_json(home: Home, as_him):
+def test_a_usage_error_under_json_is_json(home: Home, as_the_user):
     """An option, argument or value the command line rejects is refused as JSON under --json, wherever --json is,
     and as typer's panel without it."""
     import json
@@ -122,7 +122,7 @@ def test_a_usage_error_under_json_is_json(home: Home, as_him):
     assert r.exit_code == 2 and "No such option" in r.stderr and not r.stderr.startswith("{")
 
 
-def test_a_change_with_json_gives_its_record_and_nothing_else(home: Home, as_him, at_terminal):
+def test_a_change_with_json_gives_its_record_and_nothing_else(home: Home, as_the_user, at_terminal):
     """Every change, with --json, ends with one record on standard output, one entry for each thing it acted on:
     its plan, whether it ran, and why it was refused. At a terminal it needs --yes, since its plan is not shown."""
     import json

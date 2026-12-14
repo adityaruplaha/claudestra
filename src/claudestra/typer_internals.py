@@ -12,6 +12,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+# The context click hands a group's `invoke` and `resolve_command`. `typer.Context` is its subclass, and an
+# override may not narrow a parameter to a subclass; a public name for click's own would replace this import.
+from typer._click.core import Context as ClickContext
+
 # The error click raises for a command line it cannot parse. typer re-exports its subclass `typer.BadParameter`
 # alone; a public `typer.UsageError` would replace this import.
 from typer._click.exceptions import UsageError
@@ -29,7 +33,7 @@ from typer._completion_shared import get_completion_script
 # function; an option every command takes is built from this class, once, in place of one in every signature.
 from typer.core import TyperOption
 
-__all__ = ["UsageError", "completion_init", "completion_script", "hidden_flag"]
+__all__ = ["ClickContext", "UsageError", "completion_init", "completion_script", "hidden_flag"]
 
 
 def completion_script(prog_name: str, complete_var: str, shell: str) -> str:

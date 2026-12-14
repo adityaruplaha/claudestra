@@ -160,7 +160,7 @@ def test_install_login_unit_action_prints_what_systemctl_did(home: Home, on_path
     assert out[0] == "systemctl --user daemon-reload: ok" and out[-1].startswith("it runs at the next login")
 
 
-def test_install_login_unit_from_the_command_line(home: Home, as_him, on_path, stand_in: Path):
+def test_install_login_unit_from_the_command_line(home: Home, as_the_user, on_path, stand_in: Path):
     r = run(app, ["install", "login-unit", "-y"])
     assert r.exit_code == 0, r.output
     assert f"ExecStart={CLAUDESTRA} autostart --claude {CLAUDE}" in stand_in.read_text()
@@ -193,7 +193,7 @@ def test_doctor_login_unit(home: Home, on_path, stand_in: Path, monkeypatch: pyt
     assert r.status == checks.FAIL and "claude is not on PATH" in r.detail
 
 
-def test_doctor_login_unit_from_the_command_line(home: Home, as_him, on_path, stand_in: Path):
+def test_doctor_login_unit_from_the_command_line(home: Home, as_the_user, on_path, stand_in: Path):
     home.trust((home.config / "trust.yaml").read_text() + f"    autostart:\n      - {A}\n")
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})

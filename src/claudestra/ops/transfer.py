@@ -49,7 +49,7 @@ def store_roots(rels) -> list[str]:
 
 @dataclass
 class TransferPlan:
-    direction: str  # "send" or "fetch"
+    direction: Transfer
     session_id: str
     name: str | None
     src_folder: str
@@ -62,7 +62,7 @@ class TransferPlan:
     def describe(self) -> list[str]:
         here, there = (
             (self.src_folder, f"{self.remote}:{self.dest_folder}")
-            if self.direction == "send"
+            if self.direction == Transfer.SEND
             else (f"{self.remote}:{self.src_folder}", self.dest_folder)
         )
         out = [
@@ -176,7 +176,7 @@ def plan_send(
     if not probe["dirs"].get(dest):
         raise Refused(f"{dest} does not exist on {t.hostname}")
     # Filed where the far side's Claude Code files a session started in dest, redirects followed.
-    plan = TransferPlan("send", s.session_id, s.name, str(src), dest, t.hostname)
+    plan = TransferPlan(Transfer.SEND, s.session_id, s.name, str(src), dest, t.hostname)
     plan.files = {rel: relabel(rel, src_slugs, probe["filed"][dest]) for rel in rels}
     if len(set(plan.files.values())) != len(plan.files):
         raise Refused(
@@ -320,7 +320,7 @@ def plan_fetch(
         )
     listing = got["files"]
     src_slugs = {Path(r).parts[1] for r in probe["stores"] if r.startswith("projects/")}
-    plan = TransferPlan("fetch", sid, None, src, str(dest), t.hostname)
+    plan = TransferPlan(Transfer.FETCH, sid, None, src, str(dest), t.hostname)
     plan.files = {r: relabel(r, src_slugs, fs.filed_slug(dest)) for r in listing}
     if len(set(plan.files.values())) != len(plan.files):
         raise Refused("two of the session's files would land on the same path")

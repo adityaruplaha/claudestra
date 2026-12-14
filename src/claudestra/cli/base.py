@@ -9,7 +9,7 @@ import importlib.metadata
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import typer
 from rich.text import Text
@@ -19,7 +19,7 @@ from ..actions.config_migrate import ConfigMigrate, needed
 from ..context import Context
 from ..errors import NoMatch, Refused
 from ..ops import migrate, preferences, updates
-from ..typer_internals import UsageError, completion_init, hidden_flag
+from ..typer_internals import ClickContext, UsageError, completion_init, hidden_flag
 from . import output, prompt, ui
 from .state import Cli, Given
 from .ui import fail, out
@@ -89,7 +89,7 @@ class Group(TyperGroup):
         except UsageError as e:
             raise _usage(e) from None
 
-    def invoke(self, ctx: typer.Context) -> Any:
+    def invoke(self, ctx: ClickContext) -> Any:
         try:
             return super().invoke(ctx)
         except UsageError as e:
@@ -99,7 +99,7 @@ class Group(TyperGroup):
         except Refused as e:
             raise fail(f"refused: {e}") from None
 
-    def resolve_command(self, ctx: typer.Context, args: list[str]) -> Any:
+    def resolve_command(self, ctx: ClickContext, args: list[str]) -> Any:
         name, cmd, rest = super().resolve_command(ctx, args)
         if Cli.current().options.json and cmd is not None and getattr(cmd.callback, "text_only", False):
             raise typer.BadParameter(f"{ctx.command_path} {name} has no JSON form; leave out --json")
@@ -206,14 +206,27 @@ def main(
         return menu(ctx)
 
 
+def _aside(what: str, work: Callable[[], None], expected: tuple[type[Exception], ...]) -> None:
+    """Work done beside a command, which is never worth a failed one. What it can be expected to fail on (a
+    folder that cannot be written, a file that does not read) is passed over in silence. Anything else is a fault
+    in claudestra, so it is said on standard error, and the command goes on."""
+    try:
+        work()
+    except expected:
+        return
+    except Exception as e:  # noqa: BLE001 - shown, and the command it stood beside still runs
+        ui.err.print(Text(f"claudestra could not {what} ({type(e).__name__}: {e}); the command goes on", style="dim"))
+
+
 def _keep_record(c: Context) -> None:
     """This machine's record in the config folder of what it runs and reads, rewritten only when that changed, so
-    that another machine sharing the folder knows before it migrates. Never in the way of a command."""
-    try:
+    that another machine sharing the folder knows before it migrates."""
+
+    def keep() -> None:
         if c.trust.trust_file.is_file():
             migrate.keep_record(c.trust.config, c.machine.hostname, importlib.metadata.version("claudestra"))
-    except Exception:  # noqa: BLE001 - a record is never worth a failed command
-        return
+
+    _aside("keep this machine's record of the layouts it reads", keep, (OSError,))
 
 
 def _offer_migration(c: Context) -> None:
@@ -230,21 +243,23 @@ def _offer_migration(c: Context) -> None:
 
 
 def _remind(c: Context) -> None:
-    """At the user's terminal, a newer release, unless the user turned reminders off. Never in the way of a command."""
-    try:
+    """At the user's terminal, a newer release, unless the user turned reminders off."""
+
+    def remind() -> None:
         if preferences.load(c.trust.config).get("update-reminders") == "no":
             return
         if note := updates.reminder(c.paths.cache, importlib.metadata.version("claudestra")):
             ui.err.print(Text(note, style="dim"))
-    except Exception:  # a reminder is never worth a failed command
-        return
+
+    # A preferences file that does not read is `config check`'s to report, not a reminder's.
+    _aside("look for a newer release", remind, (OSError, Refused))
 
 
 @app.command("help")
 @ui.text_only
 def help_(ctx: typer.Context) -> None:
     """Show this help, as -h does."""
-    out.print(ctx.parent.get_help())
+    out.print((ctx.parent or ctx).get_help())
 
 
 @app.command("version")
@@ -257,13 +272,14 @@ def version_() -> None:
 def _commands(ctx: typer.Context) -> dict[str, Any]:
     """Every visible command by its full name, a group's as "group command"."""
     found: dict[str, Any] = {}
-    top = ctx.command
-    for n in top.list_commands(ctx):  # type: ignore[attr-defined]
-        cmd = top.get_command(ctx, n)  # type: ignore[attr-defined]
-        if cmd.hidden or n in ("help", "version"):
+    top = cast(TyperGroup, ctx.command)  # claudestra itself, which is a group
+    for n in top.list_commands(ctx):
+        cmd = top.get_command(ctx, n)
+        if cmd is None or cmd.hidden or n in ("help", "version"):
             continue
         if isinstance(cmd, TyperGroup):
-            found |= {f"{n} {m}": sub for m in cmd.list_commands(ctx) if not (sub := cmd.get_command(ctx, m)).hidden}
+            under = {m: cmd.get_command(ctx, m) for m in cmd.list_commands(ctx)}
+            found |= {f"{n} {m}": sub for m, sub in under.items() if sub is not None and not sub.hidden}
         else:
             found[n] = cmd
     return found

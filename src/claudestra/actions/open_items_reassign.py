@@ -22,13 +22,13 @@ class OpenItemReassign(SessionAction):
 
     verb = "open-items reassign"
     who = Relations(frozenset({Relation.USER, Relation.SELF}))
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, ulid: str, target: str):
         owner, item = items_ops.find(Context.current().trust.config, ulid)
         super().__init__(Session(owner))
         self.ulid, self.title, self.target = item.id, item.title, target
-        self.to: str | None = None  # the manager it goes to
+        self.to: str  # the manager it goes to, found by check()
         self.held: str | None = None
 
     def check(self) -> None:

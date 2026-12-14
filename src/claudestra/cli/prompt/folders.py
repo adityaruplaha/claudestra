@@ -32,6 +32,14 @@ def split(typed: str) -> tuple[Path, str]:
     return Path(head or (os.sep if typed.startswith(os.sep) else ".")).expanduser(), begun
 
 
+def is_folder(path: Path) -> bool:
+    """Whether a path is a folder, one that cannot be asked counting as none."""
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
 class Folders(DirectoryTree):
     """The folders of one folder whose names begin with what was typed."""
 
@@ -40,7 +48,7 @@ class Folders(DirectoryTree):
     def filter_paths(self, paths: Iterable[Path]) -> Iterable[Path]:
         begun = self.begun.lower()
         shown = [p for p in paths if p.name.lower().startswith(begun) and (begun or not p.name.startswith("."))]
-        return [p for p in shown if self._safe_is_dir(p)]
+        return [p for p in shown if is_folder(p)]
 
 
 class FolderPicker(App[str | None]):

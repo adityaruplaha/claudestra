@@ -16,7 +16,7 @@ from .permissions import Kinds
 class EnableRemoteControl(Action):
     verb = "install remote-control"
     who = Kinds(frozenset({Kind.HUMAN}))
-    needs: list[str] = []
+    needs = []
 
     def plan(self) -> Plan:
         """The facts are the settings file, and what it holds once Remote Control is on in it."""

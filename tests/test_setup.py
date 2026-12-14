@@ -45,22 +45,22 @@ def managed_by(answers: Scripted, manager) -> None:
 
 
 def described(home: Home, extra: str = "") -> None:
-    """This machine as trust.yaml describes it (conftest's as_him), with `extra` added under it."""
+    """This machine as trust.yaml describes it (conftest's as_the_user), with `extra` added under it."""
     home.trust((home.config / "trust.yaml").read_text() + extra)
 
 
-def test_setup_needs_a_terminal(home: Home, as_him):
+def test_setup_needs_a_terminal(home: Home, as_the_user):
     r = run(app, ["setup"])
     assert r.exit_code == 1 and "asks its questions at a terminal" in r.output
 
 
-def test_setup_is_the_users(home: Home, as_him, terminal):
+def test_setup_is_the_users(home: Home, as_the_user, terminal):
     home.caller = Caller("unscoped", A, "x")
     r = run(app, ["setup"])
     assert r.exit_code == 1 and "setup is the user's" in r.output
 
 
-def test_setup_walks_every_step_and_installs_into_the_fixture(home: Home, as_him, terminal, no_real_login_unit):
+def test_setup_walks_every_step_and_installs_into_the_fixture(home: Home, as_the_user, terminal, no_real_login_unit):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     managed_by(terminal, A)
@@ -79,7 +79,7 @@ def test_setup_walks_every_step_and_installs_into_the_fixture(home: Home, as_him
     assert r.exit_code == 0 and "to do" not in r.output and terminal.asked == []
 
 
-def test_setup_dry_run_changes_nothing(home: Home, as_him, terminal, no_real_login_unit):
+def test_setup_dry_run_changes_nothing(home: Home, as_the_user, terminal, no_real_login_unit):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     described(home, f"    autostart:\n      - {A}\n")
@@ -94,7 +94,7 @@ def test_setup_dry_run_changes_nothing(home: Home, as_him, terminal, no_real_log
     assert not (home.home / ".zshrc").exists() and not prefs.path(home.config).exists()
 
 
-def test_setup_goes_on_past_a_declined_step(home: Home, as_him, terminal):
+def test_setup_goes_on_past_a_declined_step(home: Home, as_the_user, terminal):
     terminal.every("confirm", False)  # every "Go ahead?" answered no
     managed_by(terminal, select.DeviceManagers.LATER)
     r = run(app, ["setup"])
@@ -102,21 +102,21 @@ def test_setup_goes_on_past_a_declined_step(home: Home, as_him, terminal):
     assert guard.missing(Context.current().fs, home.config)
 
 
-def test_setup_reports_a_machine_trust_describes_differently(home: Home, as_him, terminal):
+def test_setup_reports_a_machine_trust_describes_differently(home: Home, as_the_user, terminal):
     home.trust(f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: not-this-one\n")
     managed_by(terminal, select.DeviceManagers.LATER)
     r = run(app, ["setup"])
     assert "fix it with `claudestra machine remove` and `machine add`" in r.output
 
 
-def test_setup_spawning_a_manager_needs_claude(home: Home, as_him, terminal):
+def test_setup_spawning_a_manager_needs_claude(home: Home, as_the_user, terminal):
     home.claude = None
     managed_by(terminal, select.DeviceManagers.NEW)
     r = run(app, ["setup", "--dry-run"])
     assert "claude is not on PATH, so no session can be spawned" in r.output
 
 
-def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_him, terminal, no_real_login_unit):
+def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_the_user, terminal, no_real_login_unit):
     """With no trust.yaml, the first step describes this machine, and the later steps, which need it
     described, then run: the device-scope grant, autostart and the login unit."""
     (home.config / "trust.yaml").unlink()
@@ -137,7 +137,7 @@ def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_h
 # --- preferences ----------------------------------------------------------------------------------------
 
 
-def test_preferences_show_set_and_refuse(home: Home, as_him):
+def test_preferences_show_set_and_refuse(home: Home, as_the_user):
     key = next(iter(PREFERENCES))
     value = next(iter(PREFERENCES[key].choices))
     r = run(app, ["preferences", "list"])
@@ -167,7 +167,7 @@ def test_preferences_are_set_by_the_user_alone(home: Home):
     assert ShowPreferences().perform()[key] is None  # anyone may read them
 
 
-def test_a_broken_preferences_file_is_reported_and_written_afresh(home: Home, as_him):
+def test_a_broken_preferences_file_is_reported_and_written_afresh(home: Home, as_the_user):
     key = next(iter(PREFERENCES))
     value = next(iter(PREFERENCES[key].choices))
     broken = prefs.path(home.config)

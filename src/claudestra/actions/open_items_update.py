@@ -22,7 +22,7 @@ class OpenItemUpdate(SessionAction):
 
     verb = "open-items update"
     who = Relations(frozenset({Relation.USER, Relation.SELF}))
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, ulid: str, fields: dict):
         owner, item = items_ops.find(Context.current().trust.config, ulid)

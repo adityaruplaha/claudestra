@@ -6,7 +6,7 @@ ops/preferences.py reads and writes it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model
 
@@ -22,7 +22,7 @@ class Choice:
     unset: str = "ask the user"  # what holds until the user chooses
 
     @property
-    def annotation(self):
+    def annotation(self) -> Any:
         return Literal[tuple(self.choices)]
 
     def means(self, value) -> str:
@@ -43,7 +43,7 @@ class Text:
     unset: str = "nothing"
 
     @property
-    def annotation(self):
+    def annotation(self) -> Any:
         return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=self.max_length)]
 
     def means(self, value) -> str:

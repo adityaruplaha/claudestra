@@ -31,7 +31,7 @@ from ..errors import Refused
 from ..ops import claude_version
 from ..portable import given_folder
 from ..schema import LaunchSettings
-from ..session import Session
+from ..session import Session, Staffer
 from ..trust import tilde
 from ..vocabulary import Effort, Kind
 from . import listing, prompt, select, ui
@@ -133,11 +133,11 @@ def compacted(m) -> Text:
 
 
 @session_app.command()
-def show(ctx: typer.Context, session: ANY.arg = None) -> Shown:
+def show(ctx: typer.Context, session: Annotated[str | None, ANY.argument] = None) -> Shown:
     """One session in full."""
-    session = ANY.get(session)
-    info = Show(session).perform()
-    s = session.record
+    found = ANY.get(session)
+    info = Show(found).perform()
+    s = found.record
     newest = claude_version.current()
     if s.runs:
         info["claude_versions"] = listing.running_version(s.runs, newest)["claude_versions"]
@@ -170,7 +170,7 @@ def show(ctx: typer.Context, session: ANY.arg = None) -> Shown:
 @session_app.command()
 def summary(
     ctx: typer.Context,
-    sessions: ANY_MANY.arg = None,
+    sessions: Annotated[list[str] | None, ANY_MANY.argument] = None,
     reply_chars: Annotated[int, typer.Option(help="How much of the last reply to show.")] = 1500,
 ) -> Shown:
     """Is a session finished? Its typed prompts, what was relayed, and its last reply."""
@@ -234,7 +234,7 @@ COMPACTABLE = select.Sessions(here=True)
 SPAWN_IN = select.Folder(message="Spawn it in which folder?", help="The folder it works in; asked for at a terminal.")
 
 
-LINE = select.Text("Text:", "the line to type")
+LINE = select.FreeText("Text:", "the line to type")
 
 
 def _sessions(c: Context, refs: list[str], autostart: bool, chooser: select.Sessions | None = None) -> list[Session]:
@@ -242,7 +242,7 @@ def _sessions(c: Context, refs: list[str], autostart: bool, chooser: select.Sess
     if autostart:
         if refs:
             raise fail("autostart takes no names")
-        found = [c.staffer(sid) for sid in c.trust.autostart(c.machine.hostname)]
+        found: list[Session] = [Staffer.find(sid) for sid in c.trust.autostart(c.machine.hostname)]
         if not found:
             raise fail(f"trust.yaml autostarts nothing on {c.machine.hostname}")
         return found
@@ -334,7 +334,7 @@ def lifecycle(
 @session_app.command()
 def start(
     ctx: typer.Context,
-    sessions: STARTABLE.arg = None,
+    sessions: Annotated[list[str] | None, STARTABLE.argument] = None,
     claude: ClaudePath = None,
     effort: ResumedEffort = None,
 ) -> Changes:
@@ -345,7 +345,7 @@ def start(
 @session_app.command()
 def stop(
     ctx: typer.Context,
-    sessions: STOPPABLE.arg = None,
+    sessions: Annotated[list[str] | None, STOPPABLE.argument] = None,
     force: Force = False,
     compact: CompactAtStop = False,
     timeout: StopTimeout = 600.0,
@@ -361,7 +361,7 @@ def stop(
 @session_app.command()
 def restart(
     ctx: typer.Context,
-    sessions: RESTARTABLE.arg = None,
+    sessions: Annotated[list[str] | None, RESTARTABLE.argument] = None,
     claude: ClaudePath = None,
     force: Force = False,
     compact: CompactAtStop = False,
@@ -403,7 +403,7 @@ def restart(
 @session_app.command("type")
 def type_(
     ctx: typer.Context,
-    session: RUNNING.arg = None,
+    session: Annotated[str | None, RUNNING.argument] = None,
     text: Annotated[
         str | None, typer.Argument(help="One line to type; Enter is pressed after it.", show_default=False)
     ] = None,
@@ -420,7 +420,7 @@ def type_(
 @session_app.command()
 def peek(
     ctx: typer.Context,
-    session: RUNNING.arg = None,
+    session: Annotated[str | None, RUNNING.argument] = None,
     lines: Annotated[int, typer.Option("--lines", "-l", help="How many lines of its screen to show.")] = 40,
 ) -> Shown:
     """Show the screen of a session running in claudestra's tmux, without attaching (anyone)."""
@@ -432,7 +432,7 @@ def peek(
 @session_app.command("wait")
 def wait_(
     ctx: typer.Context,
-    sessions: BUSY.arg = None,
+    sessions: Annotated[list[str] | None, BUSY.argument] = None,
     timeout: Annotated[float, typer.Option("--timeout", "-t", help="Seconds to wait before giving up.")] = 3600.0,
 ) -> Shown:
     """Wait until sessions are idle, or have stopped; exits 1 if any is still busy at the timeout (anyone)."""
@@ -449,7 +449,7 @@ def wait_(
 @ui.text_only
 def attach(
     ctx: typer.Context,
-    session: select.Windows().arg = None,
+    session: Annotated[str | None, select.Windows().argument] = None,
 ) -> None:
     """Attach to claudestra's tmux session, at one session's window (the user only). Ctrl-b d detaches."""
     c: Context = ctx.obj
@@ -461,7 +461,7 @@ def attach(
 @session_app.command()
 def compact(
     ctx: typer.Context,
-    session: COMPACTABLE.arg = None,
+    session: Annotated[str | None, COMPACTABLE.argument] = None,
     instructions: Annotated[
         str, typer.Argument(help="What the summary should keep, as /compact takes it.", show_default=False)
     ] = "",
@@ -486,7 +486,7 @@ def compact(
 @session_app.command()
 def spawn(
     ctx: typer.Context,
-    folder: SPAWN_IN.arg = None,
+    folder: Annotated[Path | None, SPAWN_IN.argument] = None,
     prompt: Annotated[str | None, typer.Option("--prompt", help="Its first prompt: the brief.")] = None,
     name: Annotated[str | None, typer.Option("--name", help="Its name, shown and used to reach it.")] = None,
     staff: Annotated[bool, typer.Option("--staff", help="Hire it into the folder, as a specialist.")] = False,
@@ -528,14 +528,14 @@ MOVE_TO = select.Folder(
 )
 
 
-NEW_NAME = select.Text("New name:", "the new name")
+NEW_NAME = select.FreeText("New name:", "the new name")
 
 
 @session_app.command()
 def move(
     ctx: typer.Context,
-    session: STOPPED.arg = None,
-    folder: MOVE_TO.arg = None,
+    session: Annotated[str | None, STOPPED.argument] = None,
+    folder: Annotated[Path | None, MOVE_TO.argument] = None,
     src: Annotated[
         Path | None,
         typer.Option("--from", help="The folder the session is filed under, where its slug alone cannot tell."),
@@ -560,7 +560,7 @@ def move(
 @session_app.command()
 def rename(
     ctx: typer.Context,
-    session: HERE.arg = None,
+    session: Annotated[str | None, HERE.argument] = None,
     name: Annotated[str | None, typer.Argument(help="The new name.", show_default=False)] = None,
 ) -> Changes:
     """Rename a session as /rename does inside one; one running in claudestra's tmux has /rename typed into it. A staffer's staff file follows."""
@@ -585,8 +585,8 @@ FETCHABLE = select.Staffers(help="The session's full ID, or a staffer that works
 @session_app.command()
 def send(
     ctx: typer.Context,
-    session: SENDABLE.arg = None,
-    host: OTHER.arg = None,
+    session: Annotated[str | None, SENDABLE.argument] = None,
+    host: Annotated[str | None, OTHER.argument] = None,
     dest: Annotated[
         str | None, typer.Option("--to", help="The folder on HOST; default: the staffer's staff file.")
     ] = None,
@@ -596,7 +596,7 @@ def send(
     """Move a stopped session from this machine to HOST. The user confirms by typing its ID (docs/architecture.md §6.3)."""
     c: Context = ctx.obj
     s = SENDABLE.get(session)
-    host = OTHER.get(host)
+    there = OTHER.get(host)
 
     changes = Changes()
 
@@ -614,7 +614,7 @@ def send(
 
     changes.one(
         c.name_of(s.id) or s.id,
-        Send(s, host=host, dest=dest, src=src, copy_memory=copy_memory),
+        Send(s, host=there, dest=dest, src=src, copy_memory=copy_memory),
         said="sent; the copy here is in the trash",
         style="",
         confirm=typed_id,
@@ -625,8 +625,8 @@ def send(
 @session_app.command()
 def fetch(
     ctx: typer.Context,
-    session: FETCHABLE.arg = None,
-    host: OTHER.arg = None,
+    session: Annotated[str | None, FETCHABLE.argument] = None,
+    host: Annotated[str | None, OTHER.argument] = None,
     src: Annotated[
         str | None,
         typer.Option(
@@ -640,9 +640,10 @@ def fetch(
 ) -> Changes:
     """Move a stopped session from HOST to this machine: its full ID, or a staffer that works there (the user only)."""
     c: Context = ctx.obj
-    host = OTHER.get(host)
-    session = FETCHABLE.where(on=host, message=f"Which staffer on {host}?").get(session.strip() if session else None)
-    action = Fetch(session, host=host, src=src, dest=given_folder(dest) if dest else None, copy_memory=copy_memory)
+    there = OTHER.get(host)
+    asked = session.strip() if session else None
+    sid = FETCHABLE.where(on=there, message=f"Which staffer on {there}?").get(asked)
+    action = Fetch(sid, host=there, src=src, dest=given_folder(dest) if dest else None, copy_memory=copy_memory)
     changes = Changes()
-    changes.one(c.name_of(session) or session, action, said="fetched; the copy there is in its trash")
+    changes.one(c.name_of(sid) or sid, action, said="fetched; the copy there is in its trash")
     return changes

@@ -100,8 +100,8 @@ def check_slug_rule(on: CheckInput) -> Result:
     seen, bad = 0, []
     for pf in _live(on.fs):
         sid, cwd = pf.session_id, pf.get("cwd")
-        homes = [p.parent.name for p in on.fs.projects.glob(f"*/{sid}.jsonl")]
-        if not homes or not isinstance(cwd, str):
+        homes = [p.parent.name for p in on.fs.projects.glob(f"*/{sid}.jsonl")] if sid else []
+        if sid is None or not homes or not isinstance(cwd, str):
             continue  # a new session has no transcript yet
         seen += 1
         first = on.fs.first_cwd(on.fs.transcript(homes[0], sid))
@@ -196,9 +196,9 @@ def check_bridge_ids(on: CheckInput) -> Result:
     session by its Remote Control ID relies on it, and a mismatch makes that miss rather than find another."""
     seen, bad = 0, []
     for pf in _live(on.fs):
-        b = pf.get("bridgeSessionId")
-        homes = list(on.fs.projects.glob(f"*/{pf.session_id}.jsonl"))
-        if not isinstance(b, str) or not b or not homes:
+        sid, b = pf.session_id, pf.get("bridgeSessionId")
+        homes = list(on.fs.projects.glob(f"*/{sid}.jsonl")) if sid else []
+        if sid is None or not isinstance(b, str) or not b or not homes:
             continue
         cse = {
             str(r["bridgeSessionId"])
@@ -209,7 +209,7 @@ def check_bridge_ids(on: CheckInput) -> Result:
             continue
         seen += 1
         if bridge_suffix(b) not in {bridge_suffix(c) for c in cse}:
-            bad.append(f"{pf.session_id[:8]}: {b} vs {', '.join(sorted(cse))}")
+            bad.append(f"{sid[:8]}: {b} vs {', '.join(sorted(cse))}")
     if not seen:
         return Result("bridge-ids", NA, "no running Remote Control session with bridge records")
     return Result("bridge-ids", WARN if bad else PASS, "; ".join(bad) or f"{seen} sessions' two bridge forms agree")

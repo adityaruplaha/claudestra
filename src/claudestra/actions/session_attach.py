@@ -15,7 +15,7 @@ from .permissions import Kinds
 class Attach(Action):
     verb = "session attach"
     who = Kinds(frozenset({Kind.HUMAN}))
-    needs: list[str] = []
+    needs = []
     locks = False  # this process becomes tmux, which would hold the lock for as long as the user is attached
 
     def __init__(self, session_id: str | None = None, name: str | None = None):

@@ -6,14 +6,14 @@ except for `trash` (moving a sent session's stores to that machine's trash) and 
 JSON object.
 """
 
-import contextlib
 import json
 import os
 import socket
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-with contextlib.suppress(ImportError):  # imported in the package; shipped, these are defined above
+if TYPE_CHECKING or __package__:  # imported in the package; shipped as one script, these are defined above
     from .portable import (
         filed_slug,
         log_line,

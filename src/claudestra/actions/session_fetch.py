@@ -26,7 +26,7 @@ class Fetch(Action):
     ):
         super().__init__(session_id)
         self.host, self.src, self.dest, self.copy_memory = host, src, dest, copy_memory
-        self.fetching: transfer.Fetching | None = None
+        self.fetching: transfer.Fetching  # made by check()
 
     def transport(self) -> Transport:
         conf = self.context.trust.machines.get(self.host.lower())

@@ -101,7 +101,7 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 - `fix-name`, `staff describe`, and `staff history add` also allow the staffer itself.
 - The `open-items` actions apply to the manager that owns the item, and allow that manager and you. Managers cannot change each other's items, even when one reports to the other.
 - For `staff hire` and `session spawn`, the columns give the relation the caller would have to the new staffer.
-- Rotating a staffer that has a scope or starts at login changes `trust.yaml`, so it follows the `staff rotate:named-in-trust` rule instead of the `staff rotate` rule.
+- Rotating a staffer that has a scope, tags of its own, or starts at login changes `trust.yaml`, so it follows the `staff rotate:named-in-trust` rule instead of the `staff rotate` rule.
 - `staff rotate` only logs a rotation, for a stopped staffer; its next start carries it out, so who may rotate is settled when the rotation is logged, and whoever starts the staffer needs only the `session start` rule.
 - `trash restore:own-folder` is the rule `trash restore` applies to a manager, based on the folder the trashed session worked in. By default it allows no one.
 - Only you can start, stop, or rename a session that is not on the staff.

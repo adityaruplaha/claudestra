@@ -20,7 +20,7 @@ UNSET = Permission()  # an action whose rule trust.yaml leaves at its default
 class ChangePermissions(Action):
     verb = "permissions"
     who = Kinds(frozenset({Kind.HUMAN}))
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, mode: str, key: str | None = None, who: str | None = None):
         super().__init__(key)

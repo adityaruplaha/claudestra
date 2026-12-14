@@ -47,7 +47,7 @@ def test_the_older_copy_counts_but_the_users_settings_come_first(home: Home):
     assert doctor(home).status == FAIL
 
 
-def test_managed_settings_win_and_cannot_be_overridden(home: Home, tmp_path: Path, as_him):
+def test_managed_settings_win_and_cannot_be_overridden(home: Home, tmp_path: Path, as_the_user):
     managed = tmp_path / "etc" / "managed-settings.json"
     managed.parent.mkdir(parents=True)
     managed.write_text(json.dumps({"remoteControlAtStartup": False}))
@@ -65,7 +65,7 @@ def test_a_staffers_folder_can_turn_it_off_there(home: Home):
     assert r.status == FAIL and "settings.local.json turns it off" in r.detail and "propose" not in r.detail
 
 
-def test_enable_sets_it_and_keeps_the_rest(home: Home, as_him):
+def test_enable_sets_it_and_keeps_the_rest(home: Home, as_the_user):
     home.settings.write_text(json.dumps({"model": "opus", "remoteControlAtStartup": False}))
     r = run(app, ["install", "remote-control", "--dry-run"])
     assert r.exit_code == 0 and "would set" in r.output and "false" in home.settings.read_text()
@@ -74,7 +74,7 @@ def test_enable_sets_it_and_keeps_the_rest(home: Home, as_him):
     assert "is on" in run(app, ["install", "remote-control", "-y"]).output
 
 
-def test_only_the_user_may_enable_it(home: Home, as_him):
+def test_only_the_user_may_enable_it(home: Home, as_the_user):
     from claudestra.caller import Caller
 
     home.settings.write_text("{}")
@@ -88,7 +88,7 @@ def test_off_in_ignores_the_users_own_settings_seen_from_home(home: Home):
     assert rc.off_in(home.setup()[0], home.home) == []
 
 
-def test_check_reports_a_badly_edited_preferences_file_and_setting_one_repairs_it(home: Home, as_him):
+def test_check_reports_a_badly_edited_preferences_file_and_setting_one_repairs_it(home: Home, as_the_user):
     from claudestra.ops import preferences as prefs
 
     f = home.config / "preferences.yaml"

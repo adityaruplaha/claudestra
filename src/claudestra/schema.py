@@ -11,7 +11,7 @@ given, pydantic's message alone.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Annotated, Any
 
 from pydantic import (
@@ -69,7 +69,8 @@ class CommandPermissions(Sparse):
     its own name each case of the command that has a rule of its own, with that rule's."""
 
     model_config = ConfigDict(extra="allow", frozen=True)
-    __pydantic_extra__: dict[str, Permission] = Field(init=False)
+    # How pydantic has a model say what its extra fields hold, which narrows the base class's own declaration.
+    __pydantic_extra__: dict[str, Permission] = Field(init=False)  # pyright: ignore[reportIncompatibleVariableOverride]
 
     allow: list[str] = []
     deny: list[str] = []
@@ -314,7 +315,7 @@ def read[M: BaseModel](
     raw: dict,
     where: str,
     errors: list[str],
-    wording: dict[str, str],
+    wording: Mapping[str, str],
     entry: Callable[[tuple], tuple],
     unknown: str = "is not something this file holds",
     drops: bool = True,

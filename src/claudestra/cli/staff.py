@@ -4,7 +4,7 @@ scope and autostart, a folder here for one that lives elsewhere, and their histo
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.text import Text
@@ -28,7 +28,8 @@ from ..context import Context
 from ..errors import NeedsDescription
 from ..ops import preferences as prefs
 from ..schema import LaunchSettings
-from ..trust import tilde
+from ..session import Staffer
+from ..trust import StaffFile, tilde
 from ..vocabulary import Effort, Scope
 from . import listing, prompt, select
 from .base import staff_app
@@ -42,13 +43,13 @@ HIRABLE = select.Sessions(staff=False, here=True)
 STAFFER = select.Staffers()
 
 
-DESCRIPTION = select.Text("Description:", "what it works on")
+DESCRIPTION = select.FreeText("Description:", "what it works on")
 
 
-REASON = select.Text("Reason:", "the reason, with --reason")
+REASON = select.FreeText("Reason:", "the reason, with --reason")
 
 
-OLD_SESSION = select.Text("Old session ID:", "the old session's full ID")
+OLD_SESSION = select.FreeText("Old session ID:", "the old session's full ID")
 
 
 def _bound_device(sid: str) -> bool:
@@ -117,7 +118,7 @@ def staff_list(
 
     here = [sf for sf in staff if sf.folder is not None]
     if Cli.current().options.json or not tree:
-        return listing.Listing(
+        return listing.Listing[StaffFile](
             [
                 listing.Column("name", lambda sf: listing.name(sf.name)),
                 listing.Column("session", session_cell),
@@ -152,7 +153,8 @@ def staff_list(
                 f"  {scope_ + ' scope, ' if scope_ else ''}{tilde(sf.folder, c.fs.home)}", style="dim"
             )
             b = boss(sf)
-            if b not in nodes and not t_.resident(sf, lives_here):  # it answers to a staffer on another machine
+            # One that answers to a staffer on another machine; the user is always placed.
+            if b is not None and b not in nodes and not t_.resident(sf, lives_here):
                 label += Text(f"  lives on {t_.home(sf, lives_here)}, answers to {c.name_of(b) or b[:8]}", style="dim")
             nodes[sf.session] = nodes.get(b, root).add(label)
         pending = [sf for sf in pending if sf not in placed]
@@ -162,7 +164,7 @@ def staff_list(
 @staff_app.command()
 def hire(
     ctx: typer.Context,
-    session: HIRABLE.arg = None,
+    session: Annotated[str | None, HIRABLE.argument] = None,
     name: Annotated[str | None, typer.Option("--name", help="Its name on the staff; default: its title.")] = None,
     folder: Annotated[
         Path | None,
@@ -189,11 +191,10 @@ def hire(
 @staff_app.command()
 def dismiss(
     ctx: typer.Context,
-    staffer: STAFFER.arg = None,
+    staffer: Annotated[str | None, STAFFER.argument] = None,
 ) -> Changes:
     """Take a staffer off the staff; its session and any scope are kept, and `claudestra staff hire` brings it back."""
-    c: Context = ctx.obj
-    st = c.staffer(STAFFER.get(staffer))
+    st = Staffer.find(STAFFER.get(staffer))
     changes = Changes()
     changes.one(st.staff_file.name, Dismiss(st), said="dismissed; `claudestra staff hire` brings it back")
     return changes
@@ -202,7 +203,7 @@ def dismiss(
 @staff_app.command()
 def rotate(
     ctx: typer.Context,
-    staffer: STAFFER.arg = None,
+    staffer: Annotated[str | None, STAFFER.argument] = None,
     prompt: Annotated[
         str | None,
         typer.Option(
@@ -233,8 +234,7 @@ def rotate(
     new session takes its place, keeping its name, description, folders, scope and autostart, and the old session,
     if it has a transcript here, goes to the trash (as dismiss allows; one with a scope or autostart, the user's).
     A running staffer is refused; logging again replaces the rotation pending, and --cancel drops it."""
-    c: Context = ctx.obj
-    st = c.staffer(STAFFER.get(staffer))
+    st = Staffer.find(STAFFER.get(staffer))
     changes = Changes()
     if cancel:
         changes.one(st.staff_file.name, CancelRotation(st))
@@ -253,15 +253,14 @@ def rotate(
 @staff_app.command()
 def describe(
     ctx: typer.Context,
-    staffer: STAFFER.arg = None,
+    staffer: Annotated[str | None, STAFFER.argument] = None,
     description: Annotated[
         str | None,
         typer.Argument(help="What it works on now; asked for at a terminal if not given.", show_default=False),
     ] = None,
 ) -> Changes:
     """Change what a staffer works on, as its staff file says (whoever may hire it, and the staffer itself)."""
-    c: Context = ctx.obj
-    st = c.staffer(STAFFER.get(staffer))
+    st = Staffer.find(STAFFER.get(staffer))
     description = DESCRIPTION.get(description, st.staff_file.description)
     changes = Changes()
     changes.one(st.staff_file.name, Describe(st, description=description), said="described")
@@ -276,12 +275,11 @@ local_folder_app = staff_app.group(
 @local_folder_app.command("assign")
 def local_folder_assign(
     ctx: typer.Context,
-    staffer: ELSEWHERE.arg = None,
-    folder: LOCAL_FOLDER.arg = None,
+    staffer: Annotated[str | None, ELSEWHERE.argument] = None,
+    folder: Annotated[Path | None, LOCAL_FOLDER.argument] = None,
 ) -> Changes:
     """Give a staffer that lives on another machine a folder on this one, in its staff file."""
-    c: Context = ctx.obj
-    st = c.staffer(ELSEWHERE.get(staffer))
+    st = Staffer.find(ELSEWHERE.get(staffer))
     folder = LOCAL_FOLDER.get(folder)
     changes = Changes()
     changes.one(
@@ -293,10 +291,11 @@ def local_folder_assign(
 
 
 @local_folder_app.command("remove")
-def local_folder_remove(ctx: typer.Context, staffer: ELSEWHERE_WITH_FOLDER.arg = None) -> Changes:
+def local_folder_remove(
+    ctx: typer.Context, staffer: Annotated[str | None, ELSEWHERE_WITH_FOLDER.argument] = None
+) -> Changes:
     """Take this machine's folder out of the staff file of a staffer that lives on another machine."""
-    c: Context = ctx.obj
-    st = c.staffer(ELSEWHERE_WITH_FOLDER.get(staffer))
+    st = Staffer.find(ELSEWHERE_WITH_FOLDER.get(staffer))
     changes = Changes()
     changes.one(st.staff_file.name, RemoveLocalFolder(st), said="removed")
     return changes
@@ -308,7 +307,7 @@ def local_folder_list_missing(ctx: typer.Context) -> Shown:
     they are bound to their own machines (`claudestra preferences list`)."""
     c: Context = ctx.obj
     missing = MissingLocalFolders().perform()
-    return listing.Listing(
+    return listing.Listing[StaffFile](
         [
             listing.Column("name", lambda sf: listing.name(sf.name)),
             listing.Column("session", lambda sf: listing.short_id(sf.session)),
@@ -327,11 +326,11 @@ history_app = staff_app.group(
 
 
 @history_app.command("list")
-def history_list(ctx: typer.Context, staffer: STAFFER.arg = None) -> Shown:
+def history_list(ctx: typer.Context, staffer: Annotated[str | None, STAFFER.argument] = None) -> Shown:
     """A staffer's history, oldest first: the sessions it had before, with when and why each was rotated, and its hires, dismissals, renames and descriptions on this machine (anyone)."""
     sid = STAFFER.get(staffer)
     entries = StaffHistoryList(sid).perform()
-    return listing.Listing(
+    return listing.Listing[dict[str, Any]](
         [
             listing.Column("at", lambda r: listing.dim(r["at"])),
             listing.Column("event", lambda r: Text(r["event"], style="cyan")),
@@ -346,7 +345,7 @@ def history_list(ctx: typer.Context, staffer: STAFFER.arg = None) -> Shown:
 @history_app.command("add")
 def history_add(
     ctx: typer.Context,
-    staffer: STAFFER.arg = None,
+    staffer: Annotated[str | None, STAFFER.argument] = None,
     session: Annotated[str | None, typer.Argument(help="The full ID of the session it had before.")] = None,
     at: Annotated[
         str | None, typer.Option("--at", help="When it was given up, as an ISO time with its UTC offset; default now.")
@@ -354,8 +353,7 @@ def history_add(
     reason: Annotated[str | None, typer.Option("--reason", help="Why; asked for at a terminal if not given.")] = None,
 ) -> Changes:
     """Record a session a staffer had before, as rotate does (who may describe it, and the staffer itself)."""
-    c: Context = ctx.obj
-    st = c.staffer(STAFFER.get(staffer))
+    st = Staffer.find(STAFFER.get(staffer))
     old = OLD_SESSION.get(session)
     changes = Changes()
     changes.one(st.staff_file.name, StaffHistoryAdd(st, session_id=old, at=at, reason=REASON.get(reason)))
@@ -373,7 +371,7 @@ SCOPE = select.OneOf(
 @staff_app.command()
 def scope(
     ctx: typer.Context,
-    staffer: STAFFER.arg = None,
+    staffer: Annotated[str | None, STAFFER.argument] = None,
     value: Annotated[
         str | None,
         typer.Argument(
@@ -403,7 +401,7 @@ ON_OFF = select.OneOf({"on": "its login unit starts it", "off": "it is started b
 @staff_app.command()
 def autostart(
     ctx: typer.Context,
-    staffer: STAFFER.arg = None,
+    staffer: Annotated[str | None, STAFFER.argument] = None,
     value: Annotated[
         str | None,
         typer.Argument(help="on or off; picked at a terminal, and left out off one, what it is.", show_default=False),

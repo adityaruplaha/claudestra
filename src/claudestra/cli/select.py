@@ -2,7 +2,7 @@
 
 A selector is declared once for a kind of argument, with what the command allows (`Sessions(staff=False,
 running=False)`, `Staffers(scoped=True)`), and gives three things from those same restrictions, so they
-never disagree: the command-line argument with its help and shell completion (`.arg`), the list a person
+never disagree: the command-line argument with its help and shell completion (`.argument`), the list a person
 picks from at a terminal, and the value a token names (`.get`). Given on the command line, a value is used
 as given; left out at a terminal, it is picked from the list; left out with no terminal, which is how a
 session runs claudestra, the command refuses and names what to give. `.where(...)` narrows a selector
@@ -14,7 +14,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any, Self
 
 import typer
 
@@ -24,6 +24,7 @@ from ..errors import Refused
 from ..ops import open_items as items_ops
 from ..ops import trash as trash_ops
 from ..portable import given_folder
+from ..session import Session
 from ..trust import expand, tilde
 from . import listing, prompt
 from .prompt import Choice
@@ -52,10 +53,13 @@ class Selector:
         self.message = message or self.message
         self.help = help or self.help
 
-    def where(self, **narrower) -> Selector:
-        """A copy narrowed further, with what is only known as the command runs."""
+    def where(self, **narrower: Any) -> Self:
+        """A copy narrowed further, with what is only known as the command runs: a restriction or a wording this
+        kind of selector has, by its name."""
         other = copy.copy(self)
         for k, v in narrower.items():
+            if not hasattr(other, k):
+                raise TypeError(f"{type(self).__name__} has no {k!r} to narrow")
             setattr(other, k, v)
         return other
 
@@ -89,16 +93,14 @@ class Selector:
             return []
 
     @property
-    def arg(self) -> Any:
-        """The Typer argument: optional, with this selector's help and completion."""
-        kind = list[str] | None if self.many else str | None
-        return Annotated[
-            kind, typer.Argument(help=self.help, autocompletion=self.complete, show_default=False, metavar=None)
-        ]
+    def argument(self) -> Any:
+        """What makes a parameter of a command this selector's argument: `Annotated[str | None, X.argument]`, or
+        `list[str] | None` for a selector of many. Optional, with this selector's help and completion."""
+        return typer.Argument(help=self.help, autocompletion=self.complete, show_default=False, metavar=None)
 
 
 def _resolve_session(token: str):
-    return _context().session(token)
+    return Session.find(token)
 
 
 class Sessions(Selector):
@@ -276,7 +278,8 @@ class Projects(Selector):
         c = _context()
         t = c.trust
         managers = sorted((sf for sf in t.staff if t.scope(sf.session)), key=lambda f: f.name)
-        return [("all", (listing.Text("all", style="bold"), "", ""))] + [
+        everyone: list[Choice] = [("all", (listing.Text("all", style="bold"), "", ""))]
+        return everyone + [
             (sf.session, (listing.name(sf.name), listing.scope(t.scope(sf.session)), listing.where(c, sf)))
             for sf in managers
         ]
@@ -326,7 +329,8 @@ class OneOf(Selector):
 
 
 class Folder(Selector):
-    """A folder on this machine, made absolute; typed at a terminal. The shell completes paths itself."""
+    """A folder on this machine, made absolute. Left out at a terminal, it is asked for with the folder picker,
+    which starts in `start` or the home folder. On the command line the shell completes it, as it does any path."""
 
     what = "the folder"
     message = "Which folder?"
@@ -338,8 +342,9 @@ class Folder(Selector):
         return given_folder(token)
 
     @property
-    def arg(self) -> Any:
-        return Annotated[Path | None, typer.Argument(help=self.help, file_okay=False, show_default=False)]
+    def argument(self) -> Any:
+        """As any selector's, for a parameter typed `Path | None`."""
+        return typer.Argument(help=self.help, file_okay=False, show_default=False)
 
 
 class Taggable(Selector):
@@ -359,11 +364,11 @@ class Taggable(Selector):
         tagged = dict(c.trust.protected_raw.get(mc.hostname, [])) if mc else {}
         here = host.lower() == c.machine.hostname.lower()
         filed = {tilde(s.folder, c.fs.home) for s in c.model.sessions.values() if s.folder} if here else set()
-        folders = [
+        folders: list[Choice] = [
             (f, (listing.dim("folder"), "", listing.name(f), listing.tag_set(tagged.get(f, ()))))
             for f in sorted(set(tagged) | filed)
         ]
-        sessions = (
+        sessions: list[Choice] = (
             [
                 (
                     s.session_id,
@@ -398,7 +403,7 @@ def target(token: str, host: str | None = None, kind: str | None = None) -> Path
     return expand(token, mc.home)
 
 
-class Text(Selector):
+class FreeText(Selector):
     """Free text, typed at a terminal, with a default to edit."""
 
     def __init__(self, message: str, what: str, default: str = "", **kw):

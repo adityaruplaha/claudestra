@@ -43,7 +43,7 @@ class Tags(Action):
 
     verb = "tags"
     who = Kinds(frozenset({Kind.HUMAN}), frozenset({Kind.DEVICE}))
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, target: Path | str, change: Changed | Exactly, host: str | None = None):
         super().__init__(target)
@@ -75,7 +75,8 @@ class Tags(Action):
         self.now = c.trust.own_tags(self.object, self.host or c.machine.hostname)
         self.add, self.remove = self.change.of(self.now)
         given = self.add | self.remove
-        if not given or (unknown := sorted(t for t in given if t not in Tag)):
+        unknown = sorted(t for t in given if t not in Tag)
+        if not given or unknown:
             raise Refused(f"say which tags: {', '.join(Tag)}" + (f"; not {', '.join(unknown)}" if given else ""))
         if both := self.add & self.remove:
             raise Refused(f"{', '.join(sorted(both))} is both added and removed")

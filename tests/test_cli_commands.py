@@ -32,7 +32,7 @@ def as_unscoped(home: Home) -> None:
 # --- each changing command: its plan, a dry run that changes nothing, and a real run where cheap ---------
 
 
-def test_move_and_trash_and_restore_and_purge(home: Home, as_him, tmp_path: Path):
+def test_move_and_trash_and_restore_and_purge(home: Home, as_the_user, tmp_path: Path):
     w, x = home.folder("w"), home.folder("x")
     tr = aged(home.transcript(A, w))
     r = run(app, ["session", "move", A, str(x), "--dry-run"])
@@ -52,7 +52,9 @@ def test_move_and_trash_and_restore_and_purge(home: Home, as_him, tmp_path: Path
     assert r.exit_code == 0 and "nothing in the trash passes" in r.output
 
 
-def test_purge_named_entries_or_moved_copies_and_tick_them_at_a_terminal(home: Home, as_him, at_terminal: Scripted):
+def test_purge_named_entries_or_moved_copies_and_tick_them_at_a_terminal(
+    home: Home, as_the_user, at_terminal: Scripted
+):
 
     fs, _, _ = home.setup()
     made = []
@@ -77,7 +79,7 @@ def test_purge_named_entries_or_moved_copies_and_tick_them_at_a_terminal(home: H
     assert r.exit_code == 0 and not made[0].exists()
 
 
-def test_trash_and_purge_take_each_thing_on_its_own(home: Home, as_him):
+def test_trash_and_purge_take_each_thing_on_its_own(home: Home, as_the_user):
     """Given several things, trash add and a named purge do each that may be done and report the rest, as
     one action on each (docs/design.md §2)."""
     aged(home.transcript(A, home.folder("w")))
@@ -91,7 +93,7 @@ def test_trash_and_purge_take_each_thing_on_its_own(home: Home, as_him):
     assert r.exit_code == 1 and "deleted" in r.output and not entry.exists()
 
 
-def test_start_stop_compact_and_type_plans(home: Home, as_him):
+def test_start_stop_compact_and_type_plans(home: Home, as_the_user):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     claude = ["--claude", "/bin/sh"]
@@ -105,7 +107,7 @@ def test_start_stop_compact_and_type_plans(home: Home, as_him):
     assert r.exit_code == 1 and "not running in claudestra's tmux" in r.output
 
 
-def test_trust_and_audit_fix_and_the_login_unit_dry_runs(home: Home, as_him):
+def test_trust_and_audit_fix_and_the_login_unit_dry_runs(home: Home, as_the_user):
     tr = home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     with tr.open("a") as fh:
@@ -140,7 +142,7 @@ def test_an_unscoped_session_is_refused(home: Home, as_unscoped):
     assert Session(A).here
 
 
-def test_preamble_refuses_a_config_with_errors_and_a_failing_doctor_check(home: Home, as_him):
+def test_preamble_refuses_a_config_with_errors_and_a_failing_doctor_check(home: Home, as_the_user):
     aged(home.transcript(A, home.folder("w")))
     (home.config / "staff.d" / "not-a-session-id.yaml").write_text('name: "x"\nfolder: {}\ndescription: d\n')
     r = run(app, ["session", "rename", A, "new", "-y"])
@@ -173,7 +175,7 @@ def test_restricted_mode_is_announced_first_on_stderr(home: Home, monkeypatch: p
     assert json.loads(r.stdout)[0]["session"] == A  # the --json output on stdout stays clean
 
 
-def test_no_banner_without_claude(home: Home, as_him):
+def test_no_banner_without_claude(home: Home, as_the_user):
     home.transcript(A, home.folder("w"))
     r = run(app, ["session", "list"])
     assert "restricted mode" not in r.output
@@ -224,7 +226,9 @@ def test_send_and_fetch_as_actions(home: Home, tmp_path: Path, monkeypatch: pyte
     assert plans[0].lines[0].startswith("warning: a device scope")
 
 
-def test_send_on_the_command_line_needs_the_full_id_typed(home: Home, as_him, at_terminal: Scripted, tmp_path: Path):
+def test_send_on_the_command_line_needs_the_full_id_typed(
+    home: Home, as_the_user, at_terminal: Scripted, tmp_path: Path
+):
     lt, _, far_home = far_side(tmp_path)
     (far_home / "dest").mkdir()
     tr = aged(home.transcript(A, home.folder("work")))
@@ -238,7 +242,7 @@ def test_send_on_the_command_line_needs_the_full_id_typed(home: Home, as_him, at
     assert r.exit_code == 0 and tr.exists()
 
 
-def test_every_reading_command_prints(home: Home, as_him):
+def test_every_reading_command_prints(home: Home, as_the_user):
     tr = home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     for args, expect in (
@@ -257,7 +261,7 @@ def test_every_reading_command_prints(home: Home, as_him):
     assert tr.exists()
 
 
-def test_hire_and_dismiss_on_the_command_line(home: Home, as_him):
+def test_hire_and_dismiss_on_the_command_line(home: Home, as_the_user):
     home.transcript(A, home.folder("w"))
     r = run(app, ["staff", "hire", A, "--description", "Works on w.", "--dry-run"])
     assert r.exit_code == 0 and f"hire {A}" in r.output and not (home.config / "staff.d" / f"{A}.yaml").exists()
@@ -278,7 +282,7 @@ def test_the_login_unit_runs_autostart_and_nothing_else(home: Home):
     assert r.exit_code == 1 and "refused: the login unit only runs `claudestra autostart`" in r.output
 
 
-def test_every_reading_command_prints_json(home: Home, as_him):
+def test_every_reading_command_prints_json(home: Home, as_the_user):
     aged(home.transcript(A, home.folder("w")))
     home.staff_file(A, "one", {HERE: "~/w"})
     for args in (
@@ -300,7 +304,7 @@ def test_a_fresh_machine_can_be_described(home: Home, monkeypatch: pytest.Monkey
     assert "does not match trust.yaml" not in r.output
 
 
-def test_the_log_says_who_did_it_and_is_the_one_claudestra_wrote(home: Home, as_him):
+def test_the_log_says_who_did_it_and_is_the_one_claudestra_wrote(home: Home, as_the_user):
     """What a change logs names its caller, and `log` reads the log that change was written to."""
     aged(home.transcript(A, home.folder("w")))
     assert run(app, ["trash", "add", A, "--recent-minutes", "0", "-y"]).exit_code == 0
@@ -310,7 +314,7 @@ def test_the_log_says_who_did_it_and_is_the_one_claudestra_wrote(home: Home, as_
     assert [(e["action"], e["subject"], e["caller"]) for e in written] == [("trash add", A, HUMAN.describe())]
 
 
-def test_the_log_reads_every_line_ever_written_to_it(home: Home, as_him):
+def test_the_log_reads_every_line_ever_written_to_it(home: Home, as_the_user):
     """A line holds what its writer knew: one written by the other machine's side of a transfer has fields of its
     own and no time, and each is shown as it was written. What is not an entry is passed over."""
     aged(home.transcript(A, home.folder("w")))
@@ -329,7 +333,7 @@ def test_the_log_reads_every_line_ever_written_to_it(home: Home, as_him):
     ]
 
 
-def test_a_plan_that_changed_since_it_was_shown_is_not_run(home: Home, as_him, at_terminal: Scripted):
+def test_a_plan_that_changed_since_it_was_shown_is_not_run(home: Home, as_the_user, at_terminal: Scripted):
     """Of several things planned together, one whose plan is no longer the one shown when the user answers is
     refused, and the others run."""
     grown = aged(home.transcript(A, home.folder("w")))
@@ -346,7 +350,7 @@ def test_a_plan_that_changed_since_it_was_shown_is_not_run(home: Home, as_him, a
     assert grown.exists() and [B in e.name for e, _ in trash_ops.entries(home.setup()[0])] == [True]
 
 
-def test_a_session_filed_under_two_slugs_is_not_compacted(home: Home, as_him):
+def test_a_session_filed_under_two_slugs_is_not_compacted(home: Home, as_the_user):
     home.transcript(A, home.folder("w"))
     home.transcript(A, home.folder("v"))
     r = run(app, ["session", "compact", A, "--claude", "/bin/sh", "--dry-run"])

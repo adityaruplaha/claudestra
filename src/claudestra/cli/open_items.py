@@ -29,7 +29,7 @@ ITEM = select.OpenItems()
 PROJECT = select.Projects()
 MANAGER = select.Staffers(scoped=True, message="Whose project?", help="The manager it goes to; picked at a terminal.")
 TARGET = select.Staffers(message="To whom?", help="A manager, or a specialist; picked at a terminal.")
-TITLE = select.Text("Title:", "a title")
+TITLE = select.FreeText("Title:", "a title")
 
 All = Annotated[bool, typer.Option("--all", help="Every manager's open items, on every machine.")]
 State = Annotated[str | None, typer.Option("--state", help="open, waiting or blocked.")]
@@ -39,10 +39,9 @@ Description = Annotated[str | None, typer.Option("--description", help="A short 
 
 
 def _rows(c, found: list[tuple[str, OpenItem]], owners: bool, empty: str) -> Shown:
-    columns = [listing.Column("item", lambda p: listing.item_id(p[1].id))]
-    if owners:
-        columns.append(listing.Column("manager", lambda p: listing.staffer_name(c, p[0])))
-    columns += [
+    columns: list[listing.Column[tuple[str, OpenItem]]] = [
+        listing.Column("item", lambda p: listing.item_id(p[1].id)),
+        *([listing.Column("manager", lambda p: listing.staffer_name(c, p[0]))] if owners else []),
         listing.Column("title", lambda p: p[1].title),
         listing.Column("state", lambda p: listing.item_state(p[1])),
         listing.Column("waiting on", lambda p: _wait(c, p[1].waiting_on)),
@@ -58,7 +57,7 @@ def _record(item: OpenItem) -> dict:
 
 
 def _wait(c, value: str | None) -> Text:
-    return Text(value, style="magenta") if value in Awaited else listing.staffer_name(c, value)
+    return Text(value, style="magenta") if value and value in Awaited else listing.staffer_name(c, value)
 
 
 def _whose(c: Context, session: str | None, everything: bool) -> tuple[str | None, bool]:
@@ -74,7 +73,7 @@ def _whose(c: Context, session: str | None, everything: bool) -> tuple[str | Non
 @open_items_app.command("list")
 def list_(
     ctx: typer.Context,
-    session: PROJECT.arg = None,
+    session: Annotated[str | None, PROJECT.argument] = None,
     everything: All = False,
     waiting_on: WaitingOn = None,
 ) -> Shown:
@@ -89,7 +88,7 @@ def list_(
 def search(
     ctx: typer.Context,
     text: Annotated[str, typer.Argument(help="Text in the title, description or where, in any case.")],
-    session: PROJECT.arg = None,
+    session: Annotated[str | None, PROJECT.argument] = None,
     everything: All = False,
 ) -> Shown:
     """The open items in a project whose title, description or where holds the text; --all for every manager's."""
@@ -100,7 +99,7 @@ def search(
 
 
 @open_items_app.command()
-def get(ctx: typer.Context, item: ITEM.arg = None) -> Shown:
+def get(ctx: typer.Context, item: Annotated[str | None, ITEM.argument] = None) -> Shown:
     """One open item in full: its manager, when it was made, and every field."""
     c: Context = ctx.obj
     owner, i = OpenItemGet(ITEM.get(item)).perform()
@@ -154,7 +153,7 @@ def add(
 @open_items_app.command()
 def update(
     ctx: typer.Context,
-    item: ITEM.arg = None,
+    item: Annotated[str | None, ITEM.argument] = None,
     title: Annotated[str | None, typer.Option("--title", help="A new title.")] = None,
     description: Description = None,
     state: State = None,
@@ -170,7 +169,7 @@ def update(
 
 
 @open_items_app.command()
-def delete(ctx: typer.Context, item: ITEM.arg = None) -> Changes:
+def delete(ctx: typer.Context, item: Annotated[str | None, ITEM.argument] = None) -> Changes:
     """Delete an open item once its manager has checked the work is done (its manager's, or the user's)."""
     ulid = ITEM.get(item)
     changes = Changes()
@@ -179,7 +178,11 @@ def delete(ctx: typer.Context, item: ITEM.arg = None) -> Changes:
 
 
 @open_items_app.command()
-def reassign(ctx: typer.Context, item: ITEM.arg = None, to: TARGET.arg = None) -> Changes:
+def reassign(
+    ctx: typer.Context,
+    item: Annotated[str | None, ITEM.argument] = None,
+    to: Annotated[str | None, TARGET.argument] = None,
+) -> Changes:
     """Give an open item to a manager on this machine, or to a specialist, held by it in its manager's project (its manager's, or the user's)."""
     ulid = ITEM.get(item)
     changes = Changes()

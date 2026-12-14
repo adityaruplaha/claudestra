@@ -19,7 +19,7 @@ from .permissions import Kinds, described
 class ChangeMachine(Action):
     verb = "machine"
     who = Kinds(frozenset({Kind.HUMAN}))
-    needs: list[str] = []
+    needs = []
     machine_known = False  # it is how a machine gets into trust.yaml, or out of it when its ID has changed
 
     def __init__(

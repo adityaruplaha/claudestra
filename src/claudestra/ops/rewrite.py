@@ -51,7 +51,7 @@ def _lines(path: Path, mapped: Callable[[str], str | None]) -> tuple[list[str], 
                 rec = None
             cwd = rec.get("cwd") if isinstance(rec, dict) else None
             new = mapped(cwd) if isinstance(cwd, str) else None
-            if new is None or new == cwd:
+            if not isinstance(rec, dict) or new is None or new == cwd:
                 out.append(line)
                 continue
             changed[cwd] = changed.get(cwd, 0) + 1

@@ -1,28 +1,51 @@
 """`claudestra audit --fix`: fix the trivial drift the audit finds, as a development tool's --fix does.
 
-An audit error that claudestra can fix safely says how (`AuditError.fix()`, audit_errors.py): today, an
-staffer's staff file name following its session's title (NameMismatch). A folder change is only reported, never
+`FIXES` names each kind of audit error claudestra can fix safely, with the action that fixes it: a staffer's
+staff file name following its session's title (NameMismatch). A folder change is only reported, never
 followed, since following one could widen a manager's reach. Each fix is authorized on its own; the ones
 the caller may take run together, all or nothing, and the rest are reported as skipped, with the reason.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from ..audit_errors import AuditError, NameMismatch
 from ..errors import Refused
 from ..ops.common import Logged, Undo
 from ..plan import Did, Plan, note
+from ..session import Staffer
+from .audit import Audit
 from .base import Action
 from .permissions import Anyone
+from .set_staff_name import SetStaffName
 from .steps import Part, Steps
+
+
+def _name_follows_title(error: AuditError) -> Action | None:
+    try:
+        return SetStaffName(Staffer.find(error.subject))
+    except Refused:
+        return None  # off the staff since the audit read it
+
+
+# The kinds of audit error claudestra fixes, each with what makes the action that fixes one of them. That action
+# is one that can be put back (`reversible`), since the fixes of one audit are made all or nothing.
+FIXES: dict[type[AuditError], Callable[[AuditError], Action | None]] = {NameMismatch: _name_follows_title}
+
+
+def fix_of(error: AuditError) -> Action | None:
+    """The action that fixes an audit error, or None where fixing it needs the user's judgement."""
+    make = FIXES.get(type(error))
+    return make(error) if make else None
 
 
 class FixAudit(Action):
     verb = "audit --fix"
     who = Anyone("each fix is authorized as its own verb")
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, reports: list[str] | None = None):
         super().__init__()
@@ -32,12 +55,10 @@ class FixAudit(Action):
         self.results: list[Any] = []  # what each fix did, once they have run
 
     def check(self) -> None:
-        from .audit import Audit
-
         self.fixes, self.skipped = [], []
         for errors in Audit(self.reports).perform().values():
             for error in errors:
-                if (fix := error.fix()) is None:
+                if (fix := fix_of(error)) is None:
                     continue
                 if not fix.reversible:
                     raise TypeError(f"{fix.verb} cannot be undone, so it is no fix of an audit")

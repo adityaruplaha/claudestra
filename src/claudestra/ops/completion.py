@@ -72,7 +72,7 @@ def installed(shell: str | None, home: Path) -> str | None:
 
 
 @dataclass(frozen=True)
-class Step:
+class FileChange:
     """One thing an install or an uninstall does to a file: the file, the text it is left holding (None: it is
     removed), and what that is called, as an order: "write …", "remove …"."""
 
@@ -81,40 +81,40 @@ class Step:
     order: str
 
 
-def plan_install(shell: str, home: Path) -> list[Step]:
+def plan_install(shell: str, home: Path) -> list[FileChange]:
     """What installing completion for `shell` takes: its script written, and the line that loads it added to the
     shell's startup file; nothing where both are in place."""
     target, rc = files(shell, home)
-    steps = []
+    changes = []
     if not target.is_file() or target.read_text() != script(shell):
-        steps.append(Step(target, script(shell), f"write {target}"))
+        changes.append(FileChange(target, script(shell), f"write {target}"))
     if rc is not None:
         text = rc.read_text() if rc.is_file() else ""
         want = line(shell, target)
         if want not in text:
             lines = without_ours(text.splitlines(), ours, [want])  # an older line of ours goes
-            steps.append(Step(rc, "\n".join(lines) + "\n", f"add to {rc}: {want}"))
-    return steps
+            changes.append(FileChange(rc, "\n".join(lines) + "\n", f"add to {rc}: {want}"))
+    return changes
 
 
-def plan_uninstall(home: Path) -> list[Step]:
+def plan_uninstall(home: Path) -> list[FileChange]:
     """What removing completion from every shell it was installed in takes: the script, and the marked startup
     line."""
-    steps = []
+    changes = []
     for shell in SHELLS:
         target, rc = files(shell, home)
         if target.exists():
-            steps.append(Step(target, None, f"remove {target}"))
+            changes.append(FileChange(target, None, f"remove {target}"))
         if rc is not None and rc.is_file() and MARK in (text := rc.read_text()):
             lines = without_ours(text.splitlines(), ours)
-            steps.append(Step(rc, "\n".join(lines) + "\n", f"take claudestra's line out of {rc}"))
-    return steps
+            changes.append(FileChange(rc, "\n".join(lines) + "\n", f"take claudestra's line out of {rc}"))
+    return changes
 
 
-def carry_out(steps: list[Step]) -> None:
-    for step in steps:
-        if step.text is None:
-            step.file.unlink()
+def carry_out(changes: list[FileChange]) -> None:
+    for change in changes:
+        if change.text is None:
+            change.file.unlink()
         else:
-            step.file.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(step.file, step.text)
+            change.file.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(change.file, change.text)

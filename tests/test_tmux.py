@@ -16,6 +16,7 @@ from claudestra.cli import app
 from claudestra.context import Context
 from claudestra.errors import Refused
 from claudestra.plan import Plan
+from claudestra.session import Staffer
 
 from conftest import HERE, HUMAN, A, B, Home, run
 
@@ -120,7 +121,7 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
 
 
 def test_stop_without_the_plugin_notes_the_records_and_a_rotation_waits_for_the_restart_that_carries_it_out(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_the_user
 ):
     """`session stop` stops a running staffer whose plugin is missing, saying its records were not brought up to
     date, with no compaction; `staff rotate` refuses it while it runs and logs once it is stopped; `session
@@ -139,14 +140,14 @@ def test_stop_without_the_plugin_notes_the_records_and_a_rotation_waits_for_the_
     Start(Session(A)).perform()
     wait_for("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 100)
     with pytest.raises(Refused, match="stop it first"):
-        Rotate(c.staffer(A), prompt="b", reason="r").perform()
+        Rotate(Staffer.find(A), prompt="b", reason="r").perform()
     r = run(app, ["session", "stop", "one", "-y"])
     assert r.exit_code == 0, r.output
     assert "stopped" in r.output and "compact_boundary" not in tr.read_text()
     assert "not brought up to date" in r.output
     assert t.window(A) is None and not list(sessions.glob("*.json"))
     c.refresh()
-    Rotate(c.staffer(A), prompt="pick it up", reason="done", recent_minutes=0).perform()
+    Rotate(Staffer.find(A), prompt="pick it up", reason="done", recent_minutes=0).perform()
     args = ["session", "restart", "one", "-y", "--claude", str(fake)]
     r = run(app, args)
     assert r.exit_code == 0, r.output
@@ -230,7 +231,7 @@ def _stop(home: Home, *extra: str):
 
 
 def test_stop_gives_a_running_staffer_its_records_turn_first(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_the_user
 ):
     """The plugin is asked for the records turn alone; the staffer is stopped once it has ended, uncompacted."""
     t = home.tmux
@@ -248,7 +249,7 @@ def test_stop_gives_a_running_staffer_its_records_turn_first(
 
 @pytest.mark.parametrize("how", ["flag", "preference"])
 def test_stop_compacts_after_the_records_turn_when_asked_or_at_every_stop(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him, how: str
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_the_user, how: str
 ):
     """With --compact, or `compact-when` set to `every-stop`, the plugin compacts it (its records turn comes
     first, inside the plugin's compaction), and then it is stopped."""
@@ -270,7 +271,7 @@ def test_stop_compacts_after_the_records_turn_when_asked_or_at_every_stop(
 
 
 def test_stop_refuses_a_staffer_mid_turn_and_force_stops_it_at_once(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_the_user
 ):
     """A staffer in the middle of a turn cannot have its records turn: the stop is refused, naming `session wait`;
     with --force it is stopped at once, and its plugin is asked nothing."""
@@ -292,7 +293,7 @@ def test_stop_refuses_a_staffer_mid_turn_and_force_stops_it_at_once(
 
 
 def test_stop_of_a_staffer_whose_plugin_speaks_another_protocol_says_its_records_were_not_kept(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_the_user
 ):
     """A plugin of another protocol than this claudestra's is not asked; the stop goes on, and says so."""
     from claudestra.ops import compact as compact_ops
@@ -310,7 +311,7 @@ def test_stop_of_a_staffer_whose_plugin_speaks_another_protocol_says_its_records
 
 
 def test_restart_gives_its_records_turn_before_it_starts_again(
-    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_the_user
 ):
     """`session restart` stops as `session stop` does, records turn first, then resumes the same session."""
     t = home.tmux

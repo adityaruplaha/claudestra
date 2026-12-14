@@ -19,7 +19,7 @@ class OpenItemDelete(SessionAction):
 
     verb = "open-items delete"
     who = Relations(frozenset({Relation.USER, Relation.SELF}))
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, ulid: str):
         owner, item = items_ops.find(Context.current().trust.config, ulid)

@@ -21,7 +21,7 @@ class Trash(SessionAction):
     def __init__(self, session, recent_minutes: float = 10.0):
         super().__init__(session)
         self.recent_minutes = recent_minutes
-        self.stores: trash_ops.Plan | None = None
+        self.stores: trash_ops.Plan  # made by check()
 
     def check(self) -> None:
         c, r = self.context, self.session.record

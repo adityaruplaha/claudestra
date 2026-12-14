@@ -21,6 +21,7 @@ from ..plan import Plan
 from ..runners import Launch, Running, StartPlan, StartResult, planned, sentence
 from ..runners import tmux as runner
 from ..schema import CLAUDE_DEFAULTS, LaunchSettings
+from ..session import Staffer
 from ..vocabulary import Outcome, Relation
 from .base import SessionAction
 from .permissions import Relations
@@ -31,8 +32,7 @@ from .steps import Step, Steps
 def launch(session, settings: LaunchSettings = CLAUDE_DEFAULTS) -> Launch:
     """How to run the session: a staffer's from its staff file, any other's from where it is filed; resumed with
     the settings given, and its own where none is."""
-    c = Context.current()
-    resumed = c.staffer(session.id).launch if session.on_staff else session.launch
+    resumed = Staffer.find(session.id).launch if session.on_staff else session.launch
     return replace(resumed, settings=settings)
 
 
@@ -90,7 +90,7 @@ class Start(SessionAction):
 
     def _rotating(self) -> TakingOver | None:
         """The step that carries out the rotation pending for it, where it is a staffer with one."""
-        st = self.context.staffer(self.session.id) if self.session.on_staff else None
+        st = Staffer.find(self.session.id) if self.session.on_staff else None
         if st is None or st.staff_file.pending_rotation is None:
             return None
         return TakingOver(st, st.staff_file.pending_rotation.session or self.new, self.settings)

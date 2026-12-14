@@ -126,7 +126,7 @@ def test_a_machine_keeps_its_record_and_rewrites_it_only_when_it_changes(home: H
     assert migrate.read_record(home.config, HERE.upper())["claudestra"] == "1.0.1"
 
 
-def test_any_command_leaves_this_machines_record(home: Home, as_him):
+def test_any_command_leaves_this_machines_record(home: Home, as_the_user):
     _trust(home, other=False)
     r = run(app, ["preferences", "list"])
     assert r.exit_code == 0, r.output

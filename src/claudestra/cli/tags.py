@@ -12,7 +12,7 @@ from typing import Annotated
 import typer
 
 from ..actions.tags import Changed, Exactly, Tags
-from ..actions.tags_list import TagsList
+from ..actions.tags_list import Tagged, TagsList
 from ..context import Context
 from ..vocabulary import Tag
 from . import listing, prompt, select
@@ -33,7 +33,7 @@ def _tags(text: str | None) -> frozenset[str]:
 
 
 def _list() -> Shown:
-    return listing.Listing(
+    return listing.Listing[Tagged](
         [
             listing.Column("", lambda r: listing.dim(r.kind)),
             listing.Column("session", lambda r: listing.short_id(r.target) if r.kind == "session" else ""),
@@ -53,7 +53,7 @@ def _list() -> Shown:
 
 @app.command()
 def tags(
-    targets: TARGETS.arg = None,
+    targets: Annotated[list[str] | None, TARGETS.argument] = None,
     add: TagList = None,
     remove: TagList = None,
     set_: Annotated[

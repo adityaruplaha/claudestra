@@ -17,12 +17,11 @@ from claudestra.actions.open_items_update import OpenItemUpdate
 from claudestra.actions.staff_history_add import StaffHistoryAdd
 from claudestra.actions.staff_history_list import StaffHistoryList
 from claudestra.caller import Caller
-from claudestra.context import Context
 from claudestra.errors import Refused
 from claudestra.ops import audit
 from claudestra.ops import open_items as items_ops
 from claudestra.ops.inspect import config_report
-from claudestra.session import Session
+from claudestra.session import Session, Staffer
 
 from conftest import HERE, HUMAN, A, B, C, D, Home
 
@@ -207,7 +206,7 @@ def test_staff_history_add_records_a_rotation_done_by_hand(home: Home):
     c, mgr = project(home)
     old = "88888888-8888-4888-8888-888888888888"
     c = home.acting(mgr)
-    st = Context.current().staffer(B)
+    st = Staffer.find(B)
     with pytest.raises(Refused, match="UTC offset"):
         StaffHistoryAdd(st, session_id=old, at="2026-11-21T14:05:00", reason="gone").perform()
     with pytest.raises(Refused, match="--reason"):
@@ -219,5 +218,5 @@ def test_staff_history_add_records_a_rotation_done_by_hand(home: Home):
     c = home.acting(Caller("folder", C, "sub", 1, folder=home.home / "top/c"))
     with pytest.raises(Refused, match="may not"):  # not its specialist
         StaffHistoryAdd(
-            Context.current().staffer(B), session_id="77777777-7777-4777-8777-777777777777", at=None, reason="x"
+            Staffer.find(B), session_id="77777777-7777-4777-8777-777777777777", at=None, reason="x"
         ).perform()

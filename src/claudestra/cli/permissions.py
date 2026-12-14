@@ -166,7 +166,8 @@ def _switches(rules: dict[str, Rule]) -> tuple[list[prompt.SwitchColumn], list[p
     relations = Relation.named()
     by_kind = [r for r in rules.values() if isinstance(r, Kinds)]
     kinds = [k for k in Kind if k is not Kind.HUMAN and any(k in r.kinds | r.grantable for r in by_kind)]
-    columns = [prompt.SwitchColumn(r.slug, r.slug.replace("-over-", "\nover\n"), r.meaning) for r in relations]
+    # A relation a rule can be written in is named by its value.
+    columns = [prompt.SwitchColumn(r.value, r.value.replace("-over-", "\nover\n"), r.meaning) for r in relations]
     columns += [prompt.SwitchColumn(f"{KIND}{k.slug}", f"any\n{k.slug}", k.meaning) for k in kinds]
 
     def row(name: str, rule: Rule) -> prompt.SwitchRow:
@@ -174,11 +175,11 @@ def _switches(rules: dict[str, Rule]) -> tuple[list[prompt.SwitchColumn], list[p
         held: dict[str, tuple[str, bool, bool]] = {}  # by column: the slug, whether it is allowed, and by default
         if isinstance(rule, Relations):
             now = rule.effective(name)
-            held = {r.slug: (r.slug, r in now, r in rule.allowed) for r in relations}
+            held = {r.value: (r.value, r in now, r in rule.allowed) for r in relations}
         elif isinstance(rule, Kinds):
             now = rule.effective(name)
             held = {
-                (Relation.USER.slug if k is Kind.HUMAN else f"{KIND}{k.slug}"): (k.slug, k in now, k in rule.kinds)
+                (Relation.USER.value if k is Kind.HUMAN else f"{KIND}{k.slug}"): (k.slug, k in now, k in rule.kinds)
                 for k in [Kind.HUMAN, *kinds]
             }
         switches = {

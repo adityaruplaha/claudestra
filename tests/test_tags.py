@@ -19,7 +19,7 @@ from claudestra.context import Context
 from claudestra.errors import Refused, Unchanged
 from claudestra.ops import trash as trash_ops
 from claudestra.schema import Permission
-from claudestra.session import Session
+from claudestra.session import Session, Staffer
 from claudestra.vocabulary import Scope
 
 from conftest import HERE, HUMAN, A, B, C, D, Home
@@ -69,12 +69,12 @@ def test_rotating_in_a_tagged_folder_needs_no_trash_to_be_absent(home: Home):
     Context.current().refresh()
     Tags(home.folder("w"), Changed(add=["folder-bound"])).perform()
     home.acting(Caller("folder", B, "mgr", 1, folder=w))
-    Rotate(Context.current().staffer(C), prompt="brief", reason="r").authorize()  # folder-bound alone: fine
+    Rotate(Staffer.find(C), prompt="brief", reason="r").authorize()  # folder-bound alone: fine
     home.acting(HUMAN)
     Tags(home.folder("w"), Changed(add=["no-trash"])).perform()
     home.acting(Caller("folder", B, "mgr", 1, folder=w))
     with pytest.raises(Refused, match="tagged no-trash is for the user"):
-        Rotate(Context.current().staffer(C), prompt="brief", reason="r").authorize()
+        Rotate(Staffer.find(C), prompt="brief", reason="r").authorize()
 
 
 def test_no_purge_keeps_an_entry_from_bulk_purges(home: Home):

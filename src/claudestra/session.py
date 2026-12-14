@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import portable
 from .context import Context
-from .errors import Refused
+from .errors import NoMatch, Refused
 from .model import Job, Run, SessionRecord, Stores, stores
 from .runners import Launch
 from .runners.tmux import Window
@@ -31,6 +31,21 @@ class Session:
 
     def __repr__(self) -> str:
         return f"Session({self.id!r})"
+
+    @classmethod
+    def find(cls, ref: str) -> Session:
+        """Any session, by a full ID, an 8+ character prefix, a bridge ID, a job's short ID, its title, or a
+        staffer's name. Always a plain Session, for callers that do not care whether it is on the staff; one that
+        does asks `on_staff`, and one that needs a staffer calls `Staffer.find` instead."""
+        trust = Context.current().trust
+        if (sf := trust.named(ref)) is not None or (sf := trust.staff_file(ref.strip().lower())) is not None:
+            return Session(sf.session)  # a staffer whose session may be on another machine
+        hits = [Session(r.session_id) for r in Context.current().model.resolve(ref)]
+        if not hits:
+            raise NoMatch(f"no session matches {ref!r}")
+        if len(hits) > 1:
+            raise NoMatch(f"{ref!r} matches {len(hits)} sessions: " + ", ".join(f"{s.id} ({s.name})" for s in hits))
+        return hits[0]
 
     # --- what it is, read now ---------------------------------------------------------------
 
@@ -115,8 +130,8 @@ class Session:
 
     @property
     def on_staff(self) -> bool:
-        """Whether a staff file names it, read now. A caller that needs the staffer asks the context for
-        it (`Context.staffer`); one that does not care leaves it a session."""
+        """Whether a staff file names it, read now. A caller that needs the staffer asks for it
+        (`Staffer.find`); one that does not care leaves it a session."""
         return Context.current().trust.staff_file(self.id) is not None
 
     @property
@@ -131,12 +146,22 @@ class Session:
 
 class Staffer(Session):
     """A session on the staff: one a staff file, staff.d/<session ID>.yaml, names, giving it a name, a
-    folder on each machine and a job. Got from the context (`Context.staffer`) by a caller that needs
-    one. Whether a session is on the staff can change at any time, so the staff file is read each time
+    folder on each machine and a job. Found with `Staffer.find` by a caller that needs one. Whether a session is on the staff can change at any time, so the staff file is read each time
     it is asked for, and refused once it is gone."""
 
     def __repr__(self) -> str:
         return f"Staffer({self.id!r})"
+
+    @classmethod
+    def find(cls, ref: str) -> Staffer:
+        """A staffer, by its name, its session's full ID or an 8+ character prefix of it, or anything
+        `Session.find` takes; refused if no staff file names it."""
+        trust = Context.current().trust
+        t = ref.strip()
+        sf = trust.named(t) or next((f for f in trust.staff if len(t) >= 8 and f.session.startswith(t.lower())), None)
+        if sf is None and (sf := trust.staff_file(Session.find(t).id)) is None:
+            raise NoMatch(f"{ref!r} is not on the staff")
+        return Staffer(sf.session)
 
     @property
     def staff_file(self) -> StaffFile:

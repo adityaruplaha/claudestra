@@ -93,7 +93,10 @@ def reminder(cache_dir: Path, running: str, now: float | None = None, ask=None) 
         seen = json.loads(cache.read_text())
     except (OSError, ValueError):
         seen = {}
-    if not isinstance(seen, dict) or "checked" not in seen or now - float(seen["checked"]) > DAY:
+    if not isinstance(seen, dict):
+        seen = {}  # a cache that holds anything else is one never written
+    checked = seen.get("checked")
+    if not isinstance(checked, int | float) or now - checked > DAY:
         if ask is None:  # in the background; this command says what was known before
             refresh_later(cache_dir)
         else:

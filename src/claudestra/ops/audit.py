@@ -32,6 +32,7 @@ from ..claude_fs import KEYED_STORES, MESSAGE_TYPES, UUID, ClaudeFS, prompt_text
 from ..model import Model
 from ..trust import Trust
 from ..vocabulary import Awaited
+from . import open_items as items_ops
 
 
 def forks(fs: ClaudeFS, m: Model) -> list[AuditError]:
@@ -194,7 +195,9 @@ def orphans(fs: ClaudeFS, m: Model) -> list[AuditError]:
 
 def stale(fs: ClaudeFS, m: Model) -> list[AuditError]:
     """Pid files and sockets left by crashed sessions, and keys with no pid file."""
-    out = [Stale(pf.path.name, f"session {pf.session_id} no longer runs as pid {pf.pid}") for pf in m.stale_pid_files]
+    out: list[AuditError] = [
+        Stale(pf.path.name, f"session {pf.session_id} no longer runs as pid {pf.pid}") for pf in m.stale_pid_files
+    ]
     if fs.sessions.is_dir():
         for k in sorted(fs.sessions.glob("*.key")):
             pid = k.name.split(".", 1)[0]
@@ -276,8 +279,6 @@ def staff(fs: ClaudeFS, m: Model) -> list[AuditError]:
 def open_items(fs: ClaudeFS, m: Model, trust: Trust) -> list[AuditError]:
     """Open items no one keeps: those of a manager that is off the staff, holds no scope or whose conversation is
     gone, and those held by or waiting on a staffer no longer on the staff."""
-    from . import open_items as items_ops
-
     out: list[AuditError] = []
     lost = {sf.session for sf in m.lost_staff}
     for owner, items in items_ops.every(trust.config).items():

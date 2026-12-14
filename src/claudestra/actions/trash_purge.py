@@ -35,7 +35,7 @@ class Purge(Action):
             when=only_moved_copies,
         ),
     )
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, choice: trash_ops.Choice):
         super().__init__()

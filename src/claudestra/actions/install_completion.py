@@ -14,7 +14,7 @@ from .permissions import Anyone
 class InstallCompletion(Action):
     verb = "install completion"
     who = Anyone("it only adds completion to the user's shell")
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, shell: str | None = None):
         super().__init__(shell or completion.user_shell())
@@ -27,10 +27,10 @@ class InstallCompletion(Action):
 
     def plan(self) -> Plan:
         """The facts are each file written."""
-        steps = completion.plan_install(self.object, self.context.fs.home)
-        lines = [f"would {step.order}" for step in steps] or [same(f"completion for {self.object} is in place")]
-        return Plan.of(lines, tuple(steps))
+        changes = completion.plan_install(self.object, self.context.fs.home)
+        lines = [f"would {change.order}" for change in changes] or [same(f"completion for {self.object} is in place")]
+        return Plan.of(lines, tuple(changes))
 
     def apply(self, plan: Plan) -> Did:
         completion.carry_out(list(plan.facts))
-        return Did.of([step.order for step in plan.facts] or [f"completion for {self.object} is in place"])
+        return Did.of([change.order for change in plan.facts] or [f"completion for {self.object} is in place"])

@@ -25,6 +25,7 @@ from ..context import Context
 from ..errors import Refused
 from ..portable import given_folder
 from ..schema import CASE, Permission
+from ..session import Staffer
 from ..vocabulary import Kind, Relation, Scope, Tag
 
 
@@ -37,7 +38,7 @@ def relation(subject: Caller, session) -> Relation:
         return Relation.SELF
     if not session.on_staff:
         return Relation.D_OTHER if subject.kind == Kind.DEVICE else Relation.NONE
-    st = c.staffer(session.id)
+    st = Staffer.find(session.id)
     sf, scope = st.staff_file, st.scope
     if subject.kind == Kind.LOGIN:
         return Relation.LOGIN_AUTOSTART if st.autostart else Relation.NONE
@@ -158,7 +159,7 @@ def peers(subject: Caller, session) -> bool:
     c = Context.current()
     if not session.on_staff or not subject.session or c.trust.staff_file(subject.session) is None:
         return False
-    st, me = c.staffer(session.id), c.staffer(subject.session)
+    st, me = Staffer.find(session.id), Staffer.find(subject.session)
     if subject.kind == Kind.UNSCOPED and st.scope is None:
         return {m.id for m in st.managers} == {m.id for m in me.managers} and st.staff_file.folder is not None
     return subject.kind == Kind.FOLDER and st.scope == Scope.FOLDER and st.staff_file.folder is not None

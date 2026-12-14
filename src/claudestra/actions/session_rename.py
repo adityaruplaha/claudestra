@@ -13,6 +13,7 @@ from ..ops import staff as staff_ops
 from ..ops.common import Logged, refuse_if_running
 from ..plan import Plan
 from ..runners import tmux as runner
+from ..session import Staffer
 from ..vocabulary import Relation
 from .base import FS_CHECKS, SessionAction
 from .permissions import Relations
@@ -46,7 +47,7 @@ class Rename(SessionAction):
     def staffer(self):
         """The session as a staffer, if it is on the staff, whose staff file's name follows."""
         s = self.session
-        return self.context.staffer(s.id) if s.on_staff else None
+        return Staffer.find(s.id) if s.on_staff else None
 
     def plan(self) -> Plan:
         """The facts are the title it has, the one it gets, and the window that is typed into, if it runs."""

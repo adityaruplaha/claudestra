@@ -14,7 +14,7 @@ from .permissions import Kinds
 class SetPreference(Action):
     verb = "preferences set"
     who = Kinds(frozenset({Kind.HUMAN}))
-    needs: list[str] = []
+    needs = []
 
     def __init__(self, key: str, value: str | int):
         super().__init__(key)

@@ -68,7 +68,7 @@ def commented(text: str) -> bool:
 class ConfigMigrate(Action):
     verb = "config migrate"
     who = Kinds(frozenset({Kind.HUMAN}))
-    needs: list[str] = []
+    needs = []
 
     def __init__(self):
         super().__init__(None)

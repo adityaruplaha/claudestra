@@ -16,7 +16,7 @@ from .permissions import Anyone
 class InstallGuard(Action):
     verb = "install guard"
     who = Anyone("it only adds protection")
-    needs: list[str] = []
+    needs = []
     asks_who = False  # the plugin runs it as each session starts, whoever that is and whatever the config holds
 
     def plan(self) -> Plan:

@@ -7,7 +7,7 @@ import datetime as dt
 import json
 import sys
 from pathlib import Path
-from typing import Annotated
+from typing import IO, Annotated, cast
 
 import typer
 from rich.console import Console
@@ -63,7 +63,8 @@ out = Console(
     markup=False,
     soft_wrap=not _tty,
     width=None if _tty else 10_000,
-    file=None if _tty else _Trimmed(),
+    # rich asks a file only to be written to, flushed and asked whether it is a terminal.
+    file=None if _tty else cast(IO[str], _Trimmed()),
 )
 err = Console(stderr=True, highlight=False, markup=False, soft_wrap=True)
 

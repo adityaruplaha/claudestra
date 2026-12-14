@@ -455,7 +455,7 @@ def argv(tmp: Path) -> list[str]:
 def no_real_tmux() -> Iterator[None]:
     """tmux itself keeps every test off the user's server: its sockets go in a folder made for this run, and the
     server the tests may be running inside is forgotten, so even a command given no socket finds no session of
-    the user's. On 2026-10-17, 630 dead sockets had piled up in /tmp/tmux-<uid>; the folder goes with the run."""
+    the user's. The folder goes with the run, so no dead socket of a test server is left in the user's own."""
     with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory(prefix="clost-") as folder:
         patch.setenv("TMUX_TMPDIR", folder)
         patch.delenv("TMUX", raising=False)
@@ -500,7 +500,7 @@ def at_terminal(home: Home) -> Scripted:
 
 
 @pytest.fixture
-def as_him(home: Home) -> None:
+def as_the_user(home: Home) -> None:
     """This machine described in the fixture's trust.yaml, and the caller the user at a terminal."""
     home.this_machine()
     home.caller = HUMAN
