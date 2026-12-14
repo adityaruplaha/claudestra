@@ -6,14 +6,14 @@ from __future__ import annotations
 from typing import Annotated
 
 import typer
-from rich.table import Table
 from rich.text import Text
 
 from ..actions.permissions import Kinds, Relations, ToFolder, grantable_slugs, matrix
 from ..actions.permissions_change import ChangePermissions
 from ..actions.permissions_list import Permissions
-from ..vocabulary import Kind
-from . import select
+from ..context import Context
+from ..vocabulary import Kind, Relation
+from . import listing, select
 from .base import permissions_app
 from .output import Changes, Shown
 
@@ -45,36 +45,38 @@ def list_() -> Shown:
         "names": {r.prose: r.slug for r in relations},
         "actions": {v: rule(v, r) for v, r in rules.items()},
     }
-    t = Table(box=None, header_style="bold", pad_edge=False)
-    t.add_column("action", style="bold", no_wrap=True)
-    for r in relations:
-        t.add_column(f"{r.prose}\n({r.slug})", justify="center")
-    t.add_column("otherwise, by kind")
     names = {Kind.HUMAN: "the user", Kind.DEVICE: "device scope"}
-    for verb, rule in rules.items():
-        if isinstance(rule, Relations):
-            now = rule.effective(verb)
 
-            def cell(r, now=now, rule=rule):
-                changed = (r in now) != (r in rule.allowed)
-                if r in now:
-                    return Text("yes*" if changed else "yes", style="green")
-                return Text("no*", style="red") if changed else Text("-", style="dim")
+    def cell(relation: Relation) -> listing.Column:
+        def of(row) -> listing.Cell:
+            verb, r = row
+            if not isinstance(r, Relations):
+                return ""
+            now, changed = r.effective(verb), (relation in r.effective(verb)) != (relation in r.allowed)
+            if relation in now:
+                return Text("yes*" if changed else "yes", style="green")
+            return Text("no*", style="red") if changed else Text("-", style="dim")
 
-            t.add_row(
-                verb,
-                *(cell(r) for r in relations),
-                "to the folder it will work in" if isinstance(rule, ToFolder) else "",
-            )
-        elif isinstance(rule, Kinds):
-            now = rule.effective(verb)
-            kinds = " or ".join(names.get(k, k) for k in sorted(now)) or "no one"
-            t.add_row(verb, *("" for _ in relations), kinds + ("*" if now != rule.kinds else ""))
-        else:
-            t.add_row(verb, *("" for _ in relations), rule.note)
-    from ..context import Context
+        return listing.Column(f"{relation.prose}\n({relation.slug})", of, wrap=True, centred=True)
 
-    text: list = [t]
+    def otherwise(row) -> str:
+        verb, r = row
+        if isinstance(r, Relations):
+            return "to the folder it will work in" if isinstance(r, ToFolder) else ""
+        if isinstance(r, Kinds):
+            now = r.effective(verb)
+            return (" or ".join(names.get(k, k) for k in sorted(now)) or "no one") + ("*" if now != r.kinds else "")
+        return r.note
+
+    table = listing.Listing(
+        [
+            listing.Column("action", lambda row: row[0], style="bold"),
+            *(cell(r) for r in relations),
+            listing.Column("otherwise, by kind", otherwise, wrap=True),
+        ],
+        lambda row: rule(*row),
+    ).table(rules.items())
+    text: list = [table]
     if Context.current().trust.permissions:
         text.append(
             Text("* changed from the default in trust.yaml; `claudestra permissions reset` undoes it", style="dim")

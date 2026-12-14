@@ -1,17 +1,14 @@
-"""What every command shares in front of the user: the consoles, how a refusal is shown, formatting, the
-pickers and confirmation (only at a terminal), shell completion, and the options several commands
-take."""
+"""What every command shares in front of the user: the consoles, how a refusal that ends a command is shown,
+formatting, and the options several commands take."""
 
 from __future__ import annotations
 
 import datetime as dt
 import json
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
-import questionary
 import typer
 from rich.console import Console
 from rich.text import Text
@@ -20,9 +17,12 @@ from ..claude_fs import BUSY
 from ..context import Context
 from ..errors import Refused
 from ..model import SessionRecord
-from ..plan import Item, Plan
+from ..plan import Item
 from ..trust import tilde
 from ..vocabulary import Kind, Mark
+from .state import Cli
+
+Cell = str | Text  # what a table or a picker shows in one column of one row
 
 _tty = sys.stdout.isatty()
 
@@ -68,14 +68,9 @@ out = Console(
 err = Console(stderr=True, highlight=False, markup=False, soft_wrap=True)
 
 
-def interactive() -> bool:
-    """A person at a terminal. A Claude session's commands have none, so Claude sessions are never prompted."""
-    return sys.stdin.isatty() and sys.stdout.isatty()
-
-
 def fail(msg: str, code: int = 1) -> typer.Exit:
     """Say why, on standard error, and the exit to raise; under --json, as {"error": …}."""
-    if OPTIONS.json:
+    if Cli.current().options.json:
         print(json.dumps({"error": msg}), file=sys.stderr)
     else:
         err.print(Text(msg, style="bold red"))
@@ -121,73 +116,13 @@ def lines(items: list[str], style: str = "") -> None:
         out.print(Text(line, style=style))
 
 
-# --- pickers and confirmation -------------------------------------------------------------------------
-
-
-def go_ahead(yes: bool, dry: bool, prompt: str = "Go ahead?", console: Console | None = None):
-    """An action's go_ahead (actions/base.py) for what runs outside a command's own changes, such as setup's steps
-    and the offers made at the user's terminal: print its plan, on `console` (standard output unless given), stop
-    there for a dry run, and ask at a terminal. A command's own changes go through output.Changes."""
-    to = console or out
-
-    def decide(plan: Plan) -> bool:
-        for item in plan.items:
-            to.print(plan_line(item))
-        if dry:
-            to.print(Text("dry run; nothing changed", style="dim"))
-            return False
-        if not yes and interactive() and not questionary.confirm(prompt, default=False).ask():
-            raise fail("nothing changed")
-        return True
-
-    return decide
-
-
 # --- options several commands take -----------------------------------------------------------------------
-
-
-@dataclass
-class Options:
-    """The global options, as given before the command or after it."""
-
-    json: bool = False
-    yes: bool = False
-    dry: bool = False
-
-
-OPTIONS = Options()
 
 
 def text_only(command):
     """Mark a command with no JSON form (attach, setup, …): --json is refused for it, rather than ignored."""
     command.text_only = True
     return command
-
-
-def _given(name: str):
-    def callback(ctx, param, value: bool) -> None:
-        if value and name == "json" and getattr(ctx.command.callback, "text_only", False):
-            raise typer.BadParameter(f"{ctx.command_path} has no JSON form; leave out --json")
-        setattr(OPTIONS, name, getattr(OPTIONS, name) or value)
-
-    return callback
-
-
-def global_options() -> list:
-    """--json, --yes and --dry-run as a command takes them after its name, hidden from its help since `claudestra
-    -h` lists them once; each only adds to what was given before the command."""
-    from typer.core import TyperOption
-
-    return [
-        TyperOption(
-            param_decls=[*flags, f"global_{name}"],
-            is_flag=True,
-            hidden=True,
-            expose_value=False,
-            callback=_given(name),
-        )
-        for name, flags in (("json", ["--json"]), ("yes", ["--yes", "-y"]), ("dry", ["--dry-run", "-n"]))
-    ]
 
 
 CopyMemory = Annotated[

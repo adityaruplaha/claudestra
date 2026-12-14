@@ -8,9 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated
 
-import questionary
 import typer
-from rich.table import Table
 from rich.text import Text
 
 from ..actions.session_attach import Attach
@@ -18,6 +16,7 @@ from ..actions.session_compact import Compact
 from ..actions.session_fetch import Fetch
 from ..actions.session_list import List
 from ..actions.session_move import Move
+from ..actions.session_peek import Peek
 from ..actions.session_rename import Rename
 from ..actions.session_send import Send
 from ..actions.session_show import Show
@@ -26,6 +25,7 @@ from ..actions.session_start import Start
 from ..actions.session_stop import Stop
 from ..actions.session_summary import Summary
 from ..actions.session_type import Type
+from ..actions.session_wait_idle import WaitIdle
 from ..context import Context
 from ..errors import Refused
 from ..ops import claude_version
@@ -34,11 +34,11 @@ from ..schema import LaunchSettings
 from ..session import Session
 from ..trust import tilde
 from ..vocabulary import Effort, Kind
-from . import listing, select, ui
+from . import listing, prompt, select, ui
 from .base import session_app
 from .output import Changes, Shown
+from .state import Cli
 from .ui import (
-    OPTIONS,
     ClaudePath,
     CompactAtStop,
     CopyMemory,
@@ -142,9 +142,7 @@ def show(ctx: typer.Context, session: ANY.arg = None) -> Shown:
     if s.runs:
         info["claude_versions"] = listing.running_version(s.runs, newest)["claude_versions"]
         info["outdated"] = claude_version.outdated(s.runs, newest)
-    t = Table.grid(padding=(0, 2))
-    t.add_column(style="bold", no_wrap=True)
-    t.add_column(overflow="fold")
+    rows = []
     for k, v in info.items():
         if v in (None, [], {}, ""):
             continue
@@ -154,15 +152,19 @@ def show(ctx: typer.Context, session: ANY.arg = None) -> Shown:
             v = "\n".join(str(x) for x in v)
         if k == "outdated":
             v = f"yes, {newest} is installed" if v else "no"
-        t.add_row(
-            k.replace("_", " "),
-            state_text(s)
-            if k == "state"
-            else listing.claude_version(s.runs, newest)
-            if k == "claude_versions"
-            else Text(str(v), style="red" if k == "drop_in_problem" or (k == "outdated" and info["outdated"]) else ""),
+        rows.append(
+            (
+                k.replace("_", " "),
+                state_text(s)
+                if k == "state"
+                else listing.claude_version(s.runs, newest)
+                if k == "claude_versions"
+                else Text(
+                    str(v), style="red" if k == "drop_in_problem" or (k == "outdated" and info["outdated"]) else ""
+                ),
+            )
         )
-    return Shown(info, [t])
+    return Shown(info, [listing.fields(rows)])
 
 
 @session_app.command()
@@ -229,7 +231,7 @@ BUSY = select.Sessions(running=True, many=True, help="Running sessions, by name 
 COMPACTABLE = select.Sessions(here=True)
 
 
-SPAWN_IN = select.Folder(message="Spawn it in which folder?", help="The folder it works in; browsed to at a terminal.")
+SPAWN_IN = select.Folder(message="Spawn it in which folder?", help="The folder it works in; asked for at a terminal.")
 
 
 LINE = select.Text("Text:", "the line to type")
@@ -276,9 +278,10 @@ def _outdated(c: Context, names: list[str], exe: str) -> tuple[list[Session], se
 def lifecycle(
     c: Context,
     names: list[str],
-    force: bool,
-    do_stop: bool,
-    do_start: bool,
+    *,
+    stop: bool,
+    start: bool,
+    force: bool = False,
     autostart: bool = False,
     claude: str | None = None,
     compact: bool | None = None,
@@ -288,10 +291,10 @@ def lifecycle(
     effort: Effort | None = None,
 ) -> Changes:
     caller = c.subject
-    if caller.kind == Kind.LOGIN and not (autostart and do_start and not do_stop):
+    if caller.kind == Kind.LOGIN and not (autostart and start and not stop):
         raise Refused("the login unit only runs `claudestra autostart`")
-    chooser = RESTARTABLE if do_stop and do_start else STOPPABLE if do_stop else STARTABLE
-    exe = claude_to_run(caller.kind, claude) if do_start else ""
+    chooser = RESTARTABLE if stop and start else STOPPABLE if stop else STARTABLE
+    exe = claude_to_run(caller.kind, claude) if start else ""
     settings = LaunchSettings(effort=effort)
     guarded: set[str] = set()  # found by --outdated rather than named, so left alone if written recently
     if outdated:
@@ -304,12 +307,12 @@ def lifecycle(
             return changes
     else:
         sessions = _sessions(c, names, autostart, chooser)
-    verb = "restart" if do_stop and do_start else "stop" if do_stop else "start"
+    verb = "restart" if stop and start else "stop" if stop else "start"
 
     def steps(s: Session) -> list:
         recent = recent_minutes if s.id in guarded else None
         stopping = Stop(s, force=force, compact=compact, timeout=timeout, recent_minutes=recent)
-        return ([stopping] if do_stop else []) + ([Start(s, settings=settings)] if do_start else [])
+        return ([stopping] if stop else []) + ([Start(s, settings=settings)] if start else [])
 
     def name(s: Session) -> str:
         return c.name_of(s.id) or s.id
@@ -336,7 +339,7 @@ def start(
     effort: ResumedEffort = None,
 ) -> Changes:
     """Start sessions in claudestra's tmux session: staffers by name, any other session (the user only) by ID."""
-    return lifecycle(ctx.obj, sessions or [], False, False, True, claude=claude, effort=effort)
+    return lifecycle(ctx.obj, sessions or [], stop=False, start=True, claude=claude, effort=effort)
 
 
 @session_app.command()
@@ -350,7 +353,9 @@ def stop(
     """Stop sessions running in claudestra's tmux; their conversations are kept. A running staffer first brings
     its records up to date in a turn of its own; with --compact, or the user's `compact-when` set to
     `every-stop`, it is compacted after that turn."""
-    return lifecycle(ctx.obj, sessions or [], force, True, False, compact=compact or None, timeout=timeout)
+    return lifecycle(
+        ctx.obj, sessions or [], stop=True, start=False, force=force, compact=compact or None, timeout=timeout
+    )
 
 
 @session_app.command()
@@ -383,9 +388,9 @@ def restart(
     return lifecycle(
         ctx.obj,
         sessions or [],
-        force,
-        True,
-        True,
+        stop=True,
+        start=True,
+        force=force,
         claude=claude,
         compact=compact or None,
         timeout=timeout,
@@ -419,8 +424,6 @@ def peek(
     lines: Annotated[int, typer.Option("--lines", "-l", help="How many lines of its screen to show.")] = 40,
 ) -> Shown:
     """Show the screen of a session running in claudestra's tmux, without attaching (anyone)."""
-    from ..actions.session_peek import Peek
-
     s = RUNNING.get(session)
     screen = Peek(s, lines).perform()
     return Shown(screen, [Text(line) for line in screen])
@@ -433,8 +436,6 @@ def wait_(
     timeout: Annotated[float, typer.Option("--timeout", "-t", help="Seconds to wait before giving up.")] = 3600.0,
 ) -> Shown:
     """Wait until sessions are idle, or have stopped; exits 1 if any is still busy at the timeout (anyone)."""
-    from ..actions.session_wait_idle import WaitIdle
-
     picked = BUSY.get(sessions)
     c: Context = ctx.obj
     done = WaitIdle(picked, timeout).perform()
@@ -523,7 +524,7 @@ HERE = select.Sessions(here=True)
 
 
 MOVE_TO = select.Folder(
-    message="Move it to which folder?", help="The folder to refile it under; browsed to at a terminal."
+    message="Move it to which folder?", help="The folder to refile it under; asked for at a terminal."
 )
 
 
@@ -600,11 +601,14 @@ def send(
     changes = Changes()
 
     def typed_id() -> bool:  # asked before the lock is taken; --yes does not answer it
-        if OPTIONS.dry:
+        if Cli.current().options.dry:
             return changes.confirm()
         ui.err.print(Text(f"This moves {s.id} off {c.machine.hostname}.", style="bold yellow"))
-        typed = ui.interactive() and (questionary.text("Type the session's full ID to confirm:").ask() or "").strip()
-        if typed != s.id:
+        try:
+            typed = prompt.interactive() and prompt.text("Type the session's full ID to confirm:", "its full ID")
+        except prompt.Cancelled:
+            typed = ""
+        if not typed or typed.strip() != s.id:
             raise fail("refused: the user did not confirm sending this session off this machine")
         return True
 

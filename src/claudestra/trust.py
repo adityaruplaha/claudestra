@@ -220,6 +220,18 @@ class Trust:
             [],
         )
 
+    def own_tags(self, target: Path | str, host: str) -> frozenset[Tag]:
+        """The tags a session (its ID) or a folder on machine `host` (a Path) carries itself, as written."""
+        if isinstance(target, str):
+            return self.session_tags.get(target, frozenset())
+        mc = self.machines.get(host.lower())
+        if mc is None:
+            return frozenset()
+        written = tilde(target, mc.home)
+        return next(
+            (tags for folder, tags in self.protected_raw.get(mc.hostname, []) if folder == written), frozenset()
+        )
+
     def tags(
         self,
         folder: Path | None = None,

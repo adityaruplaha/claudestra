@@ -18,20 +18,28 @@ This moves aaaaaaaa-1111-4111-8111-111111111111 off <HOST>.
 refused: the user did not confirm sending this session off this machine
 
 $ claudestra session send aaaaaaaa-1111-4111-8111-111111111111 <HOST> --to <TMP>/far/dest -y
-[exit 1]
+[exit 0]
 claudestra's config is not all in the layout this claudestra writes:
 staff.d/aaaaaaaa-1111-4111-8111-111111111111.yaml (a): rewritten in claudestra's layout
-? Migrate it now? (y/N)                        ? Migrate it now? (y/N)
-
-Aborted.
+nothing changed
+not migrated
+send aaaaaaaa-1111-4111-8111-111111111111 (-): <TMP>/home/work -> <HOST>:<TMP>/far/dest
+  1 files
+  cwd  1 x <TMP>/home/work
+This moves aaaaaaaa-1111-4111-8111-111111111111 off <HOST>.
+sent; the copy here is in the trash
 
 $ claudestra session fetch aaaaaaaa-1111-4111-8111-111111111111 <HOST> --from <TMP>/far/dest --to <TMP>/home/work --dry-run
-[exit 1]
-refused: aaaaaaaa-1111-4111-8111-111111111111 already has files on <HOST>; a second copy would be a fork
+[exit 0]
+fetch aaaaaaaa-1111-4111-8111-111111111111 (-): <HOST>:<TMP>/far/dest -> <TMP>/home/work
+  1 files
+dry run; nothing changed
 
 $ claudestra session fetch aaaaaaaa-1111-4111-8111-111111111111 <HOST> --from <TMP>/far/dest --to <TMP>/home/work -y
-[exit 1]
-refused: aaaaaaaa-1111-4111-8111-111111111111 already has files on <HOST>; a second copy would be a fork
+[exit 0]
+fetch aaaaaaaa-1111-4111-8111-111111111111 (-): <HOST>:<TMP>/far/dest -> <TMP>/home/work
+  1 files
+fetched; the copy there is in its trash
 
 $ claudestra session fetch aaaaaaaa-1111-4111-8111-111111111111 <HOST> --from <TMP>/far/dest --to <TMP>/home/work -y
 [exit 1]
@@ -39,12 +47,17 @@ refused: aaaaaaaa-1111-4111-8111-111111111111 already has files on <HOST>; a sec
 
 $ claudestra trash purge --moved --dry-run
 [exit 0]
-nothing in the trash passes those filters
+delete <STAMP>-aaaaaaaa-1111-4111-8111-111111111111  -  (moved to <HOST> by send)
+dry run; nothing changed
 
 $ claudestra trash purge --moved -y
 [exit 0]
-nothing in the trash passes those filters
+delete <STAMP>-aaaaaaaa-1111-4111-8111-111111111111  -  (moved to <HOST> by send)
+deleted <STAMP>-aaaaaaaa-1111-4111-8111-111111111111 (<SIZE>)
 
 $ claudestra log
 [exit 0]
 at  action  session  by  detail
+<TIME>  session send  a  the user, at a terminal  {"action": "send", "session": "aaaaaaaa-1111-4111-8111-111111111111", "from": "<HOST>:<TMP>/home/work", "to": "<HOST>:<TMP>/far/dest", "files": 1}
+<TIME>  session fetch  a  the user, at a terminal  {"action": "fetch", "session": "aaaaaaaa-1111-4111-8111-111111111111", "from": "<HOST>:<TMP>/far/dest", "to": "<HOST>:<TMP>/home/work", "files": 1}
+<TIME>  trash purge  the user, at a terminal  <STAMP>-aaaaaaaa-1111-4111-8111-111111111111

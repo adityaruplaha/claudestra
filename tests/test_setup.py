@@ -1,4 +1,4 @@
-"""`claudestra setup`, the first-run walk-through, with questionary answered by stand-ins; and the
+"""`claudestra setup`, the first-run walk-through, with its questions answered as each test says; and the
 `preferences` command. Everything it installs goes into the fixture home: the login unit and systemctl are
 conftest's stand-ins, and the XDG folders are the fixture home's."""
 
@@ -10,49 +10,38 @@ import pytest
 
 from claudestra import config
 from claudestra.caller import Caller
-from claudestra.cli import app, setup, ui
+from claudestra.cli import app, select
 from claudestra.context import Context
 from claudestra.ops import completion, guard, unit
 from claudestra.ops import preferences as prefs
 from claudestra.preferences import PREFERENCES, Text
 
-from conftest import HERE, A, Answer, Home, run
+from conftest import HERE, A, Home, Scripted, run
+
+MANAGER = "Which session manages"
 
 
 @pytest.fixture
-def terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    """The user at a terminal in zsh, with claude on PATH, answering every question with `answers`."""
-    monkeypatch.setattr(ui, "interactive", lambda: True)
-    monkeypatch.setattr(setup, "interactive", lambda: True)
+def terminal(home: Home, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Scripted:
+    """The user at a terminal in zsh, with claude on PATH, saying yes to every step, pressing Enter at every text
+    question but the free-text preferences, which a person types an answer to, and taking the first of every
+    list but the one a test answers for itself (`managed_by`)."""
     monkeypatch.setattr(guard, "MANAGED", tmp_path / "etc")
     monkeypatch.setenv("SHELL", "/bin/zsh")
     monkeypatch.setattr(unit.shutil, "which", lambda name: f"/opt/bin/{name}")
-    # Enter at every text question, but the free-text preferences, which a person types an answer to.
+    home.claude = "/opt/bin/claude"
     free = [p.question for p in PREFERENCES.values() if isinstance(p, Text)]
-    answers: dict[str, object] = {
-        "confirm": True,
-        "text": lambda message: "in my own words" if any(message.startswith(q) for q in free) else "",
-        "select": None,
-    }
-    asked: list[str] = []
-
-    def ask(kind):
-        def stand_in(message, *a, choices=None, **k):
-            asked.append(message)
-            v = answers[kind]
-            v = v(message) if callable(v) else v
-            if v is None and choices:  # the first choice
-                v = choices[0].value
-            if v == "" and k.get("default"):  # Enter, on the value offered
-                v = k["default"]
-            return Answer(v)
-
-        return stand_in
-
-    for kind in ("confirm", "text", "select"):
-        monkeypatch.setattr(ui.questionary, kind, ask(kind))  # one questionary module, whoever imports it
-    answers["asked"] = asked
+    answers = home.prompter
+    answers.terminal = True
+    answers.every("confirm", True)
+    answers.every("text", lambda asked: "in my own words" if any(asked.message.startswith(q) for q in free) else "")
+    managed_by(answers, lambda asked: asked.values[0])
     return answers
+
+
+def managed_by(answers: Scripted, manager) -> None:
+    """Answer "which session manages this machine?" with `manager`, and every other list with its first row."""
+    answers.every("select", lambda asked: manager if asked.message.startswith(MANAGER) else asked.values[0])
 
 
 def described(home: Home, extra: str = "") -> None:
@@ -74,7 +63,7 @@ def test_setup_is_the_users(home: Home, as_him, terminal):
 def test_setup_walks_every_step_and_installs_into_the_fixture(home: Home, as_him, terminal, no_real_login_unit):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
-    terminal["select"] = lambda message: A if message.startswith("Which session manages") else None
+    managed_by(terminal, A)
     r = run(app, ["setup"])
     assert r.exit_code == 0, r.output
     t = config.load(HERE, home.home, home.config)
@@ -85,9 +74,9 @@ def test_setup_walks_every_step_and_installs_into_the_fixture(home: Home, as_him
     assert all(v is not None for v in prefs.load(home.config).values())
     assert "setup has done what it can" in r.output
     # Run again, everything is done and nothing is asked but whether to go on.
-    terminal["asked"].clear()
+    terminal.asked.clear()
     r = run(app, ["setup"])
-    assert r.exit_code == 0 and "to do" not in r.output and terminal["asked"] == []
+    assert r.exit_code == 0 and "to do" not in r.output and terminal.asked == []
 
 
 def test_setup_dry_run_changes_nothing(home: Home, as_him, terminal, no_real_login_unit):
@@ -96,7 +85,7 @@ def test_setup_dry_run_changes_nothing(home: Home, as_him, terminal, no_real_log
     described(home, f"    autostart:\n      - {A}\n")
     before = (home.config / "trust.yaml").read_text()
     settings = home.settings.read_text()
-    terminal["select"] = lambda message: "" if message.startswith("Which session manages") else None
+    managed_by(terminal, select.DeviceManagers.LATER)
     r = run(app, ["setup", "--dry-run"])
     assert r.exit_code == 0, r.output
     assert r.output.count("dry run; nothing changed") >= 3
@@ -106,8 +95,8 @@ def test_setup_dry_run_changes_nothing(home: Home, as_him, terminal, no_real_log
 
 
 def test_setup_goes_on_past_a_declined_step(home: Home, as_him, terminal):
-    terminal["confirm"] = False  # every "Go ahead?" answered no
-    terminal["select"] = lambda message: "" if message.startswith("Which session manages") else None
+    terminal.every("confirm", False)  # every "Go ahead?" answered no
+    managed_by(terminal, select.DeviceManagers.LATER)
     r = run(app, ["setup"])
     assert r.exit_code == 0 and "setup has done what it can" in r.output
     assert guard.missing(Context.current().fs, home.config)
@@ -115,14 +104,14 @@ def test_setup_goes_on_past_a_declined_step(home: Home, as_him, terminal):
 
 def test_setup_reports_a_machine_trust_describes_differently(home: Home, as_him, terminal):
     home.trust(f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: not-this-one\n")
-    terminal["select"] = lambda message: "" if message.startswith("Which session manages") else None
+    managed_by(terminal, select.DeviceManagers.LATER)
     r = run(app, ["setup"])
     assert "fix it with `claudestra machine remove` and `machine add`" in r.output
 
 
-def test_setup_spawning_a_manager_needs_claude(home: Home, as_him, terminal, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(setup.shutil, "which", lambda name: None)
-    terminal["select"] = lambda message: "new" if message.startswith("Which session manages") else None
+def test_setup_spawning_a_manager_needs_claude(home: Home, as_him, terminal):
+    home.claude = None
+    managed_by(terminal, select.DeviceManagers.NEW)
     r = run(app, ["setup", "--dry-run"])
     assert "claude is not on PATH, so no session can be spawned" in r.output
 
@@ -133,9 +122,9 @@ def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_h
     (home.config / "trust.yaml").unlink()
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
-    typed = terminal["text"]
-    terminal["text"] = lambda message: "u@here" if "ssh" in message else typed(message)
-    terminal["select"] = lambda message: A if message.startswith("Which session manages") else None
+    typed = terminal.by_kind["text"]
+    terminal.every("text", lambda asked: "u@here" if "ssh" in asked.message else typed(asked))
+    managed_by(terminal, A)
     r = run(app, ["setup"])
     assert r.exit_code == 0, r.output
     assert "refused" not in r.output

@@ -14,7 +14,7 @@ from claudestra.errors import Refused
 from claudestra.ops import summary
 from claudestra.vocabulary import Kind
 
-from conftest import HERE, A, Answer, B, C, D, Home, aged, run
+from conftest import HERE, A, B, C, D, Home, Scripted, aged, run
 
 
 def test_which_claude_runs(home: Home):
@@ -103,10 +103,9 @@ def test_a_manager_with_a_folder_here_answers_to_the_device_scope_of_the_machine
     assert len(line) - len(line.lstrip("│├└─ ")) == len("├── ")  # at the root, not under here-dev
 
 
-def test_hire_asks_for_the_description_at_a_terminal(home: Home, as_him, at_terminal, monkeypatch):
+def test_hire_asks_for_the_description_at_a_terminal(home: Home, as_him, at_terminal: Scripted):
     aged(home.transcript(A, home.folder("w")))
-    monkeypatch.setattr(ui.questionary, "text", lambda *a, **k: Answer("Works on w."))
-    monkeypatch.setattr(ui.questionary, "confirm", lambda *a, **k: Answer(True))
+    at_terminal.answer("Works on w.", True)
     r = run(app, ["staff", "hire", A, "--name", "one"])
     assert r.exit_code == 0, r.output
     assert "description: Works on w." in (home.config / "staff.d" / f"{A}.yaml").read_text()
@@ -238,11 +237,10 @@ def test_staff_autostart_turns_it_on_and_off_and_says_when_there_is_nothing_to_c
 
 
 def test_staff_autostart_at_a_terminal_ticks_the_staffers_that_start_at_login(
-    home: Home, as_him, at_terminal, monkeypatch
+    home: Home, as_him, at_terminal: Scripted
 ):
     """With no staffer named, the machine's staffers are listed with those that start at login ticked; what is
     ticked is what starts, each change its own."""
-    from claudestra.cli import staff as staff_cli
     from claudestra.config import STAFF
     from claudestra.schema import StaffEntry
 
@@ -254,17 +252,11 @@ def test_staff_autostart_at_a_terminal_ticks_the_staffers_that_start_at_login(
     home.trust(
         f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable_id()}\n    autostart: [{A}, {B}]\n"
     )
-    monkeypatch.setattr(staff_cli, "interactive", lambda: True)
-    ticked = {}
-
-    def checkbox(message, choices, **kw):
-        ticked.update({c.value: c.checked for c in choices})
-        return Answer([A, C])
-
-    monkeypatch.setattr(ui.questionary, "checkbox", checkbox)
+    at_terminal.answer([A, C])
     r = run(app, ["staff", "autostart", "-y"])
     assert r.exit_code == 0, r.output
-    assert {s for s, on in ticked.items() if on} == {A, B}
+    [asked] = at_terminal.asked
+    assert asked.checked == {A, B} and set(asked.values) == {A, B, C}
     starts = (home.config / "trust.yaml").read_text().split("autostart")[-1]
     assert A in starts and C in starts and B not in starts
 
@@ -275,7 +267,7 @@ def portable_id() -> str:
     return portable.machine_id()
 
 
-def test_tags_are_ticked_set_added_and_removed(home: Home, as_him, at_terminal, monkeypatch):
+def test_tags_are_ticked_set_added_and_removed(home: Home, as_him, at_terminal: Scripted):
     """At a terminal the current tags start ticked and what is ticked is what the target gets; --set, --add and
     --remove change them without asking which, --add and --remove for several targets each on its own."""
     home.transcript(A, home.folder("w"))
@@ -285,15 +277,9 @@ def test_tags_are_ticked_set_added_and_removed(home: Home, as_him, at_terminal, 
         "    protected:\n      - folder: ~/lab\n        tags: [machine-bound]\n"
         f"sessions:\n  {A}:\n    tags: [no-trash, no-purge]\n"
     )
-    ticked = {}
-
-    def checkbox(message, choices, **kw):
-        ticked.update({c.value: c.checked for c in choices})
-        return Answer(["no-trash", "folder-bound"])
-
-    monkeypatch.setattr(ui.questionary, "checkbox", checkbox)
+    at_terminal.answer(["no-trash", "folder-bound"])
     assert run(app, ["tags", A, "-y"]).exit_code == 0
-    assert {t for t, on in ticked.items() if on} == {"no-trash", "no-purge"}
+    assert at_terminal.asked[0].checked == {"no-trash", "no-purge"}
 
     def tags_of(sid):
         return next(e["tags"] for e in json.loads(run(app, ["tags", "--json"]).output) if e.get("session") == sid)

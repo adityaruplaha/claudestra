@@ -72,11 +72,7 @@ class Tags(Action):
         mc = c.trust.machines.get((self.host or c.machine.hostname).lower()) if self.is_folder else None
         if mc is not None:
             self.written = tilde(self.object, mc.home)  # written with ~ for that machine's home
-            self.now = next(
-                (t for f, t in c.trust.protected_raw.get(mc.hostname, []) if f == self.written), frozenset()
-            )
-        else:
-            self.now = c.trust.session_tags.get(self.object, frozenset()) if not self.is_folder else frozenset()
+        self.now = c.trust.own_tags(self.object, self.host or c.machine.hostname)
         self.add, self.remove = self.change.of(self.now)
         given = self.add | self.remove
         if not given or (unknown := sorted(t for t in given if t not in Tag)):

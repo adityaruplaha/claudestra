@@ -8,6 +8,7 @@ from typing import Annotated
 
 import typer
 from rich.text import Text
+from rich.tree import Tree
 
 from ..actions.staff_autostart import StaffAutostart
 from ..actions.staff_autostart_show import ShowStaffAutostart
@@ -15,6 +16,7 @@ from ..actions.staff_describe import Describe
 from ..actions.staff_dismiss import Dismiss
 from ..actions.staff_hire import Hire
 from ..actions.staff_history_add import StaffHistoryAdd
+from ..actions.staff_history_list import StaffHistoryList
 from ..actions.staff_list import StaffList
 from ..actions.staff_local_folder_assign import AssignLocalFolder
 from ..actions.staff_local_folder_list_missing import MissingLocalFolders
@@ -26,11 +28,13 @@ from ..context import Context
 from ..errors import NeedsDescription
 from ..ops import preferences as prefs
 from ..schema import LaunchSettings
+from ..trust import tilde
 from ..vocabulary import Effort, Scope
-from . import listing, select
-from .base import Group, staff_app
+from . import listing, prompt, select
+from .base import staff_app
 from .output import Changes, Shown
-from .ui import OPTIONS, fail, interactive
+from .state import Cli
+from .ui import fail
 
 HIRABLE = select.Sessions(staff=False, here=True)
 
@@ -67,7 +71,7 @@ ELSEWHERE_WITH_FOLDER = select.Staffers(
 
 
 LOCAL_FOLDER = select.Folder(
-    message="Its folder on this machine?", help="Its folder on this machine; browsed to at a terminal."
+    message="Its folder on this machine?", help="Its folder on this machine; asked for at a terminal."
 )
 
 
@@ -89,11 +93,6 @@ def staff_list(
 ) -> Shown:
     """The staff, on every machine: each staffer's name, session, scope, the machine it lives on and its folder;
     --tree for who manages whom here. The residency filters add to each other."""
-
-    from rich.tree import Tree
-
-    from ..trust import tilde
-
     c: Context = ctx.obj
     t_ = c.trust
     scopes = {x.strip() for x in scope.split(",") if x.strip()} if scope is not None else None
@@ -117,7 +116,7 @@ def staff_list(
         return cell + Text("  rotation pending", style="yellow") if sf.pending_rotation else cell
 
     here = [sf for sf in staff if sf.folder is not None]
-    if OPTIONS.json or not tree:
+    if Cli.current().options.json or not tree:
         return listing.Listing(
             [
                 listing.Column("name", lambda sf: listing.name(sf.name)),
@@ -269,15 +268,9 @@ def describe(
     return changes
 
 
-local_folder_app = typer.Typer(
-    cls=Group,
-    no_args_is_help=True,
-    context_settings={"help_option_names": ["-h", "--help"]},
-    help="A folder on this machine for a staffer that lives on another (the user's, and a device scope's).",
+local_folder_app = staff_app.group(
+    "local-folder", "A folder on this machine for a staffer that lives on another (the user's, and a device scope's)."
 )
-
-
-staff_app.add_typer(local_folder_app, name="local-folder")
 
 
 @local_folder_app.command("assign")
@@ -327,23 +320,15 @@ def local_folder_list_missing(ctx: typer.Context) -> Shown:
     ).of(missing)
 
 
-history_app = typer.Typer(
-    cls=Group,
-    help="A staffer's history: `list` reads it, `add` records a session it had before, given up some other way than rotate.",
-    rich_markup_mode="rich",
-    no_args_is_help=True,
-    context_settings={"help_option_names": ["-h", "--help"]},
+history_app = staff_app.group(
+    "history",
+    "A staffer's history: `list` reads it, `add` records a session it had before, given up some other way than rotate.",
 )
-
-
-staff_app.add_typer(history_app, name="history")
 
 
 @history_app.command("list")
 def history_list(ctx: typer.Context, staffer: STAFFER.arg = None) -> Shown:
     """A staffer's history, oldest first: the sessions it had before, with when and why each was rotated, and its hires, dismissals, renames and descriptions on this machine (anyone)."""
-    from ..actions.staff_history_list import StaffHistoryList
-
     sid = STAFFER.get(staffer)
     entries = StaffHistoryList(sid).perform()
     return listing.Listing(
@@ -402,7 +387,7 @@ def scope(
     c: Context = ctx.obj
     sid = STAFFER.get(staffer)
     now = ShowStaffScope(sid).perform() or NO_SCOPE
-    if value is None and not interactive():
+    if value is None and not prompt.interactive():
         name = c.name_of(sid) or sid
         return Shown({"staffer": name, "session": sid, "scope": now}, [Text(f"{name}: {now}")])
     chosen = value if value is not None else SCOPE.where(message="Which scope?", current=now).get()
@@ -432,7 +417,7 @@ def autostart(
     the staffers that start at login."""
     c: Context = ctx.obj
     host = machine or c.machine.hostname
-    if staffer is None and value is None and interactive():
+    if staffer is None and value is None and prompt.interactive():
         now_on = set(c.trust.autostart(host))
         ticked = set(
             STAFFER.where(
@@ -450,7 +435,7 @@ def autostart(
         )
     sid = STAFFER.where(on=host).get(staffer)
     now = "on" if ShowStaffAutostart(sid, host=machine).perform() else "off"
-    if value is None and not interactive():
+    if value is None and not prompt.interactive():
         name = c.name_of(sid) or sid
         return Shown({"staffer": name, "session": sid, "machine": host, "autostart": now}, [Text(f"{name}: {now}")])
     chosen = ON_OFF.resolve(value) if value is not None else ON_OFF.where(message="Autostart?", current=now).get()

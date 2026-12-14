@@ -5,9 +5,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-import questionary
 import typer
-from rich.table import Table
 from rich.text import Text
 
 from .. import checks
@@ -15,15 +13,19 @@ from ..actions.audit import Audit
 from ..actions.doctor import Doctor
 from ..actions.fix_audit import FixAudit
 from ..actions.install_remote_control import EnableRemoteControl
+from ..actions.log import Log
 from ..actions.whoami import Whoami
 from ..context import Context
 from ..ops import remote_control
 from ..ops.audit import REPORTS
+from ..ops.common import LogEntry
 from ..vocabulary import Kind
+from . import listing, prompt
 from .base import app
-from .output import Changes, Shown
+from .output import Changes, Shown, offered
 from .session import ANY, lifecycle
-from .ui import OPTIONS, ClaudePath, go_ahead, interactive, lines, out
+from .state import Cli
+from .ui import ClaudePath, lines, out
 
 
 @app.command()
@@ -109,7 +111,7 @@ def audit(
     }
     if not fix:
         return Shown(record, text, 1 if found else 0)
-    if not OPTIONS.json:
+    if not Cli.current().options.json:
         for line in text:
             out.print(line)
     changes = Changes()
@@ -134,34 +136,33 @@ def doctor(
 ) -> Shown:
     """Check on this machine every fact about Claude Code's files that claudestra relies on (docs/architecture.md §3)."""
     results = Doctor(names, deep).perform()
-    style = {checks.PASS: "green", checks.WARN: "yellow", checks.FAIL: "bold red", checks.NA: "dim"}
-    t = Table(box=None, show_header=False, pad_edge=False)
-    t.add_column(no_wrap=True)
-    t.add_column(style="bold", no_wrap=True)
-    t.add_column(overflow="fold")
-    for r in results:
-        t.add_row(Text(r.status, style=style[r.status]), r.name, r.detail)
-    text: list = [t]
-    if (
-        not OPTIONS.json
-        and any(r.name == "remote-control" and r.status == checks.FAIL for r in results)
-        and _may_offer_remote_control(ctx.obj)
-    ):
-        out.print(t)  # the checks first, then the offer
-        text = []
-        if questionary.confirm("Turn Remote Control on for every session (claudestra install remote-control)?").ask():
-            lines(EnableRemoteControl().perform(go_ahead(True, False)).lines, "green")
-            results = [r for r in results if r.name != "remote-control"] + Doctor(["remote-control"]).perform()
-    return Shown(
-        [{"name": r.name, "status": r.status, "detail": r.detail} for r in results],
-        text,
-        1 if any(r.status == checks.FAIL for r in results) else 0,
-    )
+    shown = CHECKS.of(results, status=1 if any(r.status == checks.FAIL for r in results) else 0)
+    failed = any(r.name == "remote-control" and r.status == checks.FAIL for r in results)
+    if Cli.current().options.json or not failed or not _may_offer_remote_control(ctx.obj):
+        return shown
+    for part in shown.render():  # the checks first, then the offer
+        out.print(part)
+    if prompt.confirm("Turn Remote Control on for every session (claudestra install remote-control)?"):
+        lines(EnableRemoteControl().perform(offered(None)).lines, "green")
+        results = [r for r in results if r.name != "remote-control"] + Doctor(["remote-control"]).perform()
+    return Shown(CHECKS.of(results).record(), [], 1 if any(r.status == checks.FAIL for r in results) else 0)
+
+
+CHECK_STYLES = {checks.PASS: "green", checks.WARN: "yellow", checks.FAIL: "bold red", checks.NA: "dim"}
+CHECKS: listing.Listing[checks.Result] = listing.Listing(
+    [
+        listing.Column("", lambda r: Text(r.status, style=CHECK_STYLES[r.status])),
+        listing.Column("", lambda r: r.name, style="bold"),
+        listing.Column("", lambda r: r.detail, wrap=True, fold=True),
+    ],
+    lambda r: {"name": r.name, "status": r.status, "detail": r.detail},
+    headed=False,
+)
 
 
 def _may_offer_remote_control(c: Context) -> bool:
     """Whether to offer to turn Remote Control on: at the user's terminal, where the user's settings can."""
-    return interactive() and c.subject.kind == Kind.HUMAN and remote_control.effective(c.fs)[0] is not True
+    return prompt.interactive() and c.subject.kind == Kind.HUMAN and remote_control.effective(c.fs)[0] is not True
 
 
 @app.command()
@@ -174,20 +175,21 @@ def log(
     last: Annotated[int, typer.Option("--last", help="How many entries to show, newest last.")] = 50,
 ) -> Shown:
     """What claudestra has done on this machine: who did what to which session, and when."""
-    from ..actions.log import Log
-
     c: Context = ctx.obj
     sid = ANY.get(session).id if session else None
-    entries = Log(sid, last).perform()
-    t = Table(box=None, header_style="bold", pad_edge=False)
-    for col in ("at", "action", "session", "by", "detail"):
-        t.add_column(col, no_wrap=col in ("at", "action", "session"), style="dim" if col == "at" else None)
-    for e in entries:
-        t.add_row(e.at[:19].replace("T", " "), e.action, c.name_of(e.subject) or e.subject[:8], e.caller, e.detail)
-    return Shown([e.written() for e in entries], [t])
+    return listing.Listing[LogEntry](
+        [
+            listing.Column("at", lambda e: e.at[:19].replace("T", " "), style="dim"),
+            listing.Column("action", lambda e: e.action),
+            listing.Column("session", lambda e: c.name_of(e.subject) or e.subject[:8]),
+            listing.Column("by", lambda e: e.caller, wrap=True),
+            listing.Column("detail", lambda e: e.detail, wrap=True),
+        ],
+        lambda e: e.written(),
+    ).of(Log(sid, last).perform())
 
 
 @app.command()
 def autostart(ctx: typer.Context, claude: ClaudePath = None) -> Changes:
     """Start this machine's autostart staffers, as trust.yaml lists them; the login unit runs this at login."""
-    return lifecycle(ctx.obj, [], False, False, True, True, claude)
+    return lifecycle(ctx.obj, [], stop=False, start=True, autostart=True, claude=claude)

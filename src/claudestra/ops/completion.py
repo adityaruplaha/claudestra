@@ -13,9 +13,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from typer._completion_shared import get_completion_script
-
 from ..portable import atomic_write_text, xdg
+from ..typer_internals import completion_script
 from .common import without_ours
 
 SHELLS = ("zsh", "bash", "fish")
@@ -28,7 +27,7 @@ def user_shell() -> str | None:
 
 
 def script(shell: str) -> str:
-    s = get_completion_script(prog_name="claudestra", complete_var="_CLAUDESTRA_COMPLETE", shell=shell)
+    s = completion_script("claudestra", "_CLAUDESTRA_COMPLETE", shell)
     if shell == "zsh":
         return s.rstrip() + "\ncompdef _claudestra_completion clost\n"
     if shell == "bash":

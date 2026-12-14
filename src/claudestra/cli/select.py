@@ -16,98 +16,24 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 
-import questionary
 import typer
 
 from ..claude_fs import UUID
+from ..context import Context
 from ..errors import Refused
+from ..ops import open_items as items_ops
 from ..ops import trash as trash_ops
 from ..portable import given_folder
-from . import listing, ui
-from .listing import Cell
-from .ui import fail, label, state_text, where
-
-Row = tuple[Cell, ...]  # a choice as a picker shows it: its cells, in the selector's columns
-
-
-def _need(what: str) -> None:
-    if not ui.interactive():
-        raise fail(f"give {what}; claudestra picks it from a list only at a terminal")
+from ..trust import expand, tilde
+from . import listing, prompt
+from .prompt import Choice
+from .state import Cli
+from .ui import label, state_text, where
 
 
-def _context():
-    """The process's context; completion runs before any command, so it makes its own."""
-    from ..context import Context
-
-    return Context._current or Context.production()
-
-
-class _Title(list):
-    """A choice's title as prompt_toolkit tokens, which questionary's search filter can also read as text: it
-    lower-cases a title to match what is typed, and a plain list has no `lower`."""
-
-    def lower(self) -> str:
-        return "".join(text for _, text in self).lower()
-
-
-def _table(
-    columns: tuple[str, ...], choices: list[tuple[str, Row]], hint: str, indent: int, checked: frozenset = frozenset()
-) -> tuple[list[questionary.Choice], str]:
-    """The choices as questionary shows them, in aligned, coloured columns, and the instruction, with the
-    columns' header under it, indented past the pointer and any tick box. The header is not a row: questionary
-    moves the pointer to the first row whenever one types, so a header row could be ticked or picked."""
-    header, rows = listing.aligned(columns, [cells for _, cells in choices])
-    items = [
-        questionary.Choice(_Title(toks), value=v, checked=v in checked)
-        for (v, _), toks in zip(choices, rows, strict=True)
-    ]
-    return items, hint + ("\n" + " " * (3 + indent) + header if columns else "")
-
-
-def pick(
-    message: str, choices: list[tuple[str, Row]], what: str, columns: tuple[str, ...] = (), current: str | None = None
-) -> str:
-    """One value from (value, row) pairs, picked at a terminal from a table that filters as one types, the pointer
-    on `current` to begin with."""
-    _need(what)
-    if not choices:
-        raise fail(f"there is no {what} to choose from")
-    items, instruction = _table(columns, choices, "(type to filter)", indent=0)
-    answer = questionary.select(
-        message,
-        choices=items,
-        default=next((i for i in items if i.value == current), None),
-        use_search_filter=True,
-        use_jk_keys=False,
-        instruction=instruction,
-    ).ask()
-    if answer is None:
-        raise typer.Exit(130)
-    return answer
-
-
-def pick_many(
-    message: str,
-    choices: list[tuple[str, Row]],
-    what: str,
-    columns: tuple[str, ...] = (),
-    checked: frozenset = frozenset(),
-    none: bool = False,
-) -> list[str]:
-    """Any number of values ticked at a terminal in a table that filters as one types, those in `checked` ticked
-    to begin with; at least one unless `none`, where ticking none is an answer."""
-    _need(what)
-    if not choices:
-        raise fail(f"there is no {what} to choose from")
-    items, instruction = _table(
-        columns, choices, "(type to filter, space ticks, enter goes on)", indent=2, checked=checked
-    )
-    answer = questionary.checkbox(
-        message, choices=items, use_search_filter=True, use_jk_keys=False, instruction=instruction
-    ).ask()
-    if answer is None or (not answer and not none):
-        raise typer.Exit(130)
-    return answer
+def _context() -> Context:
+    """The run's context; shell completion comes before any command has one, so it gets this machine's."""
+    return Cli.current().context or Context.production()
 
 
 class Selector:
@@ -133,7 +59,7 @@ class Selector:
             setattr(other, k, v)
         return other
 
-    def choices(self) -> list[tuple[str, Row]]:
+    def choices(self) -> list[Choice]:
         """(value, row) for each value this selector allows, in the order a person should see them."""
         raise NotImplementedError
 
@@ -146,11 +72,11 @@ class Selector:
             tokens = (
                 list(token)
                 if token
-                else pick_many(self.message, self.choices(), self.what, self.columns, self.checked, self.none)
+                else prompt.select_many(self.message, self.choices(), self.what, self.columns, self.checked, self.none)
             )
             return [self.resolve(t) for t in tokens]
         if token is None:
-            token = pick(self.message, self.choices(), self.what, self.columns, self.current)
+            token = prompt.select(self.message, self.choices(), self.what, self.columns, self.current)
         return self.resolve(token)
 
     def complete(self, incomplete: str) -> list[tuple[str, str]]:
@@ -204,7 +130,7 @@ class Sessions(Selector):
             and self.keep(s)
         )
 
-    def choices(self) -> list[tuple[str, Row]]:
+    def choices(self) -> list[Choice]:
         c = _context()
         found = sorted(
             (s for s in c.model.sessions.values() if self.allows(s)), key=lambda s: (not s.staff_file, -s.mtime)
@@ -242,7 +168,7 @@ class Staffers(Selector):
         super().__init__(**kw)
         self.here, self.on, self.scoped, self.keep = here, on, scoped, keep
 
-    def choices(self) -> list[tuple[str, Row]]:
+    def choices(self) -> list[Choice]:
         c = _context()
         t = c.trust
 
@@ -297,7 +223,7 @@ class TrashEntries(Selector):
     help = "A trash entry, or 8+ characters of its session ID; picked at a terminal."
     columns = ("entry", "title", "trashed", "reason")
 
-    def choices(self) -> list[tuple[str, Row]]:
+    def choices(self) -> list[Choice]:
         return [
             (
                 e.name,
@@ -321,9 +247,7 @@ class OpenItems(Selector):
     help = "An open item's ULID, or the last 6 or more characters of it; picked at a terminal."
     columns = ("item", "manager", "title", "state")
 
-    def choices(self) -> list[tuple[str, Row]]:
-        from ..ops import open_items as items_ops
-
+    def choices(self) -> list[Choice]:
         c = _context()
         found = sorted(
             ((o, i) for o, items in items_ops.every(c.trust.config).items() for i in items), key=lambda p: p[1].id
@@ -348,7 +272,7 @@ class Projects(Selector):
     help = "A staffer: a manager's items, or those a specialist holds; picked at a terminal, with all."
     columns = ("manager", "scope", "lives on")
 
-    def choices(self) -> list[tuple[str, Row]]:
+    def choices(self) -> list[Choice]:
         c = _context()
         t = c.trust
         managers = sorted((sf for sf in t.staff if t.scope(sf.session)), key=lambda f: f.name)
@@ -375,7 +299,7 @@ class Machines(Selector):
         super().__init__(**kw)
         self.other = other
 
-    def choices(self) -> list[tuple[str, Row]]:
+    def choices(self) -> list[Choice]:
         c = _context()
         here = c.machine.hostname
         return [
@@ -392,7 +316,7 @@ class OneOf(Selector):
         super().__init__(message=message, help=kw.pop("help", None) or f"One of {', '.join(options)}.", **kw)
         self.options, self.what = options, what
 
-    def choices(self) -> list[tuple[str, Row]]:
+    def choices(self) -> list[Choice]:
         return [(k, (listing.name(k), listing.dim(v) if v else "")) for k, v in self.options.items()]
 
     def resolve(self, token: str) -> str:
@@ -402,20 +326,15 @@ class OneOf(Selector):
 
 
 class Folder(Selector):
-    """A folder on this machine, made absolute; browsed to at a terminal. The shell completes paths itself."""
+    """A folder on this machine, made absolute; typed at a terminal. The shell completes paths itself."""
 
     what = "the folder"
     message = "Which folder?"
-    help = "A folder; browsed to at a terminal."
+    help = "A folder; asked for at a terminal."
 
     def get(self, token: Path | str | None = None, start: Path | None = None) -> Path:
         if token is None:
-            _need(self.what)
-            home = start or _context().fs.home
-            answer = questionary.path(self.message, only_directories=True, default=str(home) + "/").ask()
-            if answer is None:
-                raise typer.Exit(130)
-            token = answer
+            token = prompt.path(self.message, self.what, start or _context().fs.home)
         return given_folder(token)
 
     @property
@@ -433,9 +352,7 @@ class Taggable(Selector):
     columns = ("", "session", "folder or name", "tags")
     host: str | None = None
 
-    def choices(self) -> list[tuple[str, Row]]:
-        from ..trust import tilde
-
+    def choices(self) -> list[Choice]:
         c = _context()
         host = self.host or c.machine.hostname
         mc = c.trust.machines.get(host.lower())
@@ -471,8 +388,6 @@ class Taggable(Selector):
 def target(token: str, host: str | None = None, kind: str | None = None) -> Path | str:
     """What a token names for tags: a folder (a Path; with a /, or starting with ~ or ., unless `kind` says), with
     ~ read as machine `host`'s home, or a session (its ID)."""
-    from ..trust import expand
-
     folder = kind == "folder" or (kind is None and ("/" in token or token.startswith(("~", "."))))
     if not folder:
         return _resolve_session(token).id
@@ -493,11 +408,7 @@ class Text(Selector):
     def get(self, token: str | None = None, default: str | None = None) -> str:
         if token is not None:
             return token
-        _need(self.what)
-        answer = questionary.text(self.message, default=self.default if default is None else default).ask()
-        if answer is None:
-            raise typer.Exit(130)
-        return answer
+        return prompt.text(self.message, self.what, self.default if default is None else default)
 
 
 class Windows(Selector):
@@ -508,9 +419,9 @@ class Windows(Selector):
     help = "The session whose window to open, or `all` for the whole tmux session; picked at a terminal."
     columns = ("session", "name")
 
-    def choices(self) -> list[tuple[str, Row]]:
+    def choices(self) -> list[Choice]:
         c = _context()
-        rows: list[tuple[str, Row]] = [("all", (listing.name("all"), listing.dim("the whole tmux session")))]
+        rows: list[Choice] = [("all", (listing.name("all"), listing.dim("the whole tmux session")))]
         windows = c.tmux.windows()
         return rows + [
             (w.session, (listing.short_id(w.session), listing.name(c.name_of(w.session) or w.name)))
@@ -521,3 +432,21 @@ class Windows(Selector):
     def resolve(self, token: str) -> str | None:
         """The session's ID, or None for the whole tmux session."""
         return None if token == "all" else _resolve_session(token).id
+
+
+class DeviceManagers(Selector):
+    """Who is to manage this machine: a staffer here with no scope, a new session (`NEW`), or no one for now
+    (`LATER`)."""
+
+    NEW, LATER = "new", "later"
+    what = "a session"
+    message = "Which session manages this machine?"
+
+    def choices(self) -> list[Choice]:
+        c = _context()
+        here = [sf for sf in c.trust.staff if sf.folder is not None and c.trust.scope(sf.session) is None]
+        return [
+            (self.NEW, (listing.name("new"), listing.dim(f"spawn a new session in {c.fs.home}"))),
+            *((sf.session, (listing.name(sf.name), listing.short_id(sf.session))) for sf in here),
+            (self.LATER, (listing.dim("not now"), "")),
+        ]

@@ -7,7 +7,6 @@ on its own: those that may be are, and the rest are reported."""
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -15,12 +14,11 @@ import typer
 from ..actions.tags import Changed, Exactly, Tags
 from ..actions.tags_list import TagsList
 from ..context import Context
-from ..trust import tilde
 from ..vocabulary import Tag
-from . import listing, select
+from . import listing, prompt, select
 from .base import app
 from .output import Changes, Shown
-from .ui import OPTIONS, interactive
+from .state import Cli
 
 TARGETS = select.Taggable(many=True)
 TICK = select.OneOf({t.value: t.meaning for t in Tag}, "a tag", "Its tags:", many=True)
@@ -32,16 +30,6 @@ TagList = Annotated[
 
 def _tags(text: str | None) -> frozenset[str]:
     return frozenset(t.strip() for t in text.split(",") if t.strip()) if text else frozenset()
-
-
-def _now(target: Path | str, host: str | None) -> frozenset[str]:
-    """The tags a folder or session carries itself now, as trust.yaml writes them."""
-    c = Context.current()
-    if isinstance(target, str):
-        return c.trust.session_tags.get(target, frozenset())
-    mc = c.trust.machines.get((host or c.machine.hostname).lower())
-    written = tilde(target, mc.home) if mc else str(target)
-    return dict(c.trust.protected_raw.get(mc.hostname if mc else "", [])).get(written, frozenset())
 
 
 def _list() -> Shown:
@@ -87,7 +75,7 @@ def tags(
         raise typer.BadParameter("give --folder or --session, not both")
     kind = "folder" if folder else "session" if session else None
     changes = add is not None or remove is not None or set_ is not None
-    if not targets and (not changes and not interactive() or OPTIONS.json):
+    if not targets and (not changes and not prompt.interactive() or Cli.current().options.json):
         if changes:
             raise typer.BadParameter("say which folders or sessions to change")
         return _list()
@@ -104,7 +92,9 @@ def tags(
         if set_ is not None:
             wanted = _tags(set_)
         else:
-            wanted = frozenset(TICK.where(checked=_now(picked[0], machine), none=True).get())
+            c = Context.current()
+            now = c.trust.own_tags(picked[0], machine or c.machine.hostname)
+            wanted = frozenset(TICK.where(checked=frozenset(now), none=True).get())
         done = Changes()
         done.one(str(picked[0]), Tags(picked[0], Exactly(wanted), host=machine))
         return done

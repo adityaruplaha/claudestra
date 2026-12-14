@@ -14,12 +14,15 @@ from typing import Any
 from rich.table import Table
 from rich.text import Text
 
+from ..ops import claude_version as cv
+from ..ops import trash as trash_ops
+from ..ops.open_items import SHORT
 from ..schema import Manifest, OpenItem
+from ..trust import tilde
 from ..versions import version_key
 from ..vocabulary import ItemState, Scope
 from .output import Shown
-
-Cell = str | Text
+from .ui import Cell
 
 
 @dataclass
@@ -30,6 +33,8 @@ class Column[R]:
     cell: Callable[[R], Cell]
     style: str = ""
     wrap: bool = False  # only the last, longest columns wrap; the rest keep to one line
+    fold: bool = False  # a wrapped cell breaks a word too long for the column, where it would cut it short
+    centred: bool = False
 
 
 @dataclass
@@ -40,22 +45,51 @@ class Listing[R]:
     record: Callable[[R], dict[str, Any]]
     title: str | None = None
     empty: str | None = None  # said, in place of an empty table, when there are no rows
+    headed: bool = True  # whether the columns' headers are shown
 
-    def of(self, rows: Iterable[R], more: Iterable[tuple[tuple[Cell, ...], dict]] = ()) -> Shown:
-        """The rows, as a command returns them. `more` are rows of another kind, each as its cells and its JSON
-        record, made by the command (as for runs with no transcript yet), shown after the rest."""
+    def table(self, rows: Iterable[R], more: Iterable[tuple[Cell, ...]] = ()) -> Table:
+        """The rows as the table a terminal shows, with `more` rows given as their cells after them."""
+        t = Table(
+            title=self.title,
+            title_justify="left",
+            box=None,
+            header_style="bold",
+            pad_edge=False,
+            show_header=self.headed,
+        )
+        for col in self.columns:
+            t.add_column(
+                col.header,
+                style=col.style or None,
+                no_wrap=not col.wrap,
+                overflow="fold" if col.fold else "ellipsis",
+                justify="center" if col.centred else "left",
+            )
+        for r in rows:
+            t.add_row(*(col.cell(r) for col in self.columns))
+        for cells in more:
+            t.add_row(*cells)
+        return t
+
+    def of(self, rows: Iterable[R], more: Iterable[tuple[tuple[Cell, ...], dict]] = (), status: int = 0) -> Shown:
+        """The rows, as a command returns them, ending with `status`. `more` are rows of another kind, each as
+        its cells and its JSON record, made by the command (as for runs with no transcript yet), shown after the
+        rest."""
         rows, more = list(rows), list(more)
         record = [self.record(r) for r in rows] + [rec for _, rec in more]
         if not rows and not more and self.empty:
-            return Shown(record, [Text(self.empty, style="green")])
-        t = Table(title=self.title, title_justify="left", box=None, header_style="bold", pad_edge=False)
-        for col in self.columns:
-            t.add_column(col.header, style=col.style or None, no_wrap=not col.wrap)
-        for r in rows:
-            t.add_row(*(col.cell(r) for col in self.columns))
-        for cells, _ in more:
-            t.add_row(*cells)
-        return Shown(record, [t])
+            return Shown(record, [Text(self.empty, style="green")], status)
+        return Shown(record, [self.table(rows, [cells for cells, _ in more])], status)
+
+
+def fields(rows: Iterable[tuple[str, Cell]]) -> Table:
+    """One thing in full, as a terminal shows it: a line for each field, its name and then its value."""
+    t = Table.grid(padding=(0, 2))
+    t.add_column(style="bold", no_wrap=True)
+    t.add_column(overflow="fold")
+    for name, value in rows:
+        t.add_row(name, value)
+    return t
 
 
 # --- the cells that recur ------------------------------------------------------------------------------
@@ -118,8 +152,6 @@ def amount(n: int | None, unit: str = "") -> Text:
 def claude_version(runs, newest: str | None) -> Text:
     """The Claude Code version a running session runs, in red with `outdated` where a start would run a newer one;
     a dash for a stopped one."""
-    from ..ops import claude_version as cv
-
     versions = sorted({r.version for r in runs if r.version}, key=version_key)
     if not versions:
         return Text("-", style="dim")
@@ -130,8 +162,6 @@ def claude_version(runs, newest: str | None) -> Text:
 
 def running_version(runs, newest: str | None) -> dict:
     """The same, for JSON: the version each run reports, and whether any is older than `newest`."""
-    from ..ops import claude_version as cv
-
     return {"claude_versions": sorted({r.version for r in runs if r.version}), "outdated": cv.outdated(runs, newest)}
 
 
@@ -162,57 +192,7 @@ def tags(c, sid: str, s=None) -> Text:
     return t
 
 
-# --- the same rows, for a picker ------------------------------------------------------------------------
-
-
-def _ptk_style(style) -> str:
-    """A rich style as prompt_toolkit writes it, for the few styles the lists use."""
-    if style is None:
-        return ""
-    parts = ["bold"] if style.bold else []
-    if style.dim:
-        parts.append("fg:ansibrightblack")
-    elif style.color is not None and style.color.name:
-        parts.append("fg:ansi" + style.color.name.replace("_", ""))
-    return " ".join(parts)
-
-
-def _tokens(cell: Cell, width: int) -> list[tuple[str, str]]:
-    """One cell as prompt_toolkit tokens, padded to `width`: each run of characters with one style."""
-    from rich.console import Console
-
-    t = (cell if isinstance(cell, Text) else Text(cell)).copy()
-    t.truncate(width, pad=True)
-    console = Console(color_system="standard")
-    tokens: list[tuple[str, str]] = []
-    for i, ch in enumerate(t.plain):
-        style = _ptk_style(t.get_style_at_offset(console, i))
-        if tokens and tokens[-1][0] == style:
-            tokens[-1] = (style, tokens[-1][1] + ch)
-        else:
-            tokens.append((style, ch))
-    return tokens
-
-
-def _len(cell: Cell) -> int:
-    return cell.cell_len if isinstance(cell, Text) else Text(cell).cell_len
-
-
-def aligned(headers: tuple[str, ...], rows: list[tuple[Cell, ...]]) -> tuple[str, list[list[tuple[str, str]]]]:
-    """A picker's rows as a table: the header line, and each row as prompt_toolkit tokens, in columns as wide as
-    their widest cell, coloured as the lists colour them. The last column is not padded."""
-    n = max([len(headers), *(len(r) for r in rows)])
-    widths = [
-        max([len(headers[i]) if i < len(headers) else 0, *(_len(r[i]) for r in rows if i < len(r))]) for i in range(n)
-    ]
-    lines = []
-    for r in rows:
-        toks: list[tuple[str, str]] = []
-        for i, cell in enumerate(r):
-            toks += ([("", "  ")] if i else []) + _tokens(cell, widths[i] if i < len(r) - 1 else _len(cell))
-        lines.append(toks)
-    header = "  ".join(h.ljust(w) for h, w in zip(headers, widths, strict=False)).rstrip()
-    return header, lines
+# --- the same rows, for shell completion ----------------------------------------------------------------
 
 
 def plain(cells: tuple[Cell, ...]) -> str:
@@ -224,15 +204,11 @@ def plain(cells: tuple[Cell, ...]) -> str:
 
 
 def trashed_at(manifest: Manifest | None) -> Text:
-    from ..ops import trash as trash_ops
-
     return dim(trash_ops.removed_at(manifest))
 
 
 def trash_reason(manifest: Manifest | None) -> Text:
     """Why the entry is there, when something other than `trash add` put it there, as `trash_ops.why` says."""
-    from ..ops import trash as trash_ops
-
     reason = trash_ops.why(manifest)
     return Text(reason, style="blue") if reason else dim(None)
 
@@ -242,8 +218,6 @@ def trash_reason(manifest: Manifest | None) -> Text:
 
 def item_id(ulid: str) -> Text:
     """An item's ULID as tables show it: its last characters, since its first are the time it was made."""
-    from ..ops.open_items import SHORT
-
     return Text(ulid[-SHORT:], style="cyan")
 
 
@@ -283,8 +257,6 @@ def where(c, sf) -> Text:
 def local_folder(c, sf) -> Cell:
     """A staffer's folder on this machine, or nothing: never its folder on another machine, which would read as
     one here (his ruling, 2026-10-18); `lives on` says where it lives."""
-    from ..trust import tilde
-
     return tilde(sf.folder, c.fs.home) if sf.folder is not None else ""
 
 

@@ -17,9 +17,8 @@ from dataclasses import asdict, dataclass, field, is_dataclass
 from pathlib import Path
 from typing import Any
 
-import questionary
 import typer
-from rich.console import RenderableType
+from rich.console import Console, RenderableType
 from rich.text import Text
 
 from ..actions.base import PLAN_CHANGED, Action
@@ -31,8 +30,9 @@ from ..errors import Refused, Unchanged
 from ..plan import Did, Plan
 from ..runners import Cleared, Exited, NotHere, Running, Started, Stopped, Unconfirmed, sentence
 from ..vocabulary import Outcome
-from . import ui
-from .ui import OPTIONS, err, fail, out, plan_line
+from . import prompt
+from .state import Cli
+from .ui import err, fail, out, plan_line
 
 
 class Result(ABC):
@@ -54,7 +54,7 @@ def show(result: Result | None) -> None:
     """Print a command's result, and end with its exit status. A command with nothing to show returns None."""
     if result is None:
         return
-    if OPTIONS.json:
+    if Cli.current().options.json:
         print(json.dumps(result.record(), indent=2, default=str))
     else:
         for r in result.render():
@@ -164,6 +164,29 @@ class Change:
 Said = str | Callable[[Any], str] | None
 
 
+def _agreed(question: str) -> bool:
+    """The user's yes to a question at a terminal; anything else ends the command, saying nothing changed."""
+    if not prompt.confirm(question):
+        raise fail("nothing changed")
+    return True
+
+
+def offered(question: str | None, console: Console = out, dry: bool = False) -> Callable[[Plan], bool]:
+    """An action's go_ahead (actions/base.py) for what the user is offered at a terminal outside a command's own
+    changes, such as setup's steps: its plan printed on `console`, a dry run stopping there, and then the question,
+    or none where the offer was already taken. A command's own changes go through `Changes`."""
+
+    def decide(plan: Plan) -> bool:
+        for item in plan.items:
+            console.print(plan_line(item))
+        if dry:
+            console.print(Text("dry run; nothing changed", style="dim"))
+            return False
+        return question is None or _agreed(question)
+
+    return decide
+
+
 class Changes(Result):
     """What a changing command did, thing by thing (docs/design.md §2): one action on one thing is all or nothing
     (`one`); the same action on several things is a loop (`each`), every plan shown first, one question for the
@@ -177,7 +200,7 @@ class Changes(Result):
         return 1 if any(ch.refused for ch in self.changes) else 0
 
     def record(self) -> dict:
-        return {"dry_run": OPTIONS.dry, "changes": [asdict(ch) for ch in self.changes]}
+        return {"dry_run": Cli.current().options.dry, "changes": [asdict(ch) for ch in self.changes]}
 
     def render(self) -> Iterable[RenderableType]:
         return ()  # printed as it happened
@@ -190,23 +213,22 @@ class Changes(Result):
         return ch
 
     def say(self, line: RenderableType, error: bool = False) -> None:
-        if not OPTIONS.json:
+        if not Cli.current().options.json:
             (err if error else out).print(line)
 
-    def confirm(self, prompt: str = "Go ahead?") -> bool:
+    def confirm(self, question: str = "Go ahead?") -> bool:
         """Whether to go on once the plans are shown: not for a dry run; without asking for --yes or off a terminal
         (a Claude session's commands have none); otherwise the user says. It is asked before claudestra takes its
         lock, so a question left open never holds up another claudestra."""
-        if OPTIONS.dry:
+        options = Cli.current().options
+        if options.dry:
             self.say(Text("dry run; nothing changed", style="dim"))
             return False
-        if OPTIONS.yes or not ui.interactive():  # tests stand in for ui.interactive
+        if options.yes or not prompt.interactive():
             return True
-        if OPTIONS.json:
+        if options.json:
             raise fail("with --json the plan is not shown, so at a terminal a change needs --yes; --dry-run shows it")
-        if not questionary.confirm(prompt, default=False).ask():
-            raise fail("nothing changed")
-        return True
+        return _agreed(question)
 
     def _shown(self, ch: Change, plan: Plan, style: str | None) -> None:
         ch.plan += plan.lines
@@ -227,7 +249,7 @@ class Changes(Result):
         self,
         target: str,
         action: Action,
-        prompt: str = "Go ahead?",
+        question: str = "Go ahead?",
         said: Said = None,
         style: str | None = None,
         confirm: Callable[[], bool] | None = None,
@@ -243,7 +265,7 @@ class Changes(Result):
             nonlocal going
             ch.plan = []
             self._shown(ch, plan, style)
-            going = confirm() if confirm else self.confirm(prompt)
+            going = confirm() if confirm else self.confirm(question)
             return going
 
         try:
@@ -325,13 +347,13 @@ class Changes(Result):
         self.entry(target).report.append(str(line))
         self.say(line)
 
-    def each(self, actions: list[tuple[str, Callable[[], Action]]], prompt: str, done: str) -> Changes:
+    def each(self, actions: list[tuple[str, Callable[[], Action]]], question: str, done: str) -> Changes:
         """The same action on several things, each an action of its own: every plan first, with the refusals; one
         question for the rest; then each runs, and each that ran is reported as `done`. `actions` are (what it
         acts on, a factory for its action): a fresh one to plan and another to run, which is refused where its
         plan is no longer the one shown."""
         ready = [(target, make, plan) for target, make in actions if (plan := self.plan(target, make())) is not None]
-        if ready and self.confirm(prompt.format(", ".join(target for target, _, _ in ready))):
+        if ready and self.confirm(question.format(", ".join(target for target, _, _ in ready))):
             for target, make, plan in ready:
                 self.run(target, make(), plan, said=f"{done:<9} {target}")
         return self

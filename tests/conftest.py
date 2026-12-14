@@ -14,8 +14,9 @@ import sys
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 from typer.testing import CliRunner
@@ -23,7 +24,8 @@ from typer.testing import CliRunner
 from claudestra import checks, config, layouts, portable, proctree
 from claudestra.caller import SESSION_ENV, Caller, Origin
 from claudestra.claude_fs import ClaudeFS
-from claudestra.cli import ui
+from claudestra.cli.prompt import Choice
+from claudestra.cli.state import Cli, Given
 from claudestra.clock import Clock
 from claudestra.context import Context
 from claudestra.errors import Refused
@@ -99,10 +101,89 @@ class Brisk(Clock):
         return super().wait_until(condition, seconds, min(poll, 0.1))
 
 
+@dataclass
+class Asked:
+    """One question the command line asked: its kind (select, select_many, confirm, text, path), its message, and
+    what it offered."""
+
+    kind: str
+    message: str
+    choices: list[Choice]
+    columns: tuple[str, ...] = ()
+    current: str | None = None
+    checked: frozenset[str] = frozenset()
+    default: Any = None
+
+    @property
+    def values(self) -> list[str]:
+        return [value for value, _ in self.choices]
+
+
+class Scripted:
+    """Who answers a test's questions: the answers the test gave, in the order it gave them. An answer is a value,
+    or a function of the `Asked` that gives one; None leaves the question unanswered, as Escape does, and "" to
+    typed text is Enter alone. A walk through many questions is answered by kind (`every`), once the answers
+    given in order have run out. A question with no answer waiting fails the test, as does an answer nothing
+    asked for. `terminal` is whether a person is there to ask at all."""
+
+    def __init__(self) -> None:
+        self.terminal = False
+        self.waiting: list[Any] = []
+        self.by_kind: dict[str, Any] = {}
+        self.asked: list[Asked] = []
+        self.unexpected: list[Asked] = []
+
+    def answer(self, *answers: Any) -> None:
+        self.waiting += answers
+
+    def every(self, kind: str, answer: Any) -> None:
+        self.by_kind[kind] = answer
+
+    def _ask(self, asked: Asked) -> Any:
+        self.asked.append(asked)
+        if self.waiting:
+            answer = self.waiting.pop(0)
+        elif asked.kind in self.by_kind:
+            answer = self.by_kind[asked.kind]
+        else:
+            self.unexpected.append(asked)
+            raise AssertionError(f"a question the test gave no answer to: {asked.kind} {asked.message!r}")
+        return answer(asked) if callable(answer) else answer
+
+    def interactive(self) -> bool:
+        return self.terminal
+
+    def select(self, message: str, choices: list[Choice], columns: tuple[str, ...], current: str | None) -> str | None:
+        return self._ask(Asked("select", message, choices, columns, current=current))
+
+    def select_many(
+        self, message: str, choices: list[Choice], columns: tuple[str, ...], checked: frozenset[str]
+    ) -> list[str] | None:
+        return self._ask(Asked("select_many", message, choices, columns, checked=checked))
+
+    def confirm(self, message: str, default: bool) -> bool | None:
+        return self._ask(Asked("confirm", message, [], default=default))
+
+    def text(self, message: str, default: str) -> str | None:
+        answer = self._ask(Asked("text", message, [], default=default))
+        return default if answer == "" else answer
+
+    def path(self, message: str, start: Path) -> str | None:
+        answer = self._ask(Asked("path", message, [], default=start))
+        return str(start) if answer == "" else answer
+
+    def settled(self) -> None:
+        """Every question was answered, and every answer asked for."""
+        assert not self.unexpected, f"questions the test gave no answer to: {self.unexpected}"
+        assert not self.waiting, f"answers no question asked for: {self.waiting}"
+
+
 class Home:
     """A test's world, and the builder of the context that acts in it. What a test sets here (`caller`,
     `transport`, `claude`, `clock`, `overridden`) is what the next context is made with; `context()` makes one
-    and makes it the current one, as one command's process would have it."""
+    and makes it the current one, as one command's process would have it. `prompter` answers the questions the
+    command line asks in it, and `cli` is the run of the command line a test is in while it calls the command
+    line's own functions; `run` begins one for each command."""
 
     current: ClassVar[Home]  # the running test's
 
@@ -125,6 +206,8 @@ class Home:
         self.clock: Clock = Brisk()
         self.lock = Lock(self.paths.state, wait=0.2)  # a test of a lock held elsewhere is refused soon
         self.tmux = Tmux(f"clost-test-{uuid.uuid4().hex[:8]}", self.clock)  # never the user's own server
+        self.prompter = Scripted()
+        self.cli = Cli([], self.prompter)
         self.claude: str | None = None  # the claude a start runs, as PATH would give it: a test's stand-in
         self.transport = no_other_machine
         self.caller: Caller = HUMAN  # who calls: the user at a terminal, until a test says otherwise
@@ -270,6 +353,7 @@ class Home:
         )
         self._active.close()
         self._active.enter_context(c.active())
+        self.cli.context = c
         return c
 
     def acting(self, caller: Caller, scopes: dict[str, str] | None = None) -> Context:
@@ -334,8 +418,10 @@ def home(tmp_path: Path) -> Iterator[Home]:
     """Every test's world. No test has a context but the ones it builds, so none reaches the user's files."""
     h = Home(tmp_path)
     Home.current = h
-    yield h
+    with h.cli.active():
+        yield h
     h.close()
+    h.prompter.settled()
 
 
 @pytest.fixture
@@ -397,20 +483,15 @@ def outside_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
 def run(app, args, **kwargs):
     """One command, as one process would run it: with a context of its own, made from the test's world as it is
     when the command runs."""
-    return CliRunner().invoke(app, args, obj=Home.current.context(), **kwargs)
-
-
-class Answer:
-    def __init__(self, value):
-        self.value = value
-
-    def ask(self):
-        return self.value
+    home = Home.current
+    return CliRunner().invoke(app, args, obj=Given(home.context(), home.prompter), **kwargs)
 
 
 @pytest.fixture
-def at_terminal(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(ui, "interactive", lambda: True)
+def at_terminal(home: Home) -> Scripted:
+    """A person at a terminal, who answers as the test says."""
+    home.prompter.terminal = True
+    return home.prompter
 
 
 @pytest.fixture

@@ -5,9 +5,6 @@ shown and confirmed as if run on its own."""
 
 from __future__ import annotations
 
-import shutil
-
-import questionary
 import typer
 from rich.text import Text
 
@@ -21,6 +18,7 @@ from ..actions.preferences_set import SetPreference
 from ..actions.session_spawn import Spawn
 from ..actions.staff_autostart import StaffAutostart
 from ..actions.staff_scope import StaffScope
+from ..actions.uninstall import Uninstall
 from ..context import Context
 from ..errors import Refused
 from ..ops import completion, guard, remote_control
@@ -28,11 +26,16 @@ from ..ops import preferences as prefs
 from ..preferences import PREFERENCES
 from ..trust import machine_problem
 from ..vocabulary import Kind, Scope
-from . import listing, select
+from . import prompt, select
 from .base import app
-from .output import Changes
+from .output import Changes, offered
 from .preferences import value_of
-from .ui import OPTIONS, err, fail, go_ahead, interactive, out, text_only
+from .state import Cli
+from .ui import err, fail, out, text_only
+
+MANAGER = select.DeviceManagers()
+SSH = select.Text("Its ssh address (user@host), if other machines connect to it; else leave empty:", "its ssh address")
+NAME = select.Text("Its name:", "its name")
 
 
 def _step(title: str, done: str | None) -> bool:
@@ -47,7 +50,7 @@ def _step(title: str, done: str | None) -> bool:
 def _do(action, dry: bool) -> bool:
     """Perform one step's action, asking first; whether it ran. A refusal is said, and setup goes on."""
     try:
-        action.perform(go_ahead(False, dry))
+        action.perform(offered("Go ahead?", dry=dry))
         return not dry
     except Refused as e:
         err.print(Text(f"refused: {e}", style="bold red"))
@@ -61,14 +64,14 @@ def _do(action, dry: bool) -> bool:
 def setup(ctx: typer.Context) -> None:
     """Set claudestra up on this machine, a step at a time, skipping what is done (the user, at a terminal)."""
     c: Context = ctx.obj
-    if not interactive():
+    if not prompt.interactive():
         raise fail(
             "setup asks its questions at a terminal; run it there, or run each `claudestra install` step on its own"
         )
     if c.subject.kind != Kind.HUMAN or c.restricted:
         raise fail("setup is the user's, at a terminal with no Claude process in the chain that called it")
     host = c.machine.hostname
-    dry = OPTIONS.dry
+    dry = Cli.current().options.dry
 
     known = c.trust.machines.get(host.lower())
     why = machine_problem(host, c.machine.machine_id, c.trust.machines)
@@ -76,10 +79,7 @@ def setup(ctx: typer.Context) -> None:
         if known is not None:
             err.print(Text(f"{why}; fix it with `claudestra machine remove` and `machine add`", style="bold red"))
         else:
-            ssh = select.Text(
-                "Its ssh address (user@host), if other machines connect to it; else leave empty:", ""
-            ).get()
-            _do(ChangeMachine(add=True, ssh=ssh.strip() or None), dry)
+            _do(ChangeMachine(add=True, ssh=SSH.get().strip() or None), dry)
 
     if _step("the guard", None if guard.missing(c.fs, c.trust.config) else "sessions are kept out of the config"):
         _do(InstallGuard(), dry)
@@ -95,10 +95,7 @@ def setup(ctx: typer.Context) -> None:
         c.refresh()
 
     for d in c.trust.device_managers(c.model.sessions):
-        if (
-            d.session not in c.trust.autostart(host)
-            and questionary.confirm(f"Start {d.name} at login?", default=True).ask()
-        ):
+        if d.session not in c.trust.autostart(host) and prompt.confirm(f"Start {d.name} at login?", default=True):
             _do(StaffAutostart(d.session, add=True), dry)
     c.refresh()
 
@@ -121,19 +118,14 @@ def setup(ctx: typer.Context) -> None:
 
 def _device_manager(c: Context, dry: bool) -> None:
     """A device-scope manager for this machine: a staffer here given device scope, or a new one spawned."""
-    here = [sf for sf in c.trust.staff if sf.folder is not None and c.trust.scope(sf.session) is None]
-    rows = [("new", (listing.name("new"), listing.dim(f"spawn a new session in {c.fs.home}")))]
-    rows += [(sf.session, (listing.name(sf.name), listing.short_id(sf.session))) for sf in here]
-    rows += [("", (listing.dim("not now"), ""))]
-    got = select.pick("Which session manages this machine?", rows, "a session") or None
-    if got is None:
+    got = MANAGER.get()
+    if got == MANAGER.LATER:
         return
-    if got == "new":
-        claude = shutil.which("claude")
-        if not claude:
+    if got == MANAGER.NEW:
+        if c.claude is None:
             err.print(Text("claude is not on PATH, so no session can be spawned", style="bold red"))
             return
-        name = select.Text("Its name:", "its name", f"{c.machine.hostname} manager").get()
+        name = NAME.get(default=f"{c.machine.hostname} manager")
         spawn = Spawn(
             folder=c.fs.home,
             prompt="You are being made this machine's device-scope manager under claudestra; the scope is granted "
@@ -154,8 +146,6 @@ def _device_manager(c: Context, dry: bool) -> None:
 @app.command()
 def uninstall() -> Changes:
     """Take out the guard, shell completion and the login unit, so removing claudestra leaves nothing broken (the user only)."""
-    from ..actions.uninstall import Uninstall
-
     changes = Changes()
     changes.one("claudestra", Uninstall(), style="green")
     return changes

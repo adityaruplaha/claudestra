@@ -12,16 +12,14 @@ from claudestra import portable
 from claudestra.actions.session_fetch import Fetch
 from claudestra.actions.session_send import Send
 from claudestra.caller import Caller
-from claudestra.cli import app, ui
-from claudestra.cli.output import Changes
-from claudestra.context import Context
+from claudestra.cli import app
 from claudestra.errors import Refused
 from claudestra.ops import common, preferences
 from claudestra.ops import trash as trash_ops
 from claudestra.session import Session
 from claudestra.vocabulary import Kind, Outcome
 
-from conftest import HERE, HUMAN, A, Answer, B, Home, aged, far_side, run
+from conftest import HERE, HUMAN, A, B, Home, Scripted, aged, far_side, run
 
 
 @pytest.fixture
@@ -54,8 +52,7 @@ def test_move_and_trash_and_restore_and_purge(home: Home, as_him, tmp_path: Path
     assert r.exit_code == 0 and "nothing in the trash passes" in r.output
 
 
-def test_purge_named_entries_or_moved_copies_and_tick_them_at_a_terminal(home: Home, as_him, at_terminal, monkeypatch):
-    from claudestra.cli import select
+def test_purge_named_entries_or_moved_copies_and_tick_them_at_a_terminal(home: Home, as_him, at_terminal: Scripted):
 
     fs, _, _ = home.setup()
     made = []
@@ -72,15 +69,9 @@ def test_purge_named_entries_or_moved_copies_and_tick_them_at_a_terminal(home: H
     assert r.exit_code == 1 and "names no machine nowhere" in r.output
     r = run(app, ["trash", "purge", made[0].name, "--moved", "-y"])
     assert r.exit_code == 1 and "not both" in r.output
-    offered = {}
-
-    def tick(message, choices, **kw):
-        offered["values"] = [c.value for c in choices]
-        return Answer([made[1].name])
-
-    monkeypatch.setattr(select.questionary, "checkbox", tick)
+    at_terminal.answer([made[1].name])
     r = run(app, ["trash", "purge", "-y"])  # neither named nor filtered: ticked
-    assert r.exit_code == 0 and offered["values"] == [e.name for e in made]
+    assert r.exit_code == 0 and at_terminal.asked[-1].values == [e.name for e in made]
     assert not made[1].exists() and made[0].exists()
     r = run(app, ["trash", "purge", A[:8], "-y"])  # by session ID, whatever its age
     assert r.exit_code == 0 and not made[0].exists()
@@ -146,7 +137,7 @@ def test_an_unscoped_session_is_refused(home: Home, as_unscoped):
     ):
         r = run(app, args)
         assert r.exit_code == 1 and "refused" in r.output, (args, r.output)
-    assert Session(A).here if Context._current else True
+    assert Session(A).here
 
 
 def test_preamble_refuses_a_config_with_errors_and_a_failing_doctor_check(home: Home, as_him):
@@ -233,17 +224,16 @@ def test_send_and_fetch_as_actions(home: Home, tmp_path: Path, monkeypatch: pyte
     assert plans[0].lines[0].startswith("warning: a device scope")
 
 
-def test_send_on_the_command_line_needs_the_full_id_typed(
-    home: Home, as_him, at_terminal, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
+def test_send_on_the_command_line_needs_the_full_id_typed(home: Home, as_him, at_terminal: Scripted, tmp_path: Path):
     lt, _, far_home = far_side(tmp_path)
     (far_home / "dest").mkdir()
     tr = aged(home.transcript(A, home.folder("work")))
     home.transport = lambda conf: lt
     (home.config / "trust.yaml").write_text((home.config / "trust.yaml").read_text() + "    ssh: stand-in\n")
-    monkeypatch.setattr(ui.questionary, "text", lambda *a, **k: Answer(A[:8]))  # not the full ID
-    r = run(app, ["session", "send", A, HERE, "--to", str(far_home / "dest")])
-    assert r.exit_code == 1 and "did not confirm" in r.output and tr.exists()
+    for typed in (A[:8], None):  # not the full ID, and nothing at all
+        at_terminal.answer(typed)
+        r = run(app, ["session", "send", A, HERE, "--to", str(far_home / "dest")])
+        assert r.exit_code == 1 and "did not confirm" in r.output and tr.exists()
     r = run(app, ["session", "send", A, HERE, "--to", str(far_home / "dest"), "--dry-run"])
     assert r.exit_code == 0 and tr.exists()
 
@@ -339,20 +329,19 @@ def test_the_log_reads_every_line_ever_written_to_it(home: Home, as_him):
     ]
 
 
-def test_a_plan_that_changed_since_it_was_shown_is_not_run(home: Home, as_him, monkeypatch: pytest.MonkeyPatch):
+def test_a_plan_that_changed_since_it_was_shown_is_not_run(home: Home, as_him, at_terminal: Scripted):
     """Of several things planned together, one whose plan is no longer the one shown when the user answers is
     refused, and the others run."""
     grown = aged(home.transcript(A, home.folder("w")))
     aged(home.transcript(B, home.folder("w")))
-    asked = Changes.confirm
 
-    def answer_after_a_change(self, prompt: str = "Go ahead?") -> bool:
+    def yes_after_a_change(asked) -> bool:
         with grown.open("a") as f:
             f.write(json.dumps({"type": "user", "sessionId": A, "text": "x" * 100_000}) + "\n")
-        return asked(self, prompt)
+        return True
 
-    monkeypatch.setattr(Changes, "confirm", answer_after_a_change)
-    r = run(app, ["trash", "add", A, B, "--recent-minutes", "0", "-y"])
+    at_terminal.answer(yes_after_a_change)
+    r = run(app, ["trash", "add", A, B, "--recent-minutes", "0"])
     assert r.exit_code == 1 and "something changed while you were deciding" in r.output
     assert grown.exists() and [B in e.name for e, _ in trash_ops.entries(home.setup()[0])] == [True]
 

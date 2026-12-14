@@ -1,50 +1,36 @@
-"""The CLI: pickers, confirmation and the bare-`claudestra` menu with questionary answered by stand-ins
-(there is no terminal under pytest), the preamble every changing command runs, and the output."""
+"""The CLI: pickers, confirmation and the bare-`claudestra` menu, answered as each test says (there is no terminal
+under pytest), the preamble every changing command runs, and the output."""
 
 from __future__ import annotations
 
-import pytest
-
 from claudestra.caller import Caller
-from claudestra.cli import app, ui
-from claudestra.cli import base as app_mod
+from claudestra.cli import app
 from claudestra.context import Context
 from claudestra.vocabulary import Kind
 
-from conftest import HERE, A, Answer, B, Home, aged, run
+from conftest import HERE, A, B, Home, Scripted, aged, run
 
 
-def test_no_terminal_never_prompts(home: Home, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(ui.questionary, "select", lambda *a, **k: pytest.fail("prompted without a terminal"))
+def test_no_terminal_never_prompts(home: Home):
     home.transcript(A, home.folder("w"))
     r = run(app, ["session", "show"])
     assert r.exit_code == 1 and "only at a terminal" in r.output
+    assert home.prompter.asked == []
 
 
-def test_picker_fills_a_missing_session(home: Home, at_terminal, monkeypatch: pytest.MonkeyPatch):
+def test_picker_fills_a_missing_session(home: Home, at_terminal: Scripted):
     home.transcript(A, home.folder("w"))
     home.transcript(B, home.folder("w"))
-    seen = {}
-
-    def select(message, choices, **kw):
-        seen["values"] = [c.value for c in choices]
-        return Answer(B)
-
-    monkeypatch.setattr(ui.questionary, "select", select)
+    at_terminal.answer(B)
     r = run(app, ["session", "show", "--json"])
     assert r.exit_code == 0, r.output
-    assert set(seen["values"]) == {A, B} and f'"session": "{B}"' in r.output
+    [asked] = at_terminal.asked
+    assert set(asked.values) == {A, B} and f'"session": "{B}"' in r.output
 
 
-def test_menu_lists_commands_and_runs_the_chosen_one(home: Home, at_terminal, monkeypatch: pytest.MonkeyPatch):
+def test_menu_lists_commands_and_runs_the_chosen_one(home: Home, at_terminal: Scripted):
     home.transcript(A, home.folder("w"))
-    offered = {}
-
-    def select(message, choices, **kw):
-        offered["names"] = [c.value for c in choices]
-        return Answer("audit")
-
-    monkeypatch.setattr(app_mod.questionary, "select", select)
+    at_terminal.answer("audit")
     r = run(app, [])
     assert "two-homes" in r.output and {
         "session list",
@@ -54,28 +40,29 @@ def test_menu_lists_commands_and_runs_the_chosen_one(home: Home, at_terminal, mo
         "session send",
         "trash purge",
         "setup",
-    } <= set(offered["names"])
-    monkeypatch.setattr(app_mod.questionary, "select", lambda *a, **k: Answer("trash list"))
+    } <= set(at_terminal.asked[0].values)
+    at_terminal.answer("trash list")
     assert run(app, []).exit_code == 0  # a group's command, reached through the menu
 
 
-def test_cancelled_picker_changes_nothing(home: Home, at_terminal, monkeypatch: pytest.MonkeyPatch):
+def test_cancelled_picker_changes_nothing(home: Home, at_terminal: Scripted):
     home.transcript(A, home.folder("w"))
-    monkeypatch.setattr(ui.questionary, "select", lambda *a, **k: Answer(None))
+    at_terminal.answer(None)
     assert run(app, ["session", "show"]).exit_code == 130
 
 
-def test_confirmation(home: Home, as_him, at_terminal, monkeypatch: pytest.MonkeyPatch):
+def test_confirmation(home: Home, as_him, at_terminal: Scripted):
     tr = aged(home.transcript(A, home.folder("w")))
-    monkeypatch.setattr(ui.questionary, "confirm", lambda *a, **k: Answer(False))
-    r = run(app, ["session", "rename", A, "new"])
-    assert "nothing changed" in r.output and "new" not in tr.read_text()
+    for answer in (False, None):  # a no, and a question left unanswered, which is one
+        at_terminal.answer(answer)
+        r = run(app, ["session", "rename", A, "new"])
+        assert r.exit_code == 1 and "nothing changed" in r.output and "new" not in tr.read_text()
     r = run(app, ["session", "rename", A, "new", "--dry-run"])
     assert "dry run" in r.output and "new" not in tr.read_text()
-    monkeypatch.setattr(ui.questionary, "confirm", lambda *a, **k: pytest.fail("asked despite -y"))
-    r = run(app, ["session", "rename", A, "new", "-y"])
+    r = run(app, ["session", "rename", A, "new", "-y"])  # not asked: no answer is waiting
     assert r.exit_code == 0, r.output
     assert '"customTitle":"new"' in tr.read_text()
+    assert [q.kind for q in at_terminal.asked] == ["confirm", "confirm"]
 
 
 def test_preamble_refuses_another_home_or_config_for_a_claude_session(home: Home, as_him, monkeypatch):
@@ -178,3 +165,7 @@ def test_a_shell_asking_for_completions_gets_them(tmp_path):
     run_it = [sys.executable, "-c", "from claudestra.cli import app; app(prog_name='claudestra')"]
     r = subprocess.run(run_it, env=env, capture_output=True, text=True, timeout=60)
     assert '"session"' in r.stdout and "not supported" not in r.stdout + r.stderr
+    # A command's own options are offered; the global ones it also takes are not, since they are listed once.
+    env["_TYPER_COMPLETE_ARGS"] = "claudestra session spawn --"
+    r = subprocess.run(run_it, env=env, capture_output=True, text=True, timeout=60)
+    assert '"--prompt"' in r.stdout and '"--model"' in r.stdout and "--json" not in r.stdout

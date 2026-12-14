@@ -17,11 +17,11 @@ import pytest
 
 from claudestra import portable
 from claudestra.caller import Caller
-from claudestra.cli import app, ui
+from claudestra.cli import app
 from claudestra.ops import guard, unit
 from claudestra.vocabulary import Kind
 
-from conftest import HERE, A, Answer, B, C, D, Home, aged, far_side, run
+from conftest import HERE, A, B, C, D, Home, aged, far_side, run
 
 GOLDEN = Path(__file__).parent / "golden"
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -246,10 +246,13 @@ def between_machines(home: Home, record: Record) -> None:
     go("session", "send", A, "nowhere", "-y")
     go("session", "send", A, HERE, "--to", str(far_home / "dest"), "--dry-run")
     go("session", "send", A, HERE, "--to", str(far_home / "dest"), "-y")  # off a terminal, its ID cannot be typed
-    with pytest.MonkeyPatch.context() as at_terminal:  # the user types the session's full ID
-        at_terminal.setattr(ui, "interactive", lambda: True)
-        at_terminal.setattr(ui.questionary, "text", lambda *a, **k: Answer(A))
-        go("session", "send", A, HERE, "--to", str(far_home / "dest"), "-y")
+    # At a terminal the user is first offered the migration of the staff file above, which this test wrote by
+    # hand, and declines; then types the session's full ID.
+    home.prompter.terminal = True
+    home.prompter.every("confirm", False)
+    home.prompter.every("text", A)
+    go("session", "send", A, HERE, "--to", str(far_home / "dest"), "-y")
+    home.prompter.terminal = False
     go("session", "fetch", A, HERE, "--from", str(far_home / "dest"), "--to", str(work), "--dry-run")
     go("session", "fetch", A, HERE, "--from", str(far_home / "dest"), "--to", str(work), "-y")
     go("session", "fetch", A, HERE, "--from", str(far_home / "dest"), "--to", str(work), "-y")
