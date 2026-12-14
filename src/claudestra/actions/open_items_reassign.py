@@ -9,7 +9,7 @@ from __future__ import annotations
 from ..context import Context
 from ..errors import Refused
 from ..ops import open_items as items_ops
-from ..ops.common import Logged
+from ..ops.common import Logged, Undo
 from ..plan import Plan
 from ..session import Session
 from ..vocabulary import Relation
@@ -23,7 +23,6 @@ class OpenItemReassign(SessionAction):
     verb = "open-items reassign"
     who = Relations(frozenset({Relation.USER, Relation.SELF}))
     needs: list[str] = []
-    reversible = True
 
     def __init__(self, ulid: str, target: str):
         owner, item = items_ops.find(Context.current().trust.config, ulid)
@@ -31,7 +30,6 @@ class OpenItemReassign(SessionAction):
         self.ulid, self.title, self.target = item.id, item.title, target
         self.to: str | None = None  # the manager it goes to
         self.held: str | None = None
-        self.before: dict[str, str | None] = {}
 
     def check(self) -> None:
         c, t = self.context, self.context.trust
@@ -67,22 +65,14 @@ class OpenItemReassign(SessionAction):
         to, held = plan.facts
         mine = items_ops.read(cfg, self.session.id)
         item = next(i for i in mine if i.id == self.ulid).model_copy(update={"held_by": held})
-        try:  # all or nothing: written to the new file first, then taken out of the old
-            if to == self.session.id:
-                self.before[to] = items_ops.write(cfg, to, [item if i.id == self.ulid else i for i in mine])
-            else:
-                self.before[to] = items_ops.write(cfg, to, [*items_ops.read(cfg, to), item])
-                self.before[self.session.id] = items_ops.write(
-                    cfg, self.session.id, [i for i in mine if i.id != self.ulid]
-                )
-        except Exception:
-            self.undo()
-            raise
+        if to == self.session.id:
+            items_ops.write(cfg, to, [item if i.id == self.ulid else i for i in mine])
+            return
+        with Undo() as undo:  # all or nothing: written to the new file first, then taken out of the old
+            before = items_ops.write(cfg, to, [*items_ops.read(cfg, to), item])
+            undo.push(f"the open items of {to}", lambda: items_ops.restore(cfg, to, before))
+            items_ops.write(cfg, self.session.id, [i for i in mine if i.id != self.ulid])
 
     def logged(self, plan: Plan, result: None) -> Logged:
         to, held = plan.facts
         return Logged(self.session.id, f"{self.ulid} to {to}, held by {held}")
-
-    def undo(self) -> None:
-        for sid, before in self.before.items():
-            items_ops.restore(self.context.trust.config, sid, before)

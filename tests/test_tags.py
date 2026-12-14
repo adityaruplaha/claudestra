@@ -11,7 +11,7 @@ from claudestra.actions.config_migrate import ConfigMigrate
 from claudestra.actions.session_summary import Summary
 from claudestra.actions.staff_rotate import Rotate
 from claudestra.actions.staff_scope import StaffScope
-from claudestra.actions.tags import Tags
+from claudestra.actions.tags import Changed, Tags
 from claudestra.actions.trash_add import Trash
 from claudestra.actions.trash_purge import Purge
 from claudestra.caller import Caller
@@ -41,21 +41,21 @@ def _setup(home: Home):
 
 def test_a_sessions_tags_are_its_own_and_its_folders(home: Home):
     _setup(home)
-    Tags(home.folder("w"), add=["machine-bound"]).perform()
-    Tags(C, add=["no-purge"]).perform()
+    Tags(home.folder("w"), Changed(add=["machine-bound"])).perform()
+    Tags(C, Changed(add=["no-purge"])).perform()
     assert Session(C).tags == {"machine-bound", "no-purge"}
     assert Session(B).tags == {"machine-bound"} and not Session(A).tags
     raw = yaml.safe_load((home.config / "trust.yaml").read_text())
     assert raw["version"] == 2 and raw["sessions"][C] == {"tags": ["no-purge"]}
     with pytest.raises(Unchanged, match="is tagged machine-bound already"):
-        Tags(home.folder("w"), add=["machine-bound"]).perform()
-    Tags(C, remove=["no-purge"]).perform()
+        Tags(home.folder("w"), Changed(add=["machine-bound"])).perform()
+    Tags(C, Changed(remove=["no-purge"])).perform()
     assert C not in yaml.safe_load((home.config / "trust.yaml").read_text())["sessions"]
 
 
 def test_no_trash_leaves_trashing_to_the_user(home: Home):
     c, _ = _setup(home)
-    Tags(home.folder("w/lab"), add=["no-trash"]).perform()
+    Tags(home.folder("w/lab"), Changed(add=["no-trash"])).perform()
     home.acting(Caller("device", A, "dev", 1))
     with pytest.raises(Refused, match="trashing of a session tagged no-trash is for the user"):
         Trash(Session(C), recent_minutes=0).perform()
@@ -67,11 +67,11 @@ def test_rotating_in_a_tagged_folder_needs_no_trash_to_be_absent(home: Home):
     c, w = _setup(home)
     home.staff_file(C, "spec", {HERE: "~/w/lab"})
     Context.current().refresh()
-    Tags(home.folder("w"), add=["folder-bound"]).perform()
+    Tags(home.folder("w"), Changed(add=["folder-bound"])).perform()
     home.acting(Caller("folder", B, "mgr", 1, folder=w))
     Rotate(Context.current().staffer(C), prompt="brief", reason="r").authorize()  # folder-bound alone: fine
     home.acting(HUMAN)
-    Tags(home.folder("w"), add=["no-trash"]).perform()
+    Tags(home.folder("w"), Changed(add=["no-trash"])).perform()
     home.acting(Caller("folder", B, "mgr", 1, folder=w))
     with pytest.raises(Refused, match="tagged no-trash is for the user"):
         Rotate(Context.current().staffer(C), prompt="brief", reason="r").authorize()
@@ -79,7 +79,7 @@ def test_rotating_in_a_tagged_folder_needs_no_trash_to_be_absent(home: Home):
 
 def test_no_purge_keeps_an_entry_from_bulk_purges(home: Home):
     c, _ = _setup(home)
-    Tags(C, add=["no-purge"]).perform()
+    Tags(C, Changed(add=["no-purge"])).perform()
     entry = Trash(Session(C), recent_minutes=0).perform()
     assert trash_ops.manifest(entry).tags == ["no-purge"]
     assert entry not in trash_ops.purgeable(c.fs, trash_ops.Choice(older_than_days=1))
@@ -153,7 +153,6 @@ def test_migrate_rewrites_the_staff_files_claudestra_did_not_write(home: Home):
     home.transcript(A, home.folder("w"))
     f = home.staff_file(A, "one", {HERE: "~/w"}, f"history:\n  - session: {B}\n    rotated: '2026-11-01'\n")
     f.write_text("# my notes on this staffer\n" + f.read_text())
-    before = f.read_text()
     home.acting(HUMAN)
 
     def warned() -> list[str]:
@@ -173,9 +172,6 @@ def test_migrate_rewrites_the_staff_files_claudestra_did_not_write(home: Home):
         "description": "test staffer",
         "history": [{"session": B, "rotated": "2026-11-01"}],
     }
-    m.undo()
-    assert f.read_text() == before
-    ConfigMigrate().perform()
     assert not warned()
     with pytest.raises(Unchanged, match="every config file is in the layout"):
         ConfigMigrate().perform()

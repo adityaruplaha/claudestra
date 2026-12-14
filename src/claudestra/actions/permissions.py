@@ -3,8 +3,9 @@
 hiring), `Kinds` (the subject kinds, for an action on anything else) or `Anyone`. This module says what
 the relations are, works one out (`relation`, from the same code that says who a staffer answers to,
 `Trust.managers_over`), and refuses with the reason. Whatever is the user's alone is refused in restricted mode,
-whoever the subject is taken to be, since a Claude session may be driving the terminal. `matrix()`
-collects every action's rule, for `claudestra permissions list`.
+whoever the subject is taken to be, since a Claude session may be driving the terminal. An action may
+also declare sub-rules (`SubRule`), each applied in place of `who` where its condition holds. `matrix()` collects
+every action's rule and sub-rules, for `claudestra permissions list`.
 
 A rule is the default. The user may change it in trust.yaml's `permissions` section (docs/design.md §4), which holds only
 what differs from the defaults: relations or kinds a verb allows besides its default, and ones it does not.
@@ -14,9 +15,10 @@ itself, and nothing grants what restricted mode refuses.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from ..caller import Caller, filed_under, transcript_problem
 from ..context import Context
@@ -214,39 +216,40 @@ def configured[V: (Relation, Kind)](verb: str, default: frozenset[V], grantable:
 
 
 class Rule(Protocol):
-    def require(self, action) -> None:
-        """Refuse, saying why, unless the action's subject may take it."""
+    def require(self, action, key: str) -> None:
+        """Refuse, saying why, unless the action's subject may take it. `key` names the rule, in the refusal and
+        in the config: the action's verb, or a sub-rule's own key."""
 
 
 @dataclass(frozen=True)
 class Relations:
     """An action on a session, which it gives as its `session`: the subject's relations to it that may take it, and
-    those the config may add.
-    `key` names the rule in the config where it is not the action's verb (a rule an action applies besides
-    its own, such as rotating a staffer that trust.yaml names)."""
+    those the config may add."""
 
     allowed: frozenset[Relation]
     grantable: frozenset[Relation] = SESSION_GRANTABLE
-    key: str | None = None
 
-    def effective(self, verb: str) -> frozenset[Relation]:
-        return configured(self.key or verb, self.allowed, self.grantable)
+    def effective(self, key: str) -> frozenset[Relation]:
+        return configured(key, self.allowed, self.grantable)
 
-    def require(self, action) -> None:
-        verb = self.key or action.verb
-        require_on_session(verb, action.subject, action.session, self.effective(verb))
+    def require(self, action, key: str) -> None:
+        require_on_session(key, action.subject, action.session, self.effective(key))
 
 
 @dataclass(frozen=True)
-class ToFolder(Relations):
-    """Hiring: the relation the subject would have to the specialist hired, worked out from the folder it
-    will work in (`action.folder_here`), since the session is not on the staff yet. Restoring from the trash
-    uses it too, with the folder the session worked in."""
+class ByFolder(Relations):
+    """An action on a session that is not on the staff where it is asked: the relation the subject would have to
+    it as a specialist in a folder, which the action gives as its `folder_here`. Restoring from the trash is
+    allowed by it, with the folder the session worked in."""
 
-    def require(self, action) -> None:
-        verb = self.key or action.verb
+    def require(self, action, key: str) -> None:
         rel = relation_to_folder(action.subject, action.folder_here, action.session.id)
-        require_on_session(verb, action.subject, action.session, self.effective(verb), rel)
+        require_on_session(key, action.subject, action.session, self.effective(key), rel)
+
+
+@dataclass(frozen=True)
+class ToFolder(ByFolder):
+    """Hiring: the folder is the one the session will work in, since it is not on the staff yet."""
 
 
 @dataclass(frozen=True)
@@ -256,14 +259,12 @@ class Kinds:
 
     kinds: frozenset[Kind]
     grantable: frozenset[Kind] = frozenset()
-    key: str | None = None
 
-    def effective(self, verb: str) -> frozenset[Kind]:
-        return configured(self.key or verb, self.kinds, self.grantable)
+    def effective(self, key: str) -> frozenset[Kind]:
+        return configured(key, self.kinds, self.grantable)
 
-    def require(self, action) -> None:
-        verb = self.key or action.verb
-        require_kind(verb, action.subject, self.effective(verb))
+    def require(self, action, key: str) -> None:
+        require_kind(key, action.subject, self.effective(key))
 
 
 @dataclass(frozen=True)
@@ -272,32 +273,60 @@ class Anyone:
 
     note: str = "anyone"
 
-    def require(self, action) -> None:
+    def require(self, action, key: str) -> None:
         return None
 
 
-def matrix() -> dict[str, Rule]:
-    """Every action that changes something, by verb, with the rule it declares, and every rule an action
-    applies besides its own (its `also`), by the rule's key."""
+@dataclass(frozen=True)
+class SubRule:
+    """A rule an action applies in place of its own where a condition holds: rotating a staffer that trust.yaml
+    names is not rotating any other. The action declares it among its `sub_rules`, and `Action.authorize` applies
+    the first whose condition holds. It has a row of its own in trust.yaml's `permissions`, under `key`."""
+
+    parent: str  # the verb of the action it is a rule of
+    key: str  # its name in trust.yaml's `permissions`, which a config already written depends on
+    label: str  # what it covers, in plain words, as `claudestra permissions list` shows it
+    rule: Relations | Kinds
+    when: Callable[[Any], bool]  # its condition, asked of the action: a function named for what it asks
+
+    def applies(self, action) -> bool:
+        return self.when(action)
+
+    def require(self, action) -> None:
+        self.rule.require(action, self.key)
+
+
+def changing() -> list[type]:
+    """Every action that changes something, as its class."""
     from . import base, load_all
 
     load_all()
-    found: dict[str, Rule] = {}
+    found: list[type] = []
 
-    def walk(cls):
+    def walk(cls: type) -> None:
         for sub in cls.__subclasses__():
-            if (
-                "verb" in sub.__dict__
-                and sub.changes
-                and sub.__module__.startswith("claudestra.actions.")
-                and sub is not base.Transaction
-            ):
-                found[sub.verb] = sub.who
-                for rule in sub.__dict__.get("also", ()):
-                    found[rule.key] = rule
+            if "verb" in sub.__dict__ and sub.changes and sub.__module__.startswith("claudestra.actions."):
+                found.append(sub)
             walk(sub)
 
     walk(base.Action)
+    return found
+
+
+def sub_rules() -> dict[str, SubRule]:
+    """Every sub-rule the actions declare, by its key."""
+    return {sub.key: sub for cls in changing() for sub in cls.sub_rules}
+
+
+def matrix() -> dict[str, Rule]:
+    """Every action that changes something, by verb, with the rule it declares, and every sub-rule an action
+    declares, by its key. Two actions under one verb are one rule: they declare the same one."""
+    found: dict[str, Rule] = {}
+    for cls in changing():
+        if found.setdefault(cls.verb, cls.who) is not cls.who:
+            raise TypeError(f"{cls.__name__} declares another rule for {cls.verb!r} than the action it shares it with")
+    for key, sub in sub_rules().items():
+        found[key] = sub.rule
     return dict(sorted(found.items()))
 
 

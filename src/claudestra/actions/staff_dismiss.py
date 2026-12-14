@@ -21,7 +21,6 @@ class Dismiss(SessionAction):
     verb = "staff dismiss"
     who = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
     needs: list[str] = []
-    reversible = True
 
     def __init__(self, staffer):
         super().__init__(staffer)
@@ -53,11 +52,7 @@ class Dismiss(SessionAction):
         )
 
     def apply(self, plan: Plan) -> None:
-        self.older = staff_ops.dismiss(self.context.trust.config, self.staffer.id)
+        staff_ops.dismiss(self.context.trust.config, self.staffer.id)
 
     def logged(self, plan: Plan, result: None) -> Logged:
         return Logged(self.staffer.id, f"{plan.facts!r}")
-
-    def undo(self) -> None:
-        staff_ops.undismiss(self.context.trust.config, self.staffer.id, getattr(self, "older", None))
-        self.context.refresh()

@@ -3,7 +3,7 @@ place on the staff.
 
 A rotation is logged in the staffer's staff file, with its reason, its brief, who logged it and when, and nothing
 else changes: the staffer keeps its session until its next `session start`, `session restart` or `claudestra
-autostart`, which carries the rotation out (`Rotation`) instead of resuming it. That start trashes the old
+autostart`, which carries the rotation out (`TakingOver`, a step of that start) instead of resuming it. That start trashes the old
 session, if it has a transcript here, and begins the new one in the staffer's folder on this machine, which takes
 over its staff file, name, description and every machine's folder, and in trust.yaml its scope and its place in
 any machine's autostart. Who answers to it is worked out from folders, so a rotated manager's staffers answer to
@@ -11,7 +11,7 @@ the new session with nothing rewritten. `claudestra trash restore` finds the old
 
 A running staffer is refused: its brief is written once it has stopped, so that it says how the work ended. So
 is one running elsewhere, or whose conversation may live on another machine. Logging again replaces the
-rotation pending, and `--cancel` drops it. The new session's first prompt is an opening written from the staff
+rotation pending, and `--cancel` drops it (`CancelRotation`). The new session's first prompt is an opening written from the staff
 file, then the brief; a session that logs a rotation gives the brief, since only it knows where the work stands.
 
 Who may rotate is who may dismiss: the user, the staffer's manager, or the device scope where no manager holds
@@ -25,75 +25,91 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
+from functools import cached_property
 
 from .. import portable
+from ..context import Context
 from ..errors import Refused, Unchanged
 from ..ops import open_items as items_ops
 from ..ops import staff as staff_ops
 from ..ops import trash as trash_ops
 from ..ops import trust_file
-from ..ops.common import Logged
+from ..ops.common import Logged, Undo, refuse_if_starting
 from ..plan import Plan
-from ..runners import Launch, StartPlan, StartResult, planned
+from ..runners import Launch, StartResult
 from ..runners import tmux as runner
 from ..schema import CLAUDE_DEFAULTS, LaunchSettings, PendingRotation
+from ..session import Staffer
 from ..trust import tilde
-from ..vocabulary import Kind, Outcome, Relation, Tag
+from ..vocabulary import Kind, Relation, Tag
 from .base import SessionAction
-from .permissions import Relations, on_this_machine, require_user_if_tagged
+from .permissions import Relations, SubRule, on_this_machine, require_user_if_tagged
+from .steps import Step
 
 
-def in_trust(context, sid: str) -> bool:
-    """Whether trust.yaml names the session: a scope, tags, or a place in any machine's autostart."""
-    t = context.trust
+def named_in_trust(sid: str) -> bool:
+    """Whether trust.yaml names the session, so that its rotation rewrites trust.yaml: by a scope, by tags of its
+    own, or by a place in any machine's autostart."""
+    t = Context.current().trust
     return sid in t.scopes or sid in t.session_tags or any(sid in m.autostart for m in t.machines.values())
 
 
+def its_staffer_is_named_in_trust(action: Rotate | CancelRotation) -> bool:
+    """Whether trust.yaml names the staffer the action is on."""
+    return named_in_trust(action.staffer.id)
+
+
+WHO = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
+SUB_RULES = (
+    SubRule(
+        "staff rotate",
+        key="rotate a staffer in trust.yaml",
+        label="rotate a staffer in trust.yaml",
+        rule=Relations(
+            frozenset({Relation.USER}),
+            frozenset({Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED}),
+        ),
+        when=its_staffer_is_named_in_trust,
+    ),
+)
+
+
+def pending_since(pending: PendingRotation | None) -> str:
+    """When a pending rotation was logged, by whom and why, as the end of a plan's line; nothing for none."""
+    return f" since {pending.logged or '?'}, by {pending.by or '?'} ({pending.reason})" if pending else ""
+
+
 class Rotate(SessionAction):
-    """On a staffer (claudestra.session.Staffer): log the rotation its next start carries out, or drop it."""
+    """On a staffer (claudestra.session.Staffer): log the rotation its next start carries out."""
 
     verb = "staff rotate"
-    who = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
-    in_trust = Relations(
-        frozenset({Relation.USER}),
-        frozenset({Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED}),
-        key="rotate a staffer in trust.yaml",
-    )
-    also = (in_trust,)
+    who = WHO
+    sub_rules = SUB_RULES
     needs = ["pid-files", "proc-start"]
-    reversible = True
 
     def __init__(
         self,
-        staffer,
+        staffer: Staffer,
         prompt: str | None = None,
         reason: str | None = None,
         recent_minutes: float = 10.0,
-        cancel: bool = False,
         settings: LaunchSettings = CLAUDE_DEFAULTS,
     ):
         super().__init__(staffer)
         self.settings = settings
         self.reason = (reason or "").strip() or None
         self.brief = (prompt or "").strip() or None
-        self.recent_minutes, self.cancel = recent_minutes, cancel
+        self.recent_minutes = recent_minutes
         self.new = str(uuid.uuid4())  # the session its start begins, named in every plan from now on
         self.trashing: trash_ops.Plan | None = None  # what its start trashes: the old session, where it is here
-        self.file: Path | None = None  # the staff file written, once it is
-        self.replaced: PendingRotation | None = None  # the rotation pending before, for an undo
 
     @property
-    def staffer(self):
+    def staffer(self) -> Staffer:
         return self.object
 
     def check(self) -> None:
         c, st = self.context, self.staffer
         sf = st.staff_file  # refuses one no longer on the staff
-        if self.cancel:
-            if sf.pending_rotation is None:
-                raise Unchanged(f"no rotation is pending for {sf.name!r}")
-            return
         host = c.machine.hostname
         if sf.folder is None:
             raise Refused(f"{sf.name!r} has no folder on {host}; rotate it on the machine it lives on")
@@ -104,6 +120,7 @@ class Rotate(SessionAction):
                 f"{sf.name!r} is running (pid {pid}); stop it first (`claudestra session stop {sf.name}`), "
                 "then rotate it, so that its brief says how its work ended"
             )
+        refuse_if_starting(st.id)
         r = st.record
         if r is None and (others := [str(h) for h in sf.folders if str(h).lower() != host.lower()]):
             raise Refused(f"{sf.name!r} has no transcript here and may live on {', '.join(others)}; rotate it there")
@@ -115,22 +132,17 @@ class Rotate(SessionAction):
             raise Refused("a session that rotates a staffer gives its brief, where the work stands; use --prompt")
 
     def authorize(self) -> None:
-        if self.staffer.record is not None and not self.cancel:  # its old session goes to the trash
+        if self.staffer.record is not None:  # its old session goes to the trash
             require_user_if_tagged("rotating, which trashes the old session,", self, self.staffer, Tag.NO_TRASH)
-        if not in_trust(self.context, self.staffer.id):
-            super().authorize()
-            return
-        self.in_trust.require(self)  # its rotation rewrites trust.yaml: this rule alone says who may
-        on_this_machine(self, self.staffer.id)
+        super().authorize()
+        if named_in_trust(self.staffer.id):  # trust.yaml is rewritten, which a session does for its own machine
+            on_this_machine(self, self.staffer.id)
 
     def plan(self) -> Plan:
         """The facts are the staffer's name, and the rotation logged, less who logs it and when, which are
-        written as it is; none where the one pending is dropped."""
+        written as it is."""
         sf = self.staffer.staff_file
         pending = sf.pending_rotation
-        since = f" since {pending.logged or '?'}, by {pending.by or '?'} ({pending.reason})" if pending else ""
-        if self.cancel:
-            return Plan.of([f"drop the rotation pending for {sf.name!r}{since}"], (sf.name, None))
         old = (
             f"its old session {self.staffer.id} to the trash ({len(self.trashing.items)} stores)"
             if self.trashing
@@ -146,7 +158,7 @@ class Rotate(SessionAction):
             f"a new session {self.new} begun with the brief" + launched
         ]
         if pending:
-            out.append(f"it replaces the rotation pending{since}")
+            out.append(f"it replaces the rotation pending{pending_since(pending)}")
         entry = PendingRotation(
             reason=self.reason or "", brief=self.brief or "", session=self.new, launch=self.settings
         )
@@ -154,20 +166,48 @@ class Rotate(SessionAction):
 
     def apply(self, plan: Plan) -> Pending:
         name, entry = plan.facts
-        self.file = self.staffer.staff_file.file
-        if entry is not None:
-            entry = entry.model_copy(update={"by": self.subject.describe(), "logged": portable.now_local()})
-        self.replaced = staff_ops.set_pending_rotation(self.file, entry)
-        return Pending(name, entry is not None)
+        entry = entry.model_copy(update={"by": self.subject.describe(), "logged": portable.now_local()})
+        staff_ops.set_pending_rotation(self.staffer.staff_file.file, entry)
+        return Pending(name, True)
 
     def logged(self, plan: Plan, result: Pending) -> Logged:
-        what = f"a rotation logged ({self.reason})" if result.pending else "the pending rotation dropped"
-        return Logged(self.staffer.id, f"{result.name!r}: {what}")
+        return Logged(self.staffer.id, f"{result.name!r}: a rotation logged ({self.reason})")
 
-    def undo(self) -> None:
-        if self.file is not None:
-            staff_ops.set_pending_rotation(self.file, self.replaced)
-            self.file = None
+
+class CancelRotation(SessionAction):
+    """On a staffer: drop the rotation pending for it, so that its next start resumes it. Whoever may log a
+    rotation for it may drop one."""
+
+    verb = Rotate.verb
+    who = WHO
+    sub_rules = SUB_RULES
+    needs = ["pid-files", "proc-start"]
+
+    @property
+    def staffer(self) -> Staffer:
+        return self.object
+
+    def check(self) -> None:
+        sf = self.staffer.staff_file  # refuses one no longer on the staff
+        if sf.pending_rotation is None:
+            raise Unchanged(f"no rotation is pending for {sf.name!r}")
+
+    def authorize(self) -> None:
+        super().authorize()
+        if named_in_trust(self.staffer.id):
+            on_this_machine(self, self.staffer.id)
+
+    def plan(self) -> Plan:
+        """The facts are the staffer's name."""
+        sf = self.staffer.staff_file
+        return Plan.of([f"drop the rotation pending for {sf.name!r}{pending_since(sf.pending_rotation)}"], sf.name)
+
+    def apply(self, plan: Plan) -> Pending:
+        staff_ops.set_pending_rotation(self.staffer.staff_file.file, None)
+        return Pending(plan.facts, False)
+
+    def logged(self, plan: Plan, result: Pending) -> Logged:
+        return Logged(self.staffer.id, f"{result.name!r}: the pending rotation dropped")
 
 
 @dataclass(frozen=True)
@@ -188,24 +228,15 @@ class Rotated:
     undone: bool = False
 
 
-class Rotation:
-    """The rotation a staffer's next start carries out: a step of `session start` (actions/session_start.py),
-    which runs it in place of resuming the staffer, under the start's own rule and lock. Not an action of its
-    own, since who may rotate was settled when the rotation was logged."""
+class TakingOver(Step):
+    """A step of the start that carries a rotation out (actions/session_start.py), under that start's own rule,
+    since who may rotate was settled when the rotation was logged: the old session to the trash, and the staff
+    file, the staffer's open items and its place in trust.yaml to the new session, which the start then begins
+    in place of resuming the old one. Each is pushed onto the start's undo stack as it is done, so that a start
+    that fails, or whose session never runs, leaves the staffer on its old session with its rotation pending."""
 
-    def __init__(self, start, staffer):
-        self.start, self.staffer = start, staffer
-        self.new = self.pending.session or str(uuid.uuid4())  # chosen when it was logged
-        self.trashing: trash_ops.Plan | None = None  # what goes to the trash: the old session, where it is here
-        self.entry = None  # the old session's trash entry, once trashed
-        self.rehomed: str | None = None  # the staff file's text before, once moved
-        self.items_moved = False
-        self.trust_changed = False
-        self.trust_before: str | None = None  # trust.yaml's text before it was changed; None where it had no file
-
-    @property
-    def context(self):
-        return self.start.context
+    def __init__(self, staffer: Staffer, new: str, asked: LaunchSettings):
+        self.staffer, self.new, self.asked = staffer, new, asked  # `new`: the session the start begins
 
     @property
     def pending(self) -> PendingRotation:
@@ -214,20 +245,26 @@ class Rotation:
             raise Refused(f"no rotation is pending for {self.staffer.staff_name!r}")
         return pending
 
+    @cached_property
+    def trashing(self) -> trash_ops.Plan | None:
+        """What goes to the trash: the old session, where it is here. It was stopped when the rotation was
+        logged, so it is not waited for."""
+        c = Context.current()
+        r = self.staffer.record
+        return trash_ops.plan(c.fs, c.trust, r, 0) if r is not None else None
+
     def check(self) -> None:
-        """What a start checks before it carries the rotation out: a folder to begin the new session in, and an
-        old session that can go to the trash. It was stopped when the rotation was logged, so it is not waited for."""
-        c, st = self.context, self.staffer
-        sf = st.staff_file
+        """A folder to begin the new session in, and an old session that can go to the trash."""
+        sf = self.staffer.staff_file
         if sf.folder is None or not sf.folder.is_dir():
-            raise Refused(f"{sf.name!r} has no folder on {c.machine.hostname} to begin its new session in")
-        r = st.record
-        self.trashing = trash_ops.plan(c.fs, c.trust, r, 0) if r is not None else None
+            host = Context.current().machine.hostname
+            raise Refused(f"{sf.name!r} has no folder on {host} to begin its new session in")
+        _ = self.trashing
 
     @property
     def prompt(self) -> str:
         """The opening, written from the staff file, then the brief."""
-        c, st = self.context, self.staffer
+        c, st = Context.current(), self.staffer
         sf = st.staff_file
         old = "is in claudestra's trash" if self.trashing else "Claude Code deleted, so it cannot be resumed"
         scope = (
@@ -246,14 +283,14 @@ class Rotation:
 
     @property
     def launch(self) -> Launch:
+        """How the new session is begun: as the rotation was logged, but for what the start itself asks."""
         sf = self.staffer.staff_file
-        asked = {name: value for name, value in self.start.settings if value}  # at the start, which wins
+        asked = {name: value for name, value in self.asked if value}  # at the start, which wins
         settings = self.pending.launch.model_copy(update=asked)
         return Launch(self.new, sf.name, sf.folder, new=True, prompt=self.prompt, settings=settings)
 
     def plan(self) -> Plan:
-        """The facts are what starting the new session would run."""
-        c, st = self.context, self.staffer
+        st = self.staffer
         sf = st.staff_file
         out = [f"carry out the rotation pending for {sf.name!r} ({self.pending.reason}), in place of resuming it"]
         if p := self.trashing:
@@ -261,60 +298,33 @@ class Rotation:
         else:
             out.append(f"{st.id} has no transcript here: its conversation is gone")
         out.append(f"staff file of {sf.name!r}: {st.id}.yaml to {self.new}.yaml")
-        if in_trust(c, st.id):
+        if named_in_trust(st.id):
             out.append(f"trust.yaml: {st.id}'s scope, tags and autostart to {self.new}")
-        would = runner.plan_start(c.fs, c.machine.hostname, c.tmux, self.launch, c.claude)
-        return Plan.of([*out, planned(would)], would)
+        return Plan.of(out)
 
-    def run(self, would: StartPlan) -> Rotated:
-        c, st = self.context, self.staffer
-        old = st.id
-        reason = self.pending.reason
-        rewrites_trust = in_trust(c, old)
-        try:
-            launch = self.launch  # its prompt is read from the staff file while it is still the old one's
-            if self.trashing:
-                self.entry = trash_ops.apply(c.fs, self.trashing, reason=f"rotated to {self.new}", rotated_to=self.new)
-            self.rehomed = staff_ops.rehome(c.trust.config, old, self.new, portable.now_local(), reason)
-            items_ops.follow(c.trust.config, old, self.new)
-            self.items_moved = True
-            c.refresh()
-            if rewrites_trust:
-                self.trust_before = trust_file.change(trust_file.rename_session(old, self.new))
-                self.trust_changed = True
-            result = runner.start(c.fs, c.tmux, launch, would)
-        except Exception:
-            self.undo()
-            raise
-        if result.kind is Outcome.EXITED:  # it never ran, so the staffer is put back as it was, its rotation pending
-            self.undo()
-            return Rotated(result, self.new, undone=True)
-        return Rotated(result, self.new)
-
-    def undo(self) -> None:
-        """Put the staffer back on its old session, its rotation still pending: the new one stopped and trashed,
-        trust.yaml and the staff file as they were, and the old session back from the trash."""
-        c, old = self.context, self.staffer.id
-        failed = []
-        try:
-            runner.stop(c.tmux, self.new, runner.plan_stop(c.fs, c.tmux, self.new, self.new[:8], force=True))
-            c.refresh()
-            if (r := c.model.sessions.get(self.new)) is not None:
-                trash_ops.apply(c.fs, trash_ops.plan(c.fs, c.trust, r, 0), reason="a rotation undone")
-        except Exception as e:  # noqa: BLE001 - the rest is put back regardless
-            failed.append(f"the new session {self.new}: {e}")
-        if self.trust_changed:
-            trust_file.restore(self.trust_before)
-            self.trust_changed = False
-        if self.items_moved:
-            items_ops.follow(c.trust.config, self.new, old)
-            self.items_moved = False
-        if self.rehomed is not None:
-            staff_ops.unrehome(c.trust.config, old, self.new, self.rehomed)
-            self.rehomed = None
-        if self.entry is not None:
-            trash_ops.restore(trash_ops.plan_restore(c.fs, self.entry.name))
-            self.entry = None
+    def apply(self, plan: Plan, undo: Undo) -> None:
+        c = Context.current()
+        config, old, new, reason = c.trust.config, self.staffer.id, self.new, self.pending.reason
+        named = named_in_trust(old)
+        if trashing := self.trashing:
+            entry = trash_ops.apply(c.fs, trashing, reason=f"rotated to {new}", rotated_to=new)
+            undo.push(f"the old session {old}", lambda: trash_ops.restore(trash_ops.plan_restore(c.fs, entry.name)))
+        before = staff_ops.rehome(config, old, new, portable.now_local(), reason)
+        undo.push("its staff file", lambda: staff_ops.unrehome(config, old, new, before))
+        items_ops.follow(config, old, new)
+        undo.push("its open items", lambda: items_ops.follow(config, new, old))
         c.refresh()
-        if failed:
-            raise Refused(f"the staffer is back on {old}, its rotation still pending, but {'; '.join(failed)}")
+        if named:
+            trust = trust_file.change(trust_file.rename_session(old, new))
+            undo.push("trust.yaml", lambda: trust_file.restore(trust))
+        # Pushed before the new session is begun, so that it is the first thing put back if it is.
+        undo.push(f"the new session {new}", lambda: gone(new))
+
+
+def gone(sid: str) -> None:
+    """Stop a session a rotation began, and trash what it wrote, for a rotation that is undone."""
+    c = Context.current()
+    runner.stop(c.tmux, sid, runner.plan_stop(c.fs, c.tmux, sid, sid[:8], force=True))
+    c.refresh()
+    if (r := c.model.sessions.get(sid)) is not None:
+        trash_ops.apply(c.fs, trash_ops.plan(c.fs, c.trust, r, 0), reason="a rotation undone")

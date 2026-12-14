@@ -19,7 +19,7 @@ from ..actions.staff_list import StaffList
 from ..actions.staff_local_folder_assign import AssignLocalFolder
 from ..actions.staff_local_folder_list_missing import MissingLocalFolders
 from ..actions.staff_local_folder_remove import RemoveLocalFolder
-from ..actions.staff_rotate import Rotate
+from ..actions.staff_rotate import CancelRotation, Rotate
 from ..actions.staff_scope import StaffScope
 from ..actions.staff_scope_show import ShowStaffScope
 from ..context import Context
@@ -236,15 +236,17 @@ def rotate(
     A running staffer is refused; logging again replaces the rotation pending, and --cancel drops it."""
     c: Context = ctx.obj
     st = c.staffer(STAFFER.get(staffer))
+    changes = Changes()
+    if cancel:
+        changes.one(st.staff_file.name, CancelRotation(st))
+        return changes
     action = Rotate(
         st,
         prompt=prompt,
-        reason=None if cancel else REASON.get(reason),
+        reason=REASON.get(reason),
         recent_minutes=recent_minutes,
-        cancel=cancel,
         settings=LaunchSettings(model=model, effort=effort),
     )
-    changes = Changes()
     changes.one(st.staff_file.name, action)
     return changes
 

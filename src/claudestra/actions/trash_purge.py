@@ -14,14 +14,27 @@ from ..ops.common import Logged
 from ..plan import Did, Plan
 from ..vocabulary import Kind
 from .base import Action
-from .permissions import Kinds
+from .permissions import Kinds, SubRule
+
+
+def only_moved_copies(action: Purge) -> bool:
+    """Whether the purge is chosen by where the copies went, and names no entry."""
+    choice = action.choice
+    return not choice.names and bool(choice.moved or choice.moved_to)
 
 
 class Purge(Action):
     verb = "trash purge"
     who = Kinds(frozenset({Kind.HUMAN}))
-    moved_only = Kinds(frozenset({Kind.HUMAN}), frozenset({Kind.DEVICE}), key="purge moved copies")
-    also = (moved_only,)
+    sub_rules = (
+        SubRule(
+            verb,
+            key="purge moved copies",
+            label="purge moved copies",
+            rule=Kinds(frozenset({Kind.HUMAN}), frozenset({Kind.DEVICE})),
+            when=only_moved_copies,
+        ),
+    )
     needs: list[str] = []
 
     def __init__(self, choice: trash_ops.Choice):
@@ -34,13 +47,6 @@ class Purge(Action):
         if unknown := [h for h in self.choice.moved_to if h.lower() not in known]:
             raise Refused(f"--moved-to: trust.yaml names no machine {', '.join(unknown)}")
         self.doomed = trash_ops.purgeable(self.context.fs, self.choice)
-
-    def authorize(self) -> None:
-        ch = self.choice
-        if not ch.names and (ch.moved or ch.moved_to):
-            self.moved_only.require(self)
-        else:
-            super().authorize()
 
     def plan(self) -> Plan:
         manifests = dict(trash_ops.entries(self.context.fs))

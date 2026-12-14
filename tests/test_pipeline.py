@@ -22,7 +22,7 @@ from claudestra.actions.staff_describe import Describe
 from claudestra.actions.staff_dismiss import Dismiss
 from claudestra.actions.staff_hire import Hire
 from claudestra.actions.staff_scope import StaffScope
-from claudestra.actions.tags import Tags
+from claudestra.actions.tags import Changed, Tags
 from claudestra.actions.trash_add import Trash
 from claudestra.errors import Refused
 from claudestra.ops import guard
@@ -76,7 +76,7 @@ CHANGES: dict[str, Callable[[Home], Action]] = {
     "machine": lambda home: ChangeMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc"),
     "staff scope": lambda home: StaffScope(A, scope=Scope.FOLDER),
     "staff autostart": lambda home: StaffAutostart(A, add=True),
-    "tags": lambda home: Tags(home.folder("w"), add=["no-trash"]),
+    "tags": lambda home: Tags(home.folder("w"), Changed(add=["no-trash"])),
     "permissions": lambda home: ChangePermissions(mode="deny", key="session stop", who="manager"),
     "preferences set": lambda home: SetPreference("compact-when", value="every-stop"),
     "staff describe": lambda home: Describe(Staffer(A), description="something else"),

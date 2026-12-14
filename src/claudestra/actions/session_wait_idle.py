@@ -8,7 +8,7 @@ from ..errors import Refused
 from ..ops import compact as compact_ops
 from ..vocabulary import Rest
 from .base import ReadOnlyAction
-from .session_wait import POLL
+from .steps import POLL
 
 
 class WaitIdle(ReadOnlyAction):

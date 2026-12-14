@@ -23,13 +23,11 @@ class OpenItemUpdate(SessionAction):
     verb = "open-items update"
     who = Relations(frozenset({Relation.USER, Relation.SELF}))
     needs: list[str] = []
-    reversible = True
 
     def __init__(self, ulid: str, fields: dict):
         owner, item = items_ops.find(Context.current().trust.config, ulid)
         super().__init__(Session(owner))
         self.ulid, self.fields = item.id, {k: v for k, v in fields.items() if v is not None}
-        self.before: str | None = None
         self.new: OpenItem | None = None
 
     def check(self) -> None:
@@ -59,10 +57,7 @@ class OpenItemUpdate(SessionAction):
     def apply(self, plan: Plan) -> None:
         c, new = self.context, plan.facts
         items = [new if i.id == new.id else i for i in items_ops.read(c.trust.config, self.session.id)]
-        self.before = items_ops.write(c.trust.config, self.session.id, items)
+        items_ops.write(c.trust.config, self.session.id, items)
 
     def logged(self, plan: Plan, result: None) -> Logged:
         return Logged(self.session.id, f"{self.ulid} {', '.join(self.fields)}")
-
-    def undo(self) -> None:
-        items_ops.restore(self.context.trust.config, self.session.id, self.before)

@@ -18,12 +18,10 @@ class StaffAutostart(Action):
         frozenset({Relation.USER}), frozenset({Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED})
     )
     needs: list[str] = []
-    reversible = True
 
     def __init__(self, session_id: str, add: bool, host: str | None = None):
         super().__init__(session_id)
         self.add, self.host = add, host
-        self.before: str | None = None
 
     @property
     def session(self) -> Session:
@@ -66,8 +64,4 @@ class StaffAutostart(Action):
 
     def apply(self, plan: Plan) -> None:
         host, add = plan.facts
-        self.before = trust_file.change(trust_file.set_autostart(host, self.object, add))
-
-    def undo(self) -> None:
-        trust_file.restore(self.before)
-        self.context.refresh()
+        trust_file.change(trust_file.set_autostart(host, self.object, add))

@@ -13,7 +13,7 @@ from claudestra.actions.machine import ChangeMachine
 from claudestra.actions.permissions_change import ChangePermissions
 from claudestra.actions.staff_autostart import StaffAutostart
 from claudestra.actions.staff_scope import StaffScope
-from claudestra.actions.tags import Tags
+from claudestra.actions.tags import Changed, Tags
 from claudestra.actions.trash_add import Trash
 from claudestra.actions.trash_purge import Purge
 from claudestra.actions.trash_restore import Restore
@@ -52,11 +52,9 @@ def test_the_section_holds_only_what_differs_from_the_defaults(home: Home):
     ChangePermissions("allow", "session stop", "device-over-managed").perform()
     ChangePermissions("deny", "session stop", "manager").perform()
     assert _section(home) == {"session stop": {"allow": ["device-over-managed"], "deny": ["manager"]}}
-    allow_back = ChangePermissions("allow", "session stop", "manager")  # undoes the deny rather than adding an allow
-    allow_back.perform()
+    ChangePermissions("allow", "session stop", "manager").perform()  # undoes the deny, adding no allow
     assert _section(home) == {"session stop": {"allow": ["device-over-managed"]}}
-    allow_back.undo()
-    assert _section(home)["session stop"]["deny"] == ["manager"]
+    ChangePermissions("deny", "session stop", "manager").perform()
     ChangePermissions("reset", "session stop", "manager").perform()
     assert _section(home) == {"session stop": {"allow": ["device-over-managed"]}}
     ChangePermissions("reset").perform()
@@ -132,10 +130,10 @@ def test_a_device_scope_takes_over_trust_changes_the_user_delegates(home: Home):
         StaffScope(B, Scope.DEVICE).perform()
     StaffAutostart(B, add=True).perform()
     with pytest.raises(Refused, match="for its own machine"):
-        Tags(Path("/home/far/lab"), add=["machine-bound"], host="far").perform()
-    Tags(home.folder("lab"), add=["machine-bound"]).perform()
+        Tags(Path("/home/far/lab"), Changed(add=["machine-bound"]), host="far").perform()
+    Tags(home.folder("lab"), Changed(add=["machine-bound"])).perform()
     with pytest.raises(Refused, match="removing a tag is for the user"):
-        Tags(home.folder("lab"), remove=["machine-bound"]).perform()
+        Tags(home.folder("lab"), Changed(remove=["machine-bound"])).perform()
     with pytest.raises(Refused, match="device scope is for the user"):
         StaffScope(A, None).perform()
 

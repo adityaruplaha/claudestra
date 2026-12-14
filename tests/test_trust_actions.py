@@ -10,7 +10,6 @@ import yaml
 
 from claudestra.actions.machine import ChangeMachine
 from claudestra.actions.staff_autostart import StaffAutostart
-from claudestra.context import Context
 from claudestra.errors import Refused
 from claudestra.ops import staff as staff_ops
 
@@ -32,7 +31,7 @@ def test_trust_machine_refusals(home: Home):
         ChangeMachine(add=True, machine_id="wrong").perform()
 
 
-def test_trust_machine_remove_and_undo(home: Home):
+def test_trust_machine_remove(home: Home):
     home.acting(HUMAN)
     ChangeMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc").perform()
     assert "ssh" not in machines(home)["far"]
@@ -40,9 +39,6 @@ def test_trust_machine_remove_and_undo(home: Home):
     assert remove.plan().lines == ["trust.yaml: FAR is no longer described"]
     remove.perform()
     assert "far" not in machines(home)
-    remove.undo()
-    assert machines(home)["far"]["machine_id"] == "abc"
-    assert Context.current().trust.machines["far"].home == Path("/home/far")
 
 
 def test_trust_machine_add_describes_this_machine_with_its_own_id(home: Home):
@@ -52,11 +48,9 @@ def test_trust_machine_add_describes_this_machine_with_its_own_id(home: Home):
     add = ChangeMachine(add=True, ssh="u@here")
     add.perform()
     assert machines(home)[HERE]["ssh"] == "u@here" and machines(home)[HERE]["home"] == str(home.home)
-    add.undo()
-    assert yaml.safe_load((home.config / "trust.yaml").read_text()) == {"version": 2}
 
 
-def test_trust_autostart_refusals_and_undo(home: Home):
+def test_trust_autostart_refusals(home: Home):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     home.staff_file(B, "far", {"elsewhere": "~/w"})
@@ -75,8 +69,6 @@ def test_trust_autostart_refusals_and_undo(home: Home):
     remove = StaffAutostart(A, False)
     remove.perform()
     assert "autostart" not in machines(home)[HERE]  # an empty list is left out
-    remove.undo()
-    assert Context.current().trust.autostart(HERE) == [A]
 
 
 def test_staff_files_dismiss_hire_and_undo_round_trip(home: Home):

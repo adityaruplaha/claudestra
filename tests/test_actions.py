@@ -160,17 +160,6 @@ def test_a_change_keeps_the_comments_of_a_staff_file_written_by_hand_and_what_it
     assert (sf.name, sf.folders, sf.description) == ("new", {HERE: "~/w"}, "Folded over two lines.")
 
 
-def test_rename_undo_puts_the_old_name_back(home: Home):
-    home.transcript(A, home.folder("w"))
-    home.staff_file(A, "before", {HERE: "~/w"})
-    home.acting(HUMAN)
-    action = Rename(Session(A), name="after")
-    action.perform()
-    assert Session(A).name == "after" and action.reversible
-    action.undo()
-    assert Session(A).name == "name-aaaa" and Staffer(A).staff_file.name == "before"  # each as it was
-
-
 # --- start and stop -----------------------------------------------------------------------------------
 
 
@@ -355,53 +344,68 @@ def test_move_trash_and_restore_permissions(home: Home):
     assert Restore(B[:8]).perform().lines and Session(B).here
 
 
-def test_undo_puts_a_move_and_a_trash_back(home: Home):
-    from conftest import aged
+# --- all or nothing -----------------------------------------------------------------------------------
 
-    w, x = home.folder("w"), home.folder("x")
-    aged(home.transcript(A, w))
+
+def test_an_undo_stack_puts_back_newest_first_what_a_failed_operation_did_and_keeps_what_a_finished_one_did():
+    from claudestra.ops.common import Undo
+
+    back: list[str] = []
+    with Undo() as undo:
+        undo.push("one", lambda: back.append("one"))
+    assert back == []  # it ended well, so nothing is put back
+    with pytest.raises(ValueError, match="no room"), Undo() as undo:
+        undo.push("one", lambda: back.append("one"))
+        undo.push("two", lambda: back.append("two"))
+        raise ValueError("no room")
+    assert back == ["two", "one"]
+
+    def stuck() -> None:
+        raise OSError("held")
+
+    with pytest.raises(Refused, match="no room; and these could not be undone: two: held"), Undo() as undo:
+        undo.push("one", lambda: back.append("again"))
+        undo.push("two", stuck)
+        raise ValueError("no room")
+    assert back[-1] == "again"  # the one before it was still put back
+
+
+def test_the_fixes_of_an_audit_are_made_all_or_nothing(home: Home, monkeypatch: pytest.MonkeyPatch):
+    """Three staffers whose names no longer follow their titles: where the last fix fails, the two before it are
+    put back, and one that cannot be put back is said beside the failure, the other still put back."""
+    from claudestra.actions.fix_audit import FixAudit
+    from claudestra.ops import staff as staff_ops
+
+    for sid, name in ((A, "a"), (B, "b"), (C, "c")):
+        tr = home.transcript(sid, home.folder("w"))
+        home.staff_file(sid, name, {HERE: "~/w"})
+        _retitle(tr, sid, f"{name} renamed")
     home.acting(HUMAN)
-    move = Move(Session(A), dest=x)
-    move.perform()
-    assert Session(A).folder == x and move.reversible
-    move.undo()
-    assert Session(A).folder == w
-    trash = Trash(Session(A), recent_minutes=0)
-    trash.perform()
-    assert not Session(A).here
-    trash.undo()
-    assert Session(A).here
+    names = lambda: [Staffer(sid).staff_file.name for sid in (A, B, C)]  # noqa: E731
+    write, restore = staff_ops.set_name, staff_ops.restore
 
+    def full(file: Path, name: str) -> str | None:
+        if file.stem == C:
+            raise Refused("the disk is full")
+        return write(file, name)
 
-# --- transactions -------------------------------------------------------------------------------------
+    monkeypatch.setattr(staff_ops, "set_name", full)
+    with pytest.raises(Refused, match="the disk is full$"):
+        FixAudit(["names"]).perform()
+    assert names() == ["a", "b", "c"]
 
+    def held(file: Path, before: str | None) -> None:
+        if file.stem == B:
+            raise Refused("cannot put it back")
+        restore(file, before)
 
-def test_a_transaction_is_all_or_nothing(home: Home, monkeypatch: pytest.MonkeyPatch):
-    from claudestra.actions.base import Transaction
-    from claudestra.actions.session_type import Type
-
-    from conftest import aged
-
-    aged(home.transcript(A, home.folder("w")))
-    aged(home.transcript(B, home.folder("w")))
-    home.staff_file(A, "a", {HERE: "~/w"})
-    home.staff_file(B, "b", {HERE: "~/w"})
-    home.acting(HUMAN)
-    with pytest.raises(Refused, match="may only be a transaction's last step"):
-        Transaction([Type(Session(A), "hi"), Rename(Session(B), name="x")])
-    first, second = Rename(Session(A), name="a2"), Rename(Session(B), name="b2")
-    original = second.apply
-
-    def fail(plan: Plan) -> None:
-        raise Refused("the disk is full")
-
-    monkeypatch.setattr(second, "apply", fail)
-    with pytest.raises(Refused, match="disk is full"):
-        Transaction([first, second]).perform()
-    assert Staffer(A).staff_file.name == "a" and Session(A).name == "name-aaaa"  # the first was undone
-    monkeypatch.setattr(second, "apply", original)
-    Transaction([Rename(Session(A), name="a2"), Rename(Session(B), name="b2")]).perform()
-    assert (Session(A).name, Session(B).name) == ("a2", "b2")
+    monkeypatch.setattr(staff_ops, "restore", held)
+    with pytest.raises(Refused, match="the disk is full; and these could not be undone: fix-name: cannot put it back"):
+        FixAudit(["names"]).perform()
+    assert names() == ["a", "b renamed", "c"]  # the first was still put back, after the second could not be
+    monkeypatch.setattr(staff_ops, "set_name", write)
+    FixAudit(["names"]).perform()
+    assert names() == ["a renamed", "b renamed", "c renamed"]
 
 
 def test_the_login_unit_starts_only_this_machines_autostart_staffers(home: Home):
@@ -495,7 +499,7 @@ def test_trust_commands_write_their_own_layout_and_undo(home: Home):
     from claudestra.actions.machine import ChangeMachine
     from claudestra.actions.staff_autostart import StaffAutostart
     from claudestra.actions.staff_scope import StaffScope
-    from claudestra.actions.tags import Tags
+    from claudestra.actions.tags import Changed, Tags
     from claudestra.context import Context
 
     home.transcript(A, home.folder("w"))
@@ -508,7 +512,7 @@ def test_trust_commands_write_their_own_layout_and_undo(home: Home):
     assert text.startswith("# Written by claudestra;") and f"  {A}: # mgr\n    scope: folder" in text
     assert Context.current().trust.scope(A) == "folder"
     StaffAutostart(A, add=True).perform()
-    Tags(home.folder("lab"), add=["machine-bound"]).perform()
+    Tags(home.folder("lab"), Changed(add=["machine-bound"])).perform()
     raw = yaml.safe_load(f.read_text())
     assert raw["machines"][HERE]["autostart"] == [A]
     assert raw["machines"][HERE]["protected"] == [{"folder": "~/lab", "tags": ["machine-bound"]}]
@@ -523,11 +527,9 @@ def test_trust_commands_write_their_own_layout_and_undo(home: Home):
         "machine_id": "abc",
         "ssh": "u@far",
     }
-    revoke = StaffScope(A, None)
-    revoke.perform()
+    StaffScope(A, None).perform()
     assert Context.current().trust.scope(A) is None
-    revoke.undo()
-    assert Context.current().trust.scope(A) == "folder"
+    StaffScope(A, Scope.FOLDER).perform()
     home.acting(Caller("device", B, "d", 1))
     with pytest.raises(Refused, match="staff scope needs one of: user"):
         StaffScope(A, None).perform()  # changing trust is the user's, unless the user allows it
@@ -547,32 +549,6 @@ def test_audit_errors_are_typed_and_say_whether_they_can_be_fixed(home: Home):
     [mismatch], [orphan] = found["names"], found["orphans"]
     assert isinstance(mismatch, NameMismatch) and isinstance(mismatch.fix(), SetStaffName)
     assert isinstance(orphan, Orphan) and orphan.fix() is None  # left for the user to settle
-
-
-def test_a_failed_undo_does_not_hide_the_failure_or_stop_the_other_undos(home: Home, monkeypatch: pytest.MonkeyPatch):
-    from claudestra.actions.base import Transaction
-
-    for sid in (A, B, C):
-        home.transcript(sid, home.folder("w"))
-    home.staff_file(A, "a", {HERE: "~/w"})
-    home.staff_file(B, "b", {HERE: "~/w"})
-    home.staff_file(C, "c", {HERE: "~/w"})
-    home.acting(HUMAN)
-    first, second, third = Rename(Session(A), name="a2"), Rename(Session(B), name="b2"), Rename(Session(C), name="c2")
-
-    def boom(*a) -> None:
-        raise Refused("the disk is full")
-
-    def stuck(*a) -> None:
-        raise Refused("cannot put it back")
-
-    monkeypatch.setattr(third, "apply", boom)
-    monkeypatch.setattr(second, "undo", stuck)
-    with pytest.raises(
-        Refused, match="the disk is full; and these could not be undone: session rename: cannot put it back"
-    ):
-        Transaction([first, second, third]).perform()
-    assert Staffer(A).staff_file.name == "a"  # the first was still undone, after the second's undo failed
 
 
 # --- hire and dismiss ------------------------------------------------------------------------------
@@ -662,11 +638,11 @@ def test_an_action_must_say_who_may_take_it_what_it_needs_and_how_it_is_undone()
 
 
 def test_attach_never_takes_the_lock(home: Home, monkeypatch: pytest.MonkeyPatch):
-    from claudestra.actions import base
     from claudestra.actions.session_attach import Attach
+    from claudestra.lock import Lock
 
     home.acting(HUMAN)
-    monkeypatch.setattr(base, "locked", lambda: pytest.fail("Attach took the lock"))
+    monkeypatch.setattr(Lock, "held", lambda self, holder: pytest.fail("Attach took the lock"))
     ran = []
     monkeypatch.setattr(Attach, "apply", lambda self, plan: ran.append(1))
     Attach().perform()
@@ -687,13 +663,10 @@ def test_a_staffer_keeps_its_own_description_current(home: Home):
     with pytest.raises(Refused, match="device over a manager"):
         Describe(Staffer(A), description="Not the device scope's to say.").perform()
     home.acting(Caller("unscoped", B, "spec", 1))
-    action = Describe(Staffer(B), description="  Works on sub.  ")
-    action.perform()
+    Describe(Staffer(B), description="  Works on sub.  ").perform()
     assert Staffer(B).staff_file.description == "Works on sub."
     with pytest.raises(Refused, match="already has that description"):
         Describe(Staffer(B), description="Works on sub.").perform()
-    action.undo()
-    assert Staffer(B).staff_file.description == "Something else."
 
 
 def test_move_requires_the_jobs_check_since_it_rewrites_job_state():
@@ -777,15 +750,6 @@ def test_a_local_folder_is_assigned_and_removed_only_for_a_staffer_that_lives_el
     c.refresh()
     with pytest.raises(Refused, match="lives on"):
         RemoveLocalFolder(Staffer(D)).perform()
-
-
-def test_an_assigned_local_folder_is_undone(home: Home):
-    home.staff_file(B, "far", {"FAR": "~/x"})
-    home.acting(HUMAN)
-    action = AssignLocalFolder(Staffer(B), folder=home.folder("v"))
-    action.perform()
-    action.undo()
-    assert Staffer(B).staff_file.folders == {"FAR": "~/x"}
 
 
 # --- residence: a staffer answers to the machine it lives on ------------------------------------------------

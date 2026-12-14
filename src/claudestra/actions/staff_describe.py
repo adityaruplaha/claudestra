@@ -22,12 +22,10 @@ class Describe(SessionAction):
         frozenset({Relation.USER, Relation.SELF, Relation.MANAGER, Relation.D_UNMANAGED})
     )  # as for hire, and the staffer itself
     needs = []
-    reversible = True
 
     def __init__(self, staffer, description: str):
         super().__init__(staffer)
         self.description = description.strip()
-        self.before: str | None = None
 
     @property
     def staffer(self):
@@ -49,12 +47,8 @@ class Describe(SessionAction):
 
     def apply(self, plan: Plan) -> None:
         _, new = plan.facts
-        self.before = staff_ops.set_description(self.staffer.staff_file.file, new)
+        staff_ops.set_description(self.staffer.staff_file.file, new)
 
     def logged(self, plan: Plan, result: None) -> Logged:
         old, new = plan.facts
         return Logged(self.staffer.id, f"{old!r} -> {new!r}")
-
-    def undo(self) -> None:
-        staff_ops.restore(self.staffer.staff_file.file, self.before)
-        self.context.refresh()

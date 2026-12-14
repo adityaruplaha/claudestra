@@ -1,8 +1,8 @@
 """The context: one per process, holding what every action reads (docs/architecture.md §4).
 
 It is where the process's collaborators are made and kept: Claude Code's files, this machine, the trust config,
-the folders claudestra keeps its own files in, the tmux server, the other machine's transport, the clock, the
-`claude` to run, and where the call came from, which gives the subject: who is calling, as the process chain
+the folders claudestra keeps its own files in, the tmux server, the other machine's transport, the clock, the lock,
+the `claude` to run, and where the call came from, which gives the subject: who is calling, as the process chain
 shows it. Everything else reaches them through `Context.current()`, so nothing passes these around.
 `Context.production` makes the real ones; a context built by keyword holds whatever it is given. The model is
 read from disk when asked and read again with `refresh()`, since Claude Code changes those files underneath
@@ -23,6 +23,7 @@ from .claude_fs import ClaudeFS
 from .clock import Clock
 from .config import load
 from .errors import NoMatch
+from .lock import Lock
 from .model import Machine, Model, build
 from .paths import CONFIG_ENV, Paths
 from .proctree import ClaudeProc
@@ -45,6 +46,7 @@ class Context:
         tmux: Tmux,
         transport: Callable[[MachineConf], Transport],
         clock: Clock,
+        lock: Lock,
         claude: str | None,
         overridden: bool,
     ):
@@ -55,6 +57,7 @@ class Context:
         self.tmux = tmux
         self.transport = transport  # how another machine is reached, given its entry in trust.yaml
         self.clock = clock
+        self.lock = lock
         # The claude a session is started with: PATH's, unless the command names another (--claude). None where
         # PATH has none.
         self.claude = claude
@@ -71,14 +74,16 @@ class Context:
         and `config` are the user's to override."""
         fs = ClaudeFS(home)
         clock = Clock()
+        paths = Paths.of(fs.home, config)
         return cls(
             fs=fs,
             machine=Machine.here(fs.home),
-            paths=Paths.of(fs.home, config),
+            paths=paths,
             origin=Origin.read(fs, os.getppid()),
             tmux=Tmux(None, clock),
             transport=SSHTransport,
             clock=clock,
+            lock=Lock(paths.state),
             claude=shutil.which("claude"),
             overridden=home is not None or config is not None or CONFIG_ENV in os.environ,
         )

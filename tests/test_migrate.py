@@ -75,13 +75,9 @@ def test_an_older_preferences_file_is_read_through_its_steps_and_changes_only_af
     m.check()
     assert m.plan().lines[0] == f"preferences.yaml: version 1 becomes version {layouts.PREFERENCES.version}"
     assert any(retired in line for line in m.plan().lines)
-    before = p.read_text()
     m.perform()
     raw = yaml.safe_load(p.read_text())
     assert raw == {"version": layouts.PREFERENCES.version, "when-away": "wait"} and not prefs.problems(home.config)
-    m.undo()
-    assert p.read_text() == before
-    m.perform()
     prefs.save(home.config, "when-away", "continue")
     assert prefs.load(home.config)["when-away"] == "continue"
 

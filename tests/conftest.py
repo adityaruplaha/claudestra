@@ -27,6 +27,7 @@ from claudestra.cli import ui
 from claudestra.clock import Clock
 from claudestra.context import Context
 from claudestra.errors import Refused
+from claudestra.lock import Lock
 from claudestra.model import Machine, Model
 from claudestra.ops import trust_file, unit, updates
 from claudestra.paths import Paths
@@ -81,11 +82,21 @@ def no_other_machine(conf: MachineConf) -> Transport:
 
 
 class Brisk(Clock):
-    """The machine's clock, with every wait asking its question at least twenty times a second, so that a test
-    goes on as soon as the stand-in it waits for has done its part."""
+    """A clock on which time passes `RATE` times as fast as on the machine's, and every wait asks its question
+    often: a wait for something a stand-in never does is over in a tenth of the time, and one for something it
+    does goes on as soon as it has. A test that waits for a real process to do its part allows it `RATE` times
+    the seconds it needs."""
+
+    RATE = 10.0
+
+    def now(self) -> float:
+        return super().now() * self.RATE
+
+    def sleep(self, seconds: float) -> None:
+        super().sleep(seconds / self.RATE)
 
     def wait_until[T](self, condition: Callable[[], T], seconds: float, poll: float = 0.25) -> T | None:
-        return super().wait_until(condition, seconds, min(poll, 0.05))
+        return super().wait_until(condition, seconds, min(poll, 0.1))
 
 
 class Home:
@@ -112,6 +123,7 @@ class Home:
             unit=root / "systemd" / "user" / portable.UNIT,
         )
         self.clock: Clock = Brisk()
+        self.lock = Lock(self.paths.state, wait=0.2)  # a test of a lock held elsewhere is refused soon
         self.tmux = Tmux(f"clost-test-{uuid.uuid4().hex[:8]}", self.clock)  # never the user's own server
         self.claude: str | None = None  # the claude a start runs, as PATH would give it: a test's stand-in
         self.transport = no_other_machine
@@ -252,6 +264,7 @@ class Home:
             tmux=self.tmux,
             transport=self.transport,
             clock=self.clock,
+            lock=self.lock,
             claude=self.claude,
             overridden=self.overridden,
         )
@@ -343,7 +356,7 @@ def server(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple
 
 def argv(tmp: Path) -> list[str]:
     """What the stand-in was started with, once it has said."""
-    Home.current.clock.wait_until((tmp / "env").exists, 5)
+    Home.current.clock.wait_until((tmp / "env").exists, 50)
     return (tmp / "argv").read_text().splitlines()
 
 

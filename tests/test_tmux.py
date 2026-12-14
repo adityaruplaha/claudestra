@@ -71,7 +71,7 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
     import threading
 
     from claudestra.actions import session_compact as compact_action
-    from claudestra.actions import session_wait as wait
+    from claudestra.actions.steps import wait_for
     from claudestra.ops import compact as compact_ops
     from claudestra.session import Session
 
@@ -82,7 +82,7 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
     home.acting(HUMAN)
     Context.current().claude = str(fake)
     Start(Session(A)).perform()
-    wait.Wait("it to come up", lambda: compact_ops.status(Context.current().fs, A) == "idle", 10).run()
+    wait_for("it to come up", lambda: compact_ops.status(Context.current().fs, A) == "idle", 100)
     pid = Session(A).running_pid
     out = Compact(Session(A), instructions="", timeout=10).perform()
     assert out.lines == (f"compacted {A}",) and tr.read_text().count("compact_boundary") == 1
@@ -127,7 +127,7 @@ def test_stop_without_the_plugin_notes_the_records_and_a_rotation_waits_for_the_
     """`session stop` stops a running staffer whose plugin is missing, saying its records were not brought up to
     date, with no compaction; `staff rotate` refuses it while it runs and logs once it is stopped; `session
     restart` then begins its new session in place of resuming it."""
-    from claudestra.actions import session_wait as wait
+    from claudestra.actions.steps import wait_for
     from claudestra.ops import compact as compact_ops
     from claudestra.ops import trash as trash_ops
     from claudestra.session import Session
@@ -139,7 +139,7 @@ def test_stop_without_the_plugin_notes_the_records_and_a_rotation_waits_for_the_
     c = home.acting(HUMAN)
     Context.current().claude = str(fake)
     Start(Session(A)).perform()
-    wait.Wait("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 10).run()
+    wait_for("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 100)
     with pytest.raises(Refused, match="stop it first"):
         Rotate(c.staffer(A), prompt="b", reason="r").perform()
     r = run(app, ["session", "stop", "one", "-y"])
@@ -207,7 +207,7 @@ class _Plugin:
 
 def _running(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """A staffer running in tmux, idle, with its transcript; returns the context, the transcript and its pid."""
-    from claudestra.actions import session_wait as wait
+    from claudestra.actions.steps import wait_for
     from claudestra.ops import compact as compact_ops
     from claudestra.session import Session
 
@@ -217,7 +217,7 @@ def _running(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     c = home.acting(HUMAN)
     Context.current().claude = str(fake)
     Start(Session(A)).perform()
-    wait.Wait("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 10).run()
+    wait_for("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 100)
     return c, tr, Session(A).running_pid, sessions
 
 

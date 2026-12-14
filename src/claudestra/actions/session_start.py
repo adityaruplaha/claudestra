@@ -11,18 +11,21 @@ through this action, so they do the same.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import replace
 
 from ..context import Context
-from ..ops.common import Logged
+from ..errors import Refused
+from ..ops.common import Logged, Undo
 from ..plan import Plan
-from ..runners import Launch, StartResult, planned, sentence
+from ..runners import Launch, Running, StartPlan, StartResult, planned, sentence
 from ..runners import tmux as runner
 from ..schema import CLAUDE_DEFAULTS, LaunchSettings
-from ..vocabulary import Relation
+from ..vocabulary import Outcome, Relation
 from .base import SessionAction
 from .permissions import Relations
-from .staff_rotate import Rotated, Rotation
+from .staff_rotate import Rotated, TakingOver
+from .steps import Step, Steps
 
 
 def launch(session, settings: LaunchSettings = CLAUDE_DEFAULTS) -> Launch:
@@ -31,6 +34,46 @@ def launch(session, settings: LaunchSettings = CLAUDE_DEFAULTS) -> Launch:
     c = Context.current()
     resumed = c.staffer(session.id).launch if session.on_staff else session.launch
     return replace(resumed, settings=settings)
+
+
+class Launching(Step):
+    """Run a session in its window, as planned; one that runs already is left as it is."""
+
+    def __init__(self, how: Launch, would: StartPlan):
+        self.how, self.would = how, would
+
+    def plan(self) -> Plan:
+        return Plan((planned(self.would),), self.would)
+
+    def apply(self, plan: Plan, undo: Undo) -> StartPlan:
+        if not isinstance(self.would, Running):
+            runner.launch(Context.current().tmux, self.how, self.would)
+        return self.would
+
+
+class ComingUp(Step):
+    """Wait for a session just launched to come up, and say how it did; nothing to wait for, for one that ran
+    already."""
+
+    waits = True
+
+    def __init__(self, how: Launch, would: StartPlan):
+        self.how, self.would = how, would
+
+    def plan(self) -> Plan:
+        return Plan(())
+
+    def apply(self, plan: Plan, undo: Undo) -> StartResult:
+        if isinstance(self.would, Running):
+            return self.would
+        c = Context.current()
+        return runner.started(c.fs, c.tmux, self.how)
+
+
+def starting(how: Launch, would: StartPlan) -> list[Step]:
+    """The steps of every start: the session run in its window, inside the lock, then the wait for it to come
+    up, outside it. The last one's result is how the start ended."""
+    return [Launching(how, would), ComingUp(how, would)]
 
 
 class Start(SessionAction):
@@ -43,33 +86,48 @@ class Start(SessionAction):
     def __init__(self, session, settings: LaunchSettings = CLAUDE_DEFAULTS):
         super().__init__(session)
         self.settings = settings  # how it is resumed; a rotation begins its new session as it was logged
-        self.rotation: Rotation | None = None  # the rotation it carries out, for a staffer with one pending
+        self.new = str(uuid.uuid4())  # the session a rotation begins, where none was chosen when it was logged
+
+    def _rotating(self) -> TakingOver | None:
+        """The step that carries out the rotation pending for it, where it is a staffer with one."""
+        st = self.context.staffer(self.session.id) if self.session.on_staff else None
+        if st is None or st.staff_file.pending_rotation is None:
+            return None
+        return TakingOver(st, st.staff_file.pending_rotation.session or self.new, self.settings)
 
     def check(self) -> None:
         self._launch()  # refuses a session whose folder is not known
-        st = self.context.staffer(self.session.id) if self.session.on_staff else None
-        if st is None or st.staff_file.pending_rotation is None:
-            self.rotation = None
-            return
-        self.rotation = self.rotation or Rotation(self, st)
-        self.rotation.check()
-
-    def plan(self) -> Plan:
-        """The facts are what the start would run: the session resumed, or the new one its rotation begins."""
-        c = self.context
-        if self.rotation is not None:
-            return self.rotation.plan()
-        would = runner.plan_start(c.fs, c.machine.hostname, c.tmux, self._launch(), c.claude)
-        return Plan((planned(would),), would)
+        if rotating := self._rotating():
+            rotating.check()
 
     def _launch(self) -> Launch:
         return launch(self.session, self.settings)
 
-    def apply(self, plan: Plan) -> StartResult | Rotated:
-        if self.rotation is not None:
-            return self.rotation.run(plan.facts)
+    def plan(self) -> Plan:
+        """The facts are how the session is run and what that would run: the session resumed, or the new one its
+        rotation begins."""
         c = self.context
-        return runner.start(c.fs, c.tmux, self._launch(), plan.facts)
+        rotating = self._rotating()
+        how = rotating.launch if rotating else self._launch()
+        would = runner.plan_start(c.fs, c.machine.hostname, c.tmux, how, c.claude)
+        before = rotating.plan().items if rotating else ()
+        return Plan((*before, planned(would)), (how, would))
+
+    def apply(self, plan: Plan) -> StartResult | Rotated:
+        how, would = plan.facts
+        rotating = self._rotating()
+        with Undo() as undo:
+            *_, result = Steps([*([rotating] if rotating else []), *starting(how, would)]).run(undo)
+            if rotating is None:
+                return result
+            if result.kind is not Outcome.EXITED:
+                return Rotated(result, rotating.new)
+            # It never ran, so the staffer is put back as it was, its rotation pending.
+            if stuck := undo.unwind():
+                raise Refused(
+                    f"the staffer is back on {self.session.id}, its rotation still pending, but {'; '.join(stuck)}"
+                )
+            return Rotated(result, rotating.new, undone=True)
 
     def logged(self, plan: Plan, result: StartResult | Rotated) -> Logged:
         if isinstance(result, Rotated):

@@ -10,43 +10,48 @@ from ..errors import Refused
 from ..ops import trash as trash_ops
 from ..ops.common import Logged
 from ..plan import Did, Plan
+from ..session import Session
 from ..vocabulary import Kind, Relation
 from .base import Action
-from .permissions import Kinds, Relations, relation_to_folder, require_on_session
+from .permissions import ByFolder, Kinds, SubRule
+
+SPECIALIST = "restore a specialist"
+# A manager, over a session that worked in its folder, where the config allows it; no one, by default.
+BY_ITS_MANAGER = ByFolder(frozenset(), frozenset({Relation.MANAGER}))
+
+
+def by_a_manager_the_config_allows(action: Restore) -> bool:
+    """Whether a folder scope asks, and the config lets a manager restore."""
+    return action.subject.kind == Kind.FOLDER and bool(BY_ITS_MANAGER.effective(SPECIALIST))
 
 
 class Restore(Action):
     verb = "trash restore"
     who = Kinds(frozenset({Kind.HUMAN, Kind.DEVICE}))
-    specialist = Relations(frozenset(), frozenset({Relation.MANAGER}), key="restore a specialist")
-    also = (specialist,)
+    sub_rules = (
+        SubRule(verb, key=SPECIALIST, label=SPECIALIST, rule=BY_ITS_MANAGER, when=by_a_manager_the_config_allows),
+    )
     needs: list[str] = []
 
     def __init__(self, entry: str):
         super().__init__(entry)
         self.restoring: trash_ops.Restore | None = None
 
-    def authorize(self) -> None:
-        try:
-            super().authorize()
-        except Refused:
-            if self.subject.kind != Kind.FOLDER or not self.specialist.effective(""):
-                raise
-            self._as_manager()
+    @property
+    def session(self) -> Session:
+        """The session the entry holds."""
+        return Session(trash_ops.find_entry(self.context.fs, self.object)[1].session_id)
 
-    def _as_manager(self) -> None:
-        """A manager may restore a session that worked in its folder, where the config allows it."""
+    @property
+    def folder_here(self) -> Path:
+        """The folder the session worked in, which decides which manager may restore it (ByFolder)."""
         c = self.context
         _, mf = trash_ops.find_entry(c.fs, self.object)
-        sid = mf.session_id
         transcripts = [Path(mv.to) for mv in mf.moves if mv.origin.endswith(".jsonl")]
         cwd = next((w for t in transcripts if t.is_file() and (w := c.fs.first_cwd(t))), None)
         if cwd is None:
-            raise Refused(f"the trash entry for {sid} does not say which folder it worked in")
-        rel = relation_to_folder(self.subject, Path(cwd), sid)
-        from ..session import Session
-
-        require_on_session(self.specialist.key, self.subject, Session(sid), self.specialist.effective(""), rel)
+            raise Refused(f"the trash entry for {mf.session_id} does not say which folder it worked in")
+        return Path(cwd)
 
     def check(self) -> None:
         self.restoring = trash_ops.plan_restore(self.context.fs, self.object)

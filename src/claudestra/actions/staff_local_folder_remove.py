@@ -19,11 +19,9 @@ class RemoveLocalFolder(SessionAction):
     verb = "staff local-folder remove"
     who = AssignLocalFolder.who
     needs = []
-    reversible = True
 
     def __init__(self, staffer):
         super().__init__(staffer)
-        self.before: str | None = None
 
     @property
     def staffer(self):
@@ -45,11 +43,7 @@ class RemoveLocalFolder(SessionAction):
         )
 
     def apply(self, plan: Plan) -> None:
-        self.before = staff_ops.remove_folder(self.staffer.staff_file.file, self.context.machine.hostname)
+        staff_ops.remove_folder(self.staffer.staff_file.file, self.context.machine.hostname)
 
     def logged(self, plan: Plan, result: None) -> Logged:
         return Logged(self.staffer.id, tilde(plan.facts, self.context.fs.home))
-
-    def undo(self) -> None:
-        staff_ops.restore(self.staffer.staff_file.file, self.before)
-        self.context.refresh()

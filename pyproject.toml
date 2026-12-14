@@ -18,6 +18,7 @@ classifiers = [
     "Topic :: Software Development",
 ]
 dependencies = [
+    "filelock>=3",
     "packaging>=24",
     "pydantic>=2.11,<3",
     "pyyaml>=6,<7",

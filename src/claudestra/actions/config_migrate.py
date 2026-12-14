@@ -8,7 +8,7 @@ early claudestra, is rewritten in claudestra's layout from what it says, its com
 
 The config folder is shared with the other machines trust.yaml names, so a step is refused while another machine's
 record says it cannot read the layout the step writes, or no record has arrived from it: the user updates claudestra
-there first. Everything is migrated or nothing is, and the migration can be undone."""
+there first. Everything is migrated or nothing is."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .. import config
 from ..config_file import ConfigFile, Read
 from ..errors import Refused, Unchanged
 from ..ops import migrate
-from ..ops.common import Logged
+from ..ops.common import Logged, Undo
 from ..plan import Plan
 from ..vocabulary import Kind
 from .base import Action
@@ -69,12 +69,10 @@ class ConfigMigrate(Action):
     verb = "config migrate"
     who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
-    reversible = True
 
     def __init__(self):
         super().__init__(None)
         self.due: list[Due] = []
-        self.before: list[tuple[Due, str | None]] = []  # every file written, as it was, for an undo
 
     def check(self) -> None:
         c = self.context
@@ -113,20 +111,11 @@ class ConfigMigrate(Action):
     def apply(self, plan: Plan) -> None:
         c = self.context
         due = {d.path: d for d in self.due}
-        try:
+        with Undo() as undo:  # everything is migrated or nothing is
             for path, _ in plan.facts:
                 d = due[path]
                 before, _ = d.kind.migrate(d.path, c.name_of)
-                self.before.append((d, before))
-        except Exception:
-            self.undo()
-            raise
+                undo.push(d.label, lambda d=d, before=before: d.kind.restore(d.path, before))
 
     def logged(self, plan: Plan, result: None) -> Logged:
         return Logged("", ", ".join(d.label for d in self.due))
-
-    def undo(self) -> None:
-        for d, before in self.before:
-            d.kind.restore(d.path, before)
-        self.before = []
-        self.context.refresh()

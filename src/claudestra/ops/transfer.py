@@ -27,8 +27,8 @@ from . import rewrite
 from . import staff as staff_ops
 from . import trash as trash_ops
 from .common import (
-    Journal,
     LogEntry,
+    Undo,
     refuse_if_running,
     refuse_link_conflicts,
     remove_tree,
@@ -203,14 +203,27 @@ def send(fs: ClaudeFS, host: str, t: Transport, by: str, sending: Sending) -> Tr
     _src, dest = plan.src_folder, plan.dest_folder
     mapped = rewrite.mapper(list(sending.pairs), lambda c: c in sending.there)
     staging = Context.current().paths.staging / f"{portable.stamp()}-{s.session_id}"
-    pushed = False
+    undo = Undo()
+    after = "nothing reached the other machine"
     try:
         for rel, dst in plan.files.items():
             (staging / dst).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(fs.root / rel, staging / dst)
         _rewrite_staged(staging, plan.files.values(), s.session_id, mapped)
         want = {dst: portable.sha256(staging / dst) for dst in plan.files.values()}
-        pushed = True
+        # Whatever arrives goes to the far side's trash if the send fails, so there is one home again.
+        undo.push(
+            "",
+            lambda: t.helper(
+                {
+                    "action": "trash",
+                    "sid": s.session_id,
+                    "stores": store_roots(plan.files.values()),
+                    "reason": "failed send",
+                }
+            ),
+        )
+        after = "the copy there was moved to its trash"
         t.push(staging, list(want))
         got = t.helper({"action": "sha", "files": list(want)})
         if bad := [r for r, h in want.items() if got.get(r) != h]:
@@ -224,23 +237,10 @@ def send(fs: ClaudeFS, host: str, t: Transport, by: str, sending: Sending) -> Tr
             moved_by=Transfer.SEND,
         )
     except Exception as e:
-        if pushed:  # whatever arrived goes to the far side's trash, so there is one home again
-            try:
-                t.helper(
-                    {
-                        "action": "trash",
-                        "sid": s.session_id,
-                        "stores": store_roots(plan.files.values()),
-                        "reason": "failed send",
-                    }
-                )
-                after = "the copy there was moved to its trash"
-            except Refused as err:
-                after = (
-                    f"and the copy there could NOT be trashed ({err}): it now has two homes; trash it on {t.hostname}"
-                )
-        else:
-            after = "nothing reached the other machine"
+        if stuck := undo.unwind():
+            after = (
+                f"and the copy there could NOT be trashed ({stuck[0]}): it now has two homes; trash it on {t.hostname}"
+            )
         raise Refused(f"the send failed ({e}); {after}, and nothing here changed") from e
     finally:
         if staging.exists():
@@ -343,7 +343,7 @@ def fetch(fs: ClaudeFS, host: str, t: Transport, by: str, fetching: Fetching) ->
     plan, listing = fetching.plan, list(fetching.listing)
     sid, src, dest = plan.session_id, plan.src_folder, Path(plan.dest_folder)
     staging = Context.current().paths.staging / f"{portable.stamp()}-{sid}"
-    journal = Journal()
+    undo = Undo()
     try:
         t.pull(listing, staging / "in")
         want = t.helper({"action": "sha", "files": listing})
@@ -355,7 +355,7 @@ def fetch(fs: ClaudeFS, host: str, t: Transport, by: str, fetching: Fetching) ->
             staging / "out", plan.files.values(), sid, rewrite.mapper([(src, str(dest)), (str(t.home), str(fs.home))])
         )
         for d in plan.files.values():
-            journal.move(staging / "out" / d, fs.root / d)
+            undo.moved(staging / "out" / d, fs.root / d)
         t.helper(
             {
                 "action": "trash",
@@ -368,7 +368,7 @@ def fetch(fs: ClaudeFS, host: str, t: Transport, by: str, fetching: Fetching) ->
             }
         )
     except Exception as e:
-        stuck = journal.undo()  # the copy here goes again, so the session stays where it was
+        stuck = undo.unwind()  # the copy here goes again, so the session stays where it was
         raise Refused(
             f"the fetch failed ({e}); nothing changed on either machine"
             + (f", except that these could not be taken back here: {'; '.join(stuck)}" if stuck else "")

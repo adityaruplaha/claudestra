@@ -24,14 +24,11 @@ class Rename(SessionAction):
         frozenset({Relation.USER, Relation.MANAGER, Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED})
     )
     needs = FS_CHECKS
-    reversible = True
 
     def __init__(self, session, name: str):
         super().__init__(session)
         self.name = name
         self.new = self.window = None
-        self.old: str | None = None  # the session's title before, and its staff file's name before
-        self.old_staff_name: str | None = None
 
     def check(self) -> None:
         c, s = self.context, self.session
@@ -64,7 +61,6 @@ class Rename(SessionAction):
     def apply(self, plan: Plan) -> None:
         c, s, st = self.context, self.session, self.staffer
         _, new, _ = plan.facts
-        self.old, self.old_staff_name = s.name, st.staff_name if st else None
         if self.window is None:
             rename_ops.write(c.fs, s.record, new)
             return
@@ -76,16 +72,3 @@ class Rename(SessionAction):
     def logged(self, plan: Plan, result: None) -> Logged:
         old, new, window = plan.facts
         return Logged(self.session.id, f"{old!r} -> {new!r}" + (f" (typed into {window})" if window else ""))
-
-    def undo(self) -> None:
-        """Put the session's title back, and its staff file's name, each to what it was."""
-        if self.old is None:
-            return
-        staff_name = self.old_staff_name
-        self.name = self.old
-        self.check()
-        self.apply(self.plan())
-        self.context.refresh()
-        if staff_name is not None and (st := self.staffer) is not None:
-            staff_ops.set_name(st.staff_file.file, staff_name)
-            self.context.refresh()

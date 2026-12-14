@@ -4,6 +4,8 @@ scope's where the user allows it in trust.yaml's `permissions`. Removing a tag i
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..errors import Refused, Unchanged
@@ -15,18 +17,40 @@ from .base import Action
 from .permissions import Kinds, on_this_machine, require_kind
 
 
+@dataclass(frozen=True)
+class Changed:
+    """A change of tags given as those added and those removed."""
+
+    add: Iterable[str] = ()
+    remove: Iterable[str] = ()
+
+    def of(self, now: frozenset[Tag]) -> tuple[frozenset[str], frozenset[str]]:
+        return frozenset(self.add), frozenset(self.remove)
+
+
+@dataclass(frozen=True)
+class Exactly:
+    """A change of tags given as the set to be left with, whatever the target has when the change is made."""
+
+    tags: frozenset[str]
+
+    def of(self, now: frozenset[Tag]) -> tuple[frozenset[str], frozenset[str]]:
+        return self.tags - now, now - self.tags
+
+
 class Tags(Action):
     """On a folder (a Path) or a session (its ID)."""
 
     verb = "tags"
     who = Kinds(frozenset({Kind.HUMAN}), frozenset({Kind.DEVICE}))
     needs: list[str] = []
-    reversible = True
 
-    def __init__(self, target: Path | str, add=(), remove=(), host: str | None = None):
+    def __init__(self, target: Path | str, change: Changed | Exactly, host: str | None = None):
         super().__init__(target)
-        self.add, self.remove, self.host = frozenset(add), frozenset(remove), host  # tags, as they were given
-        self.before: str | None = None
+        self.change, self.host = change, host
+        # The tags added and removed, as they were given, worked out from the tags it has each time it is checked
+        self.add: frozenset[str] = frozenset()
+        self.remove: frozenset[str] = frozenset()
         self.written = ""  # a folder as trust.yaml writes it
         self.now: frozenset[Tag] = frozenset()  # the tags it has before the change
 
@@ -45,22 +69,23 @@ class Tags(Action):
 
     def check(self) -> None:
         c = self.context
-        given = self.add | self.remove
-        if not given or (unknown := sorted(t for t in given if t not in Tag)):
-            raise Refused(f"say which tags: {', '.join(Tag)}" + (f"; not {', '.join(unknown)}" if given else ""))
-        if both := self.add & self.remove:
-            raise Refused(f"{', '.join(sorted(both))} is both added and removed")
-        if self.is_folder:
-            host = self.host or c.machine.hostname
-            mc = c.trust.machines.get(host.lower())
-            if mc is None:
-                raise Refused(f"{host} is not under machines in trust.yaml; add it with `claudestra machine add`")
+        mc = c.trust.machines.get((self.host or c.machine.hostname).lower()) if self.is_folder else None
+        if mc is not None:
             self.written = tilde(self.object, mc.home)  # written with ~ for that machine's home
             self.now = next(
                 (t for f, t in c.trust.protected_raw.get(mc.hostname, []) if f == self.written), frozenset()
             )
         else:
-            self.now = c.trust.session_tags.get(self.object, frozenset())
+            self.now = c.trust.session_tags.get(self.object, frozenset()) if not self.is_folder else frozenset()
+        self.add, self.remove = self.change.of(self.now)
+        given = self.add | self.remove
+        if not given or (unknown := sorted(t for t in given if t not in Tag)):
+            raise Refused(f"say which tags: {', '.join(Tag)}" + (f"; not {', '.join(unknown)}" if given else ""))
+        if both := self.add & self.remove:
+            raise Refused(f"{', '.join(sorted(both))} is both added and removed")
+        if self.is_folder and mc is None:
+            host = self.host or c.machine.hostname
+            raise Refused(f"{host} is not under machines in trust.yaml; add it with `claudestra machine add`")
         if self.add <= self.now and not self.remove & self.now:  # what was asked for holds already
             held = [f"tagged {', '.join(sorted(self.add))}"] if self.add else []
             held += [f"not tagged {', '.join(sorted(self.remove))}"] if self.remove else []
@@ -99,8 +124,4 @@ class Tags(Action):
             edit = trust_file.set_folder_tags(host, written, list(after))
         else:
             edit = trust_file.set_session_tags(self.object, list(after))
-        self.before = trust_file.change(edit)
-
-    def undo(self) -> None:
-        trust_file.restore(self.before)
-        self.context.refresh()
+        trust_file.change(edit)

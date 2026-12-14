@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..errors import Refused
-from ..ops.common import Logged
+from ..ops.common import Logged, Undo
 from ..ops.rename import check_name
 from ..plan import Plan
 from ..portable import given_folder
@@ -31,7 +31,9 @@ from ..session import Session
 from ..vocabulary import Kind, Outcome, Relation
 from .base import SessionAction
 from .permissions import ToFolder, relation_to_folder
+from .session_start import starting
 from .staff_hire import Hire
+from .steps import Part, Steps
 
 
 @dataclass(frozen=True)
@@ -117,19 +119,13 @@ class Spawn(SessionAction):
         return Plan((planned(would), *(hire.items if hire else ())), (would, hire))
 
     def apply(self, plan: Plan) -> Spawned:
-        c = self.context
-        would, hire = plan.facts
-        if self.hire:  # first, so that the session is a staffer from its first turn
-            self.hire.apply(hire)
-        try:
-            result = runner.start(c.fs, c.tmux, self.launch, would)
-        except Exception:
-            if self.hire:
-                self.hire.undo()
-            raise
-        unhired = bool(self.hire) and result.kind is Outcome.EXITED  # it never ran, so it is no staffer
-        if unhired:
-            self.hire.undo()
+        would, _ = plan.facts
+        hire = [Part(self.hire)] if self.hire else []  # first, so that the session is a staffer from its first turn
+        with Undo() as undo:
+            *_, result = Steps([*hire, *starting(self.launch, would)]).run(undo)
+            unhired = bool(self.hire) and result.kind is Outcome.EXITED  # it never ran, so it is no staffer
+            if unhired and (stuck := undo.unwind()):
+                raise Refused(f"it exited at once, and its hire could not be taken back: {'; '.join(stuck)}")
         return Spawned(result, self.session.id, unhired)
 
     def logged(self, plan: Plan, result: Spawned) -> Logged:

@@ -8,9 +8,9 @@ session start` would, compacted the same way once it is idle (without the record
 were brought up to date before it stopped), and stopped again once its transcript records the compaction.
 Compacting a session only to start it pays to cache its context twice, so the plan says so.
 
-It is authorized as one verb, and runs as a workflow of Start, waits, the request or Type, and Stop. A
-running session is compacted without claudestra's lock, since the session may run claudestra itself while
-it brings its records up to date.
+It is authorized as one verb, and runs as steps: Start, waits, the request or Type, and Stop, each of which that
+is an action authorized by its own rule before the first runs. Every wait lets claudestra's lock go, since the
+session may run claudestra itself while it brings its records up to date.
 """
 
 from __future__ import annotations
@@ -18,18 +18,19 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..claude_fs import IDLE
+from ..context import Context
 from ..errors import Refused
 from ..ops import compact as compact_ops
-from ..ops.common import Logged
+from ..ops.common import Logged, Undo, refuse_if_starting
 from ..plan import Plan, note
 from ..runners import Exited, Running, Started, Unconfirmed, sentence
 from ..vocabulary import Outcome, Relation
-from .base import SessionAction, Workflow
+from .base import SessionAction
 from .permissions import Relations
 from .session_start import Start, launch
 from .session_stop import Ended, Stop
 from .session_type import Type
-from .session_wait import Wait
+from .steps import POLL, Part, Step, Steps, Wait
 
 READY_WAIT = 120.0  # seconds for the resumed session to come up idle
 ANSWER_WAIT = 30.0  # seconds for the plugin to take up a request before /compact is typed instead
@@ -39,51 +40,77 @@ STARTUP_WARNING = (
 )
 
 
-class Ask(SessionAction):
-    """A step of Compact: ask the session's plugin to compact it, and wait for its answer. Where the plugin
-    is not loaded in the session's run, or gives no answer in time (the request is then taken back),
-    `fallback` types /compact instead, if there is one."""
+class Unanswered(Refused):
+    """The session's plugin was asked, and gave no answer in time."""
 
-    verb = "session compact"
-    who = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_MANAGER, Relation.D_UNMANAGED}))
-    needs = ["pid-files", "proc-start"]  # it finds the session's running process
 
-    def __init__(self, session, instructions: str, records: bool, force: bool, fallback: Type | None):
-        super().__init__(session)
-        self.instructions, self.records, self.force, self.fallback = instructions, records, force, fallback
+class Ask(Step):
+    """Ask the session's plugin to compact it, and wait for its answer. The request is taken back once it is
+    answered, or when no answer comes in time."""
+
+    waits = True
+
+    def __init__(self, session, instructions: str, records: bool, force: bool):
+        self.session, self.instructions, self.records, self.force = session, instructions, records, force
+
+    @property
+    def loaded(self) -> bool:
+        """Whether the plugin is loaded in the session's run."""
+        pid = self.session.running_pid
+        return pid is not None and compact_ops.has_plugin(self.session.id, pid)
 
     def plan(self) -> Plan:
         first = "bring its open items and state file up to date, then " if self.records else ""
-        typed = ", or type /compact into it" if self.fallback else ""
-        return Plan.of([f"ask claudestra's plugin in {self.session.id[:8]} to {first}compact it{typed}"])
+        return Plan.of([f"ask claudestra's plugin in {self.session.id[:8]} to {first}compact it"])
 
-    def _type(self, why: str, say: bool = True) -> str | None:
-        if self.fallback is None:
-            raise Refused(why)
-        self.fallback.check()
-        self.fallback.apply(self.fallback.plan())
-        return f"{why}; typed /compact into it" if say else None
-
-    def apply(self, plan: Plan) -> str | None:
-        sid, pid = self.session.id, self.session.running_pid
-        if pid is None or not compact_ops.has_plugin(sid, pid):
-            return self._type(f"claudestra's plugin is not loaded in {sid}", say=False)
-        rid = compact_ops.ask(sid, self.instructions, self.records, self.force, self.subject.describe())
+    def apply(self, plan: Plan, undo: Undo) -> str:
+        c, sid = Context.current(), self.session.id
+        if not self.loaded:
+            raise Refused(f"claudestra's plugin is not loaded in {sid}")
+        rid = compact_ops.ask(sid, self.instructions, self.records, self.force, c.subject.describe())
         got: dict = {}
 
         def answered() -> bool:
             got.update(compact_ops.answer(sid, rid) or {})
             return bool(got)
 
-        try:
-            Wait("the plugin to answer", answered, ANSWER_WAIT).run()
-        except Refused:
-            compact_ops.withdraw(sid)
-            return self._type(f"claudestra's plugin in {sid} did not answer in {ANSWER_WAIT:g}s")
+        answer = c.clock.wait_until(answered, ANSWER_WAIT, POLL)
         compact_ops.withdraw(sid)
+        if not answer:
+            raise Unanswered(f"claudestra's plugin in {sid} did not answer in {ANSWER_WAIT:g}s")
         if got.get("outcome") != "compacting":
             raise Refused(f"the plugin in {sid} did not compact it: {got.get('reason') or 'no reason given'}")
         return f"the plugin in {sid} is compacting it"
+
+
+class AskElseType(Step):
+    """Ask the session's plugin to compact it, and where it is not loaded in the session's run, or gives no
+    answer in time, type /compact into the session instead, which is authorized as typing is."""
+
+    waits = True
+
+    def __init__(self, ask: Ask, typed: Type):
+        self.ask, self.typed = ask, typed
+
+    def authorize(self) -> None:
+        self.typed.authorize()
+
+    def plan(self) -> Plan:
+        return Plan.of([f"{self.ask.plan().lines[0]}, or type /compact into it"])
+
+    def _type(self) -> None:
+        self.typed.check()
+        self.typed.apply(self.typed.plan())
+
+    def apply(self, plan: Plan, undo: Undo) -> str | None:
+        if not self.ask.loaded:
+            self._type()
+            return None
+        try:
+            return self.ask.apply(self.ask.plan(), undo)
+        except Unanswered as unanswered:
+            self._type()
+            return f"{unanswered}; typed /compact into it"
 
 
 @dataclass(frozen=True)
@@ -112,11 +139,6 @@ class Compact(SessionAction):
         self.force = force
         self.pid = session.running_pid
 
-    @property
-    def locks(self) -> bool:  # type: ignore[override]
-        """A running session may run claudestra while it brings its records up to date."""
-        return self.pid is None
-
     def check(self) -> None:
         r = self.session.record
         if r is None:
@@ -130,6 +152,7 @@ class Compact(SessionAction):
             )
         self.pid = self.session.running_pid
         if self.pid is None:
+            refuse_if_starting(self.session.id)
             launch(self.session)  # refuses one whose folder is not known
         elif not compact_ops.has_plugin(self.session.id, self.pid):
             self._typed().check()  # refuses one outside claudestra's tmux, or mid-turn
@@ -156,7 +179,8 @@ class Compact(SessionAction):
             )
         return Plan.of([f"compact {s.id} ({s.name or '-'}): type {self._typed().text} into it"], (self.pid, False))
 
-    def workflow(self) -> Workflow:
+    def steps(self) -> Steps:
+        """What compacting it takes, none of which is put back if a later one fails."""
         c, s = self.context, self.session
         transcript = s.transcript
         before = transcript.stat().st_size
@@ -175,28 +199,29 @@ class Compact(SessionAction):
         ]
         if self.pid is not None:
             step = (
-                Ask(s, self.instructions, True, self.force, None)
+                Ask(s, self.instructions, True, self.force)
                 if compact_ops.has_plugin(s.id, self.pid)
-                else self._typed()
+                else Part(self._typed())
             )
-            return Workflow([step, *waits])
-        return Workflow(
+            return Steps([step, *waits], partial=True)
+        return Steps(
             [
-                Start(s),
+                Part(Start(s)),
                 Wait("the session to come up idle", idle, READY_WAIT),
-                Ask(s, self.instructions, False, True, self._typed()),
+                AskElseType(Ask(s, self.instructions, False, True), self._typed()),
                 *waits,
             ],
-            always=[Stop(s, force=True)],
+            always=[Part(Stop(s, force=True))],
+            partial=True,
         )
 
     def authorize(self) -> None:
-        """Compact itself, and every step of its workflow, before the first runs."""
+        """Compact itself, and every step of it that is an action, before the first runs."""
         super().authorize()
-        self.workflow().authorize()
+        self.steps().authorize()
 
     def apply(self, plan: Plan) -> Compacted:
-        results = self.workflow().run()
+        results = self.steps().run(Undo())
         out = [line for r in results for line in said(r)]
         out.insert(1 if self.pid is None else 0, f"compacted {self.session.id}")
         return Compacted(tuple(out), next((r.stop.kind for r in results if isinstance(r, Ended)), None))

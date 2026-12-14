@@ -25,6 +25,7 @@ from pathlib import Path
 from ..claude_fs import ClaudeFS
 from ..errors import Refused
 from ..portable import atomic_write_text
+from .common import without_ours
 
 DEFAULT = "/home/*/.config/claudestra"  # every user's default config folder; `*` does not cross a /
 TOOLS = ("Read", "Edit")  # a Read deny also blocks writes; Edit covers every editing tool
@@ -148,6 +149,11 @@ def _is_ours(entry, config: Path) -> bool:
     )
 
 
+def _runs(entry: object, guard: Path) -> bool:
+    """Whether a PreToolUse entry names the guard's file, however it runs it: one claudestra wrote, now or earlier."""
+    return isinstance(entry, dict) and str(guard) in json.dumps(entry)
+
+
 def hook_entry(config: Path) -> dict:
     return {"matcher": MATCHER, "hooks": [{"type": "command", "command": hook_command(config)}]}
 
@@ -196,11 +202,10 @@ def _add(where: dict, key: str, items: list[str], what: str, out: list[str]) -> 
 def _set_hook(settings: dict, config: Path, out: list[str]) -> None:
     """claudestra's PreToolUse entry, found by the guard's path and replaced if it differs; the rest kept."""
     entries = _list(_obj(settings, "hooks", "hooks"), "PreToolUse", "hooks.PreToolUse")
-    want, guard = hook_entry(config), str(guard_path(config))
-    ours = [e for e in entries if isinstance(e, dict) and guard in json.dumps(e)]
-    if ours == [want]:
+    want, guard = hook_entry(config), guard_path(config)
+    if [e for e in entries if _runs(e, guard)] == [want]:
         return
-    entries[:] = [e for e in entries if e not in ours] + [want]
+    entries[:] = without_ours(entries, lambda e: _runs(e, guard), [want])
     out.append(f"    hooks.PreToolUse: {want['hooks'][0]['command']}, on {MATCHER}")
 
 
@@ -316,11 +321,11 @@ def plan_uninstall(fs: ClaudeFS, config: Path) -> Uninstall:
     before = json.dumps(settings, sort_keys=True)
     perms = settings.get("permissions")
     if isinstance(perms, dict) and isinstance(perms.get("deny"), list):
-        perms["deny"] = [r for r in perms["deny"] if r not in rules(config)]
+        perms["deny"] = without_ours(perms["deny"], rules(config).__contains__)
     hooks = settings.get("hooks")
     if isinstance(hooks, dict) and isinstance(hooks.get("PreToolUse"), list):
-        g = str(guard_path(config))
-        hooks["PreToolUse"] = [e for e in hooks["PreToolUse"] if not (isinstance(e, dict) and g in json.dumps(e))]
+        g = guard_path(config)
+        hooks["PreToolUse"] = without_ours(hooks["PreToolUse"], lambda e: _runs(e, g))
     sandbox = settings.get("sandbox")
     if isinstance(sandbox, dict):
         fs_ = sandbox.get("filesystem")

@@ -18,7 +18,6 @@ from .permissions import Relations
 class Move(SessionAction):
     verb = "session move"
     who = Relations(frozenset({Relation.USER, Relation.D_MANAGER}))
-    reversible = True
     needs = [*FS_CHECKS, "jobs"]  # it rewrites a background job's state as well
 
     def __init__(self, session, dest: Path, src: Path | None = None, exact: bool = False, copy_memory: bool = False):
@@ -26,7 +25,6 @@ class Move(SessionAction):
         self.dest, self.src, self.exact, self.copy_memory = dest, src, exact, copy_memory
         self.move: move_ops.MovePlan | None = None
         self.backups: Path | None = None  # where the files it rewrote are backed up, once it has run
-        self.moved: move_ops.MovePlan | None = None  # the move it made, which undo() makes the other way
         self.memory: list[tuple[str, list[str]]] = []  # (source slug, files to copy into the destination's)
 
     def check(self) -> None:
@@ -52,7 +50,6 @@ class Move(SessionAction):
     def apply(self, plan: Plan) -> None:
         c = self.context
         move, memory = plan.facts
-        self.moved = move
         self.backups = move_ops.apply(c.fs, c.machine.hostname, move)
         for slug, names in memory:  # copied, not moved: sessions left there may still read it
             memory_ops.copy_here(c.fs, slug, move.dest_slug, list(names))
@@ -60,10 +57,3 @@ class Move(SessionAction):
     def logged(self, plan: Plan, result: None) -> Logged:
         move, _ = plan.facts
         return Logged(self.session.id, f"{move.session.homes[0]} -> {move.dest_slug}; backups in {self.backups}")
-
-    def undo(self) -> None:
-        """Move it back to the folder it came from."""
-        back = Move(self.session, self.moved.src_folder, self.moved.dest_folder, self.exact)
-        back.check()
-        back.apply(back.plan())
-        self.context.refresh()

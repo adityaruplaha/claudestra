@@ -22,12 +22,10 @@ class StaffScope(Action):
         frozenset({Relation.USER}), frozenset({Relation.D_UNMANAGED, Relation.D_MANAGED, Relation.D_MANAGER})
     )
     needs: list[str] = []
-    reversible = True
 
     def __init__(self, session_id: str, scope: Scope | None):
         super().__init__(session_id)
         self.scope = scope
-        self.before: str | None = None
 
     @property
     def session(self) -> Session:
@@ -66,8 +64,4 @@ class StaffScope(Action):
 
     def apply(self, plan: Plan) -> None:
         _, scope = plan.facts
-        self.before = trust_file.change(trust_file.set_scope(self.object, scope))
-
-    def undo(self) -> None:
-        trust_file.restore(self.before)
-        self.context.refresh()
+        trust_file.change(trust_file.set_scope(self.object, scope))

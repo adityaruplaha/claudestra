@@ -16,6 +16,7 @@ from pathlib import Path
 from typer._completion_shared import get_completion_script
 
 from ..portable import atomic_write_text, xdg
+from .common import without_ours
 
 SHELLS = ("zsh", "bash", "fish")
 MARK = "# claudestra: shell completion"
@@ -54,6 +55,11 @@ def line(shell: str, target: Path) -> str:
     return f'{loaded} && [ -r "{target}" ] && source "{target}"  {MARK}'
 
 
+def ours(line: str) -> bool:
+    """Whether a line of a startup file is the one claudestra added."""
+    return line.endswith(MARK)
+
+
 def installed(shell: str | None, home: Path) -> str | None:
     """Where it is installed and current, or None if it is not."""
     if shell is None:
@@ -87,8 +93,8 @@ def plan_install(shell: str, home: Path) -> list[Step]:
         text = rc.read_text() if rc.is_file() else ""
         want = line(shell, target)
         if want not in text:
-            kept = [x for x in text.splitlines() if not x.endswith(MARK)]  # an older line of ours goes
-            steps.append(Step(rc, "\n".join([*kept, want]) + "\n", f"add to {rc}: {want}"))
+            lines = without_ours(text.splitlines(), ours, [want])  # an older line of ours goes
+            steps.append(Step(rc, "\n".join(lines) + "\n", f"add to {rc}: {want}"))
     return steps
 
 
@@ -101,8 +107,8 @@ def plan_uninstall(home: Path) -> list[Step]:
         if target.exists():
             steps.append(Step(target, None, f"remove {target}"))
         if rc is not None and rc.is_file() and MARK in (text := rc.read_text()):
-            kept = [x for x in text.splitlines() if not x.endswith(MARK)]
-            steps.append(Step(rc, "\n".join(kept) + "\n", f"take claudestra's line out of {rc}"))
+            lines = without_ours(text.splitlines(), ours)
+            steps.append(Step(rc, "\n".join(lines) + "\n", f"take claudestra's line out of {rc}"))
     return steps
 
 

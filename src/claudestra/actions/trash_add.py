@@ -17,13 +17,11 @@ class Trash(SessionAction):
     verb = "trash add"
     who = Relations(frozenset({Relation.USER, Relation.D_OTHER}))
     needs = FS_CHECKS
-    reversible = True
 
     def __init__(self, session, recent_minutes: float = 10.0):
         super().__init__(session)
         self.recent_minutes = recent_minutes
         self.stores: trash_ops.Plan | None = None
-        self.entry: Path | None = None
 
     def check(self) -> None:
         c, r = self.context, self.session.record
@@ -45,12 +43,7 @@ class Trash(SessionAction):
         )
 
     def apply(self, plan: Plan) -> Path:
-        self.entry = trash_ops.apply(self.context.fs, plan.facts)
-        return self.entry
+        return trash_ops.apply(self.context.fs, plan.facts)
 
     def logged(self, plan: Plan, result: Path) -> Logged:
         return Logged(self.session.id, result.name)
-
-    def undo(self) -> None:
-        trash_ops.restore(trash_ops.plan_restore(self.context.fs, self.entry.name))
-        self.context.refresh()

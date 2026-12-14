@@ -14,7 +14,7 @@ import yaml
 from claudestra import portable
 from claudestra.actions.session_compact import Compact
 from claudestra.actions.session_start import Start
-from claudestra.actions.staff_rotate import Pending, Rotate
+from claudestra.actions.staff_rotate import CancelRotation, Pending, Rotate
 from claudestra.caller import Caller
 from claudestra.cli import app
 from claudestra.context import Context
@@ -103,7 +103,7 @@ def test_logging_again_replaces_it_and_cancel_drops_it(home: Home):
     home.staff_file(A, "s", {HERE: "~/w"})
     home.acting(HUMAN)
     with pytest.raises(Refused, match="no rotation is pending"):
-        Rotate(staffer(A), cancel=True).perform()
+        CancelRotation(staffer(A)).perform()
     Rotate(staffer(A), prompt="first", reason="one", recent_minutes=0).perform()
     plans: list[Plan] = []
     Rotate(staffer(A), prompt="second", reason="two", recent_minutes=0).perform(lambda plan: plans.append(plan) or True)
@@ -111,12 +111,8 @@ def test_logging_again_replaces_it_and_cancel_drops_it(home: Home):
     assert pending(A).brief == "second"
     with pytest.raises(Refused, match="rotation is pending .* goes to the trash"):  # compacting it is wasted
         Compact(Session(A), instructions="claude").perform()
-    action = Rotate(staffer(A), cancel=True)
-    action.perform()
+    CancelRotation(staffer(A)).perform()
     assert pending(A) is None
-    action.undo()  # logging and dropping can both be undone
-    Context.current().refresh()
-    assert pending(A).brief == "second"
 
 
 def test_a_running_staffer_or_one_that_may_live_elsewhere_is_refused(home: Home):
@@ -265,7 +261,7 @@ def test_a_session_claudestra_stopped_after_its_last_write_is_not_held_back_as_r
     write_log(by, "session stop", Logged(A, "stopped   s", Outcome.STOPPED))
     Rotate(staffer(A), reason="r").perform()
     assert pending(A).reason == "r"
-    Rotate(staffer(A), cancel=True).perform()
+    CancelRotation(staffer(A)).perform()
     tr.write_text(tr.read_text())  # written again after the stop: it may be open somewhere
     os.utime(tr, (time.time() + 2, time.time() + 2))
     Context.current().refresh()

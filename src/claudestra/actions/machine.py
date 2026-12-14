@@ -20,7 +20,6 @@ class ChangeMachine(Action):
     verb = "machine"
     who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
-    reversible = True
     machine_known = False  # it is how a machine gets into trust.yaml, or out of it when its ID has changed
 
     def __init__(
@@ -33,7 +32,6 @@ class ChangeMachine(Action):
     ):
         super().__init__(host)
         self.add, self.home, self.machine_id, self.ssh = add, home, machine_id, ssh
-        self.before: str | None = None
 
     @property
     def host(self) -> str:
@@ -70,8 +68,4 @@ class ChangeMachine(Action):
 
     def apply(self, plan: Plan) -> None:
         edit = trust_file.add_machine(self.host, *plan.facts) if self.add else trust_file.remove_machine(self.host)
-        self.before = trust_file.change(edit)
-
-    def undo(self) -> None:
-        trust_file.restore(self.before)
-        self.context.refresh()
+        trust_file.change(edit)

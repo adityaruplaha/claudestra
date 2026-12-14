@@ -21,7 +21,8 @@ class AuditError:
     detail: str
 
     def fix(self):
-        """The action that fixes it, or None where fixing it needs the user's judgement."""
+        """The action that fixes it, or None where fixing it needs the user's judgement. It is one that can be put
+        back (`reversible`), since the fixes of one audit are made all or nothing."""
         return None
 
 

@@ -29,12 +29,10 @@ class AssignLocalFolder(SessionAction):
     verb = "staff local-folder assign"
     who = Relations(frozenset({Relation.USER, Relation.D_VISITOR}))
     needs = []
-    reversible = True
 
     def __init__(self, staffer, folder: Path):
         super().__init__(staffer)
         self.folder = given_folder(folder)
-        self.before: str | None = None
 
     @property
     def staffer(self):
@@ -68,11 +66,7 @@ class AssignLocalFolder(SessionAction):
 
     def apply(self, plan: Plan) -> None:
         st, c = self.staffer, self.context
-        self.before = staff_ops.set_folder(st.staff_file.file, c.machine.hostname, plan.facts, c.fs.home)
+        staff_ops.set_folder(st.staff_file.file, c.machine.hostname, plan.facts, c.fs.home)
 
     def logged(self, plan: Plan, result: None) -> Logged:
         return Logged(self.staffer.id, tilde(plan.facts, self.context.fs.home))
-
-    def undo(self) -> None:
-        staff_ops.restore(self.staffer.staff_file.file, self.before)
-        self.context.refresh()

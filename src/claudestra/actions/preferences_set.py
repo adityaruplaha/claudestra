@@ -15,12 +15,10 @@ class SetPreference(Action):
     verb = "preferences set"
     who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
-    reversible = True
 
     def __init__(self, key: str, value: str | int):
         super().__init__(key)
         self.value = value
-        self.before: str | None = None
 
     def check(self) -> None:
         prefs.check(self.object, self.value)
@@ -33,10 +31,7 @@ class SetPreference(Action):
         )
 
     def apply(self, plan: Plan) -> None:
-        self.before = prefs.save(self.context.trust.config, self.object, plan.facts)
+        prefs.save(self.context.trust.config, self.object, plan.facts)
 
     def logged(self, plan: Plan, result: None) -> Logged:
         return Logged("", f"{self.object} = {plan.facts}")
-
-    def undo(self) -> None:
-        prefs.restore(self.context.trust.config, self.before)

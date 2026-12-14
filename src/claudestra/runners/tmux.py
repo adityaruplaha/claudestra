@@ -36,7 +36,6 @@ from . import (
     Running,
     Started,
     StartPlan,
-    StartResult,
     Stopped,
     StopPlan,
     StopResult,
@@ -120,6 +119,14 @@ class Tmux:
 
         Matched here exactly: tmux would read a target as a pattern."""
         return next((w for w in self.windows() if w.session == session_id), None)
+
+    def alive(self, session_id: str) -> Window | None:
+        """The session's window where the process in it is alive, whether or not Claude Code has written its
+        session file yet; none where it has no window, or there is no tmux on this machine at all."""
+        if shutil.which("tmux") is None:
+            return None
+        w = self.window(session_id)
+        return w if w is not None and not w.dead else None
 
     def screen(self, wid: str, lines: int) -> list[str]:
         """The window's last `lines` lines of screen and scrollback, as plain text, trailing blank lines dropped."""
@@ -275,27 +282,30 @@ def plan_start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str | N
     return WouldStart(launch.name, launch.folder, tuple(argv))
 
 
-def start(fs: ClaudeFS, t: Tmux, launch: Launch, would: StartPlan) -> StartResult:
+def launch(t: Tmux, how: Launch, would: WouldStart) -> None:
     """Run the session as planned, in a window of its own, named by its session ID: resumed, or begun if it is
-    new. One that runs already is left as it is."""
-    if isinstance(would, Running):
-        return would
+    new. Whether it came up is `started`'s to say."""
     env = {v: os.environ[v] for v in DESKTOP_VARS if os.environ.get(v)}
     drop_claude_env()
-    if w := t.window(launch.session):  # the window an earlier run of it exited in
+    if w := t.window(how.session):  # the window an earlier run of it exited in
         wid = w.id
-        t.hold(wid, launch.session)
+        t.hold(wid, how.session)
     else:
-        wid = t.open_window(launch.session, launch.folder)
-    t.name_window(wid, launch.name)
+        wid = t.open_window(how.session, how.folder)
+    t.name_window(wid, how.name)
     # Asked of the server only now that it exists: one started earlier, by anyone, may hold them.
     # PATH goes on env's command line: the shell tmux runs the command in, and tmux itself, would
     # otherwise put back their own.
     path = f"PATH={launch_path(would.argv[0])}"
     command = shlex.join(["env", *(x for n in sorted(set(t.claude_vars())) for x in ("-u", n)), path, *would.argv])
-    t.respawn(wid, launch.folder, env, command)
+    t.respawn(wid, how.folder, env, command)
 
-    def outcome() -> StartResult | None:
+
+def started(fs: ClaudeFS, t: Tmux, launch: Launch) -> Started | Exited | Unconfirmed:
+    """How a session just launched came up, waiting for Claude Code to write its session file: it runs, it
+    exited at once, or neither is known once the wait is over."""
+
+    def outcome() -> Started | Exited | None:
         if pid := portable.running_pid(fs.sessions, fs.proc, launch.session):
             return Started(launch.name, pid)
         if (now := t.window(launch.session)) and now.dead:

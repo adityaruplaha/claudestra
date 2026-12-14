@@ -20,13 +20,11 @@ class OpenItemDelete(SessionAction):
     verb = "open-items delete"
     who = Relations(frozenset({Relation.USER, Relation.SELF}))
     needs: list[str] = []
-    reversible = True
 
     def __init__(self, ulid: str):
         owner, item = items_ops.find(Context.current().trust.config, ulid)
         super().__init__(Session(owner))
         self.ulid, self.title = item.id, item.title
-        self.before: str | None = None
 
     def check(self) -> None:
         c = self.context
@@ -42,10 +40,7 @@ class OpenItemDelete(SessionAction):
     def apply(self, plan: Plan) -> None:
         c = self.context
         items = [i for i in items_ops.read(c.trust.config, self.session.id) if i.id != plan.facts]
-        self.before = items_ops.write(c.trust.config, self.session.id, items)
+        items_ops.write(c.trust.config, self.session.id, items)
 
     def logged(self, plan: Plan, result: None) -> Logged:
         return Logged(self.session.id, f"{self.ulid} {self.title!r}")
-
-    def undo(self) -> None:
-        items_ops.restore(self.context.trust.config, self.session.id, self.before)

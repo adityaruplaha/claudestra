@@ -29,12 +29,10 @@ class ChangePermissions(Action):
     verb = "permissions"
     who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
-    reversible = True
 
     def __init__(self, mode: str, key: str | None = None, who: str | None = None):
         super().__init__(key)
         self.mode, self.key, self.slug = mode, key, who
-        self.before: str | None = None
 
     def check(self) -> None:
         if self.mode not in MODES:
@@ -113,8 +111,4 @@ class ChangePermissions(Action):
             edit = trust_file.reset_permissions()
         else:
             edit = trust_file.set_permissions({self.key: plan.facts})
-        self.before = trust_file.change(edit)
-
-    def undo(self) -> None:
-        trust_file.restore(self.before)
-        self.context.refresh()
+        trust_file.change(edit)

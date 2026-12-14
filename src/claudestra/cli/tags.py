@@ -12,7 +12,7 @@ from typing import Annotated
 
 import typer
 
-from ..actions.tags import Tags
+from ..actions.tags import Changed, Exactly, Tags
 from ..actions.tags_list import TagsList
 from ..context import Context
 from ..trust import tilde
@@ -101,13 +101,15 @@ def tags(
     if set_ is not None or not changes:
         if len(picked) > 1:
             raise typer.BadParameter("--set, and ticking at a terminal, change one folder or session at a time")
-        now = _now(picked[0], machine)
-        wanted = _tags(set_) if set_ is not None else frozenset(TICK.where(checked=now, none=True).get())
+        if set_ is not None:
+            wanted = _tags(set_)
+        else:
+            wanted = frozenset(TICK.where(checked=_now(picked[0], machine), none=True).get())
         done = Changes()
-        done.one(str(picked[0]), Tags(picked[0], add=wanted - now, remove=now - wanted, host=machine))
+        done.one(str(picked[0]), Tags(picked[0], Exactly(wanted), host=machine))
         return done
     return Changes().each(
-        [(str(t), lambda t=t: Tags(t, add=_tags(add), remove=_tags(remove), host=machine)) for t in picked],
+        [(str(t), lambda t=t: Tags(t, Changed(_tags(add), _tags(remove)), host=machine)) for t in picked],
         "Change the tags of {}?",
         "tagged",
     )
