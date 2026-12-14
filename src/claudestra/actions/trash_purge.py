@@ -10,6 +10,8 @@ from pathlib import Path
 
 from ..errors import Refused
 from ..ops import trash as trash_ops
+from ..ops.common import Logged
+from ..plan import Did, Plan
 from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
@@ -40,7 +42,7 @@ class Purge(Action):
         else:
             super().authorize()
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
         manifests = dict(trash_ops.entries(self.context.fs))
         out = []
         for e in self.doomed:
@@ -48,7 +50,10 @@ class Purge(Action):
             title = (mf.title or "-") if mf else "(no manifest)"
             reason = trash_ops.why(mf)
             out.append(f"delete {e.name}  {title}" + (f"  ({reason})" if reason else ""))
-        return out
+        return Plan.of(out, tuple(self.doomed))
 
-    def run(self) -> list[str]:
-        return trash_ops.purge(self.context.fs, self.subject, self.doomed)
+    def apply(self, plan: Plan) -> Did:
+        return Did.of(trash_ops.purge(self.context.fs, list(plan.facts)))
+
+    def logged(self, plan: Plan, result: Did) -> Logged:
+        return Logged("", ", ".join(e.name for e in plan.facts))

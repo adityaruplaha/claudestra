@@ -9,14 +9,12 @@ laptop are §6.3.
 
 from __future__ import annotations
 
-import json
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .. import portable
-from ..caller import Caller
 from ..claude_fs import KEYED_STORES, UUID, ClaudeFS
 from ..context import Context
 from ..errors import Refused
@@ -31,7 +29,6 @@ from . import trash as trash_ops
 from .common import (
     Journal,
     LogEntry,
-    log,
     refuse_if_running,
     refuse_link_conflicts,
     remove_tree,
@@ -102,20 +99,31 @@ def _rewrite_staged(staging: Path, rels, sid: str, mapped: Callable[[str], str |
     return changes
 
 
-def send(
+@dataclass(frozen=True)
+class Sending:
+    """A send as planned: what is shown of it, and what carrying it out goes by."""
+
+    plan: TransferPlan
+    session: SessionRecord
+    stores: tuple[tuple[str, Path], ...]  # (label, path) of each store that goes
+    pairs: tuple[tuple[str, str], ...]  # (folder here, folder there) its cwd fields are rewritten by
+    there: frozenset[str]  # the folders among them that exist on the other machine
+    names_folder: bool  # the folder there was given, so the staff file's follows it
+
+
+def plan_send(
     fs: ClaudeFS,
     host: str,
     machines: dict[str, MachineConf],
     trust: Trust,
-    caller: Caller,
     s: SessionRecord,
     t: Transport,
     dest_folder: str | None,
     src_folder: Path | None,
-    dry: bool,
-    confirm: Callable[[str], bool],
     copy_memory: bool = False,
-) -> TransferPlan:
+) -> Sending:
+    """What sending the session to the other machine takes, refusing what cannot be sent. It asks the other
+    machine what it holds, and changes nothing on either."""
     _check_reachable(t, machines)
     refuse_if_running(fs, s)
     if len(s.homes) != 1:
@@ -184,11 +192,16 @@ def send(
         there = t.helper({"action": "sha", "files": [memory_ops.rel(dslug, n) for n in here]}) if here else {}
         names = memory_ops.plan(here, {n: there.get(memory_ops.rel(dslug, n)) for n in here})
         plan.memory = {memory_ops.rel(s.homes[0], n): memory_ops.rel(dslug, n) for n in names}
-    if dry:
-        return plan
-    if not confirm(s.session_id):
-        raise Refused("the user did not confirm sending this session off this machine")
+    there = frozenset(d for d, exists in probe["dirs"].items() if exists)
+    return Sending(plan, s, tuple(st.items), tuple(pairs), there, bool(dest_folder))
 
+
+def send(fs: ClaudeFS, host: str, t: Transport, by: str, sending: Sending) -> TransferPlan:
+    """Carry out a send as planned: copy the session's files across, checked on arrival, then trash the copy
+    here. `by` is who sends it, for the other machine's log."""
+    plan, s = sending.plan, sending.session
+    _src, dest = plan.src_folder, plan.dest_folder
+    mapped = rewrite.mapper(list(sending.pairs), lambda c: c in sending.there)
     staging = Context.current().paths.staging / f"{portable.stamp()}-{s.session_id}"
     pushed = False
     try:
@@ -205,8 +218,7 @@ def send(
         refuse_if_running(fs, s)  # again, just before the copy here goes
         trash_ops.apply(
             fs,
-            caller,
-            trash_ops.Plan(s, st.items, 0),
+            trash_ops.Plan(s, list(sending.stores), 0),
             reason=f"sent to {t.hostname}",
             moved_to=t.hostname,
             moved_by=Transfer.SEND,
@@ -229,37 +241,42 @@ def send(
                 )
         else:
             after = "nothing reached the other machine"
-        log(caller, "send-failed", s.session_id, f"{e}; {after}")
         raise Refused(f"the send failed ({e}); {after}, and nothing here changed") from e
     finally:
         if staging.exists():
             remove_tree(staging)
-    if s.staff_file and dest_folder:
+    if s.staff_file and sending.names_folder:
         staff_ops.set_folder(s.staff_file.file, t.hostname, Path(dest), t.home)
     if plan.memory:
         _send_memory(fs, t, s.session_id, plan.memory)
-    moved = LogEntry(
-        action="send", session=s.session_id, source=f"{host}:{src}", to=f"{t.hostname}:{dest}", files=len(plan.files)
-    )
-    log(caller, "send", s.session_id, json.dumps(moved.written()))
-    t.helper({"action": "log", "entry": moved.model_copy(update={"caller": caller.describe()}).written()})
+    t.helper({"action": "log", "entry": moved(plan, host).model_copy(update={"caller": by}).written()})
     return plan
 
 
-def fetch(
+@dataclass(frozen=True)
+class Fetching:
+    """A fetch as planned: what is shown of it, and what carrying it out goes by."""
+
+    plan: TransferPlan
+    listing: tuple[str, ...]  # every file of the session on the other machine
+    stores: tuple[str, ...]  # its stores there, which go to that machine's trash
+    slug: str  # where it is filed there
+
+
+def plan_fetch(
     fs: ClaudeFS,
     host: str,
     machines: dict[str, MachineConf],
     trust: Trust,
-    caller: Caller,
     sid: str,
     t: Transport,
     src_folder: str | None,
     dest_folder: Path | None,
     staff_folders: dict[str, str],
-    dry: bool,
     copy_memory: bool = False,
-) -> TransferPlan:
+) -> Fetching:
+    """What fetching the session from the other machine takes, refusing what cannot be fetched. It asks the
+    other machine what it holds, and changes nothing on either."""
     if not UUID.match(sid):
         raise Refused(f"{sid!r} is not a full session ID")
     _check_reachable(t, machines)
@@ -317,9 +334,14 @@ def fetch(
         theirs = {r[len(prefix) :]: there_sha.get(r) for r in mem if r.startswith(prefix)}
         names = memory_ops.plan({n: h for n, h in theirs.items() if h}, memory_ops.local(fs, dslug))
         plan.memory = {memory_ops.rel(homes[0], n): memory_ops.rel(dslug, n) for n in names}
-    if dry:
-        return plan
+    return Fetching(plan, tuple(listing), tuple(probe["stores"]), homes[0])
 
+
+def fetch(fs: ClaudeFS, host: str, t: Transport, by: str, fetching: Fetching) -> TransferPlan:
+    """Carry out a fetch as planned: copy the session's files here, checked on arrival, then trash the copy
+    there; the plan, with the cwd fields it rewrote. `by` is who fetches it, for the other machine's log."""
+    plan, listing = fetching.plan, list(fetching.listing)
+    sid, src, dest = plan.session_id, plan.src_folder, Path(plan.dest_folder)
     staging = Context.current().paths.staging / f"{portable.stamp()}-{sid}"
     journal = Journal()
     try:
@@ -329,7 +351,7 @@ def fetch(
             raise Refused(f"{len(bad)} files did not arrive intact (first: {bad[0]})")
         for r, d in plan.files.items():
             portable.move_into(staging / "in" / r, staging / "out" / d)
-        plan.cwd_changes = _rewrite_staged(
+        rewritten = _rewrite_staged(
             staging / "out", plan.files.values(), sid, rewrite.mapper([(src, str(dest)), (str(t.home), str(fs.home))])
         )
         for d in plan.files.values():
@@ -338,8 +360,8 @@ def fetch(
             {
                 "action": "trash",
                 "sid": sid,
-                "stores": probe["stores"],
-                "slug": homes[0],
+                "stores": list(fetching.stores),
+                "slug": fetching.slug,
                 "reason": f"fetched by {host}",
                 "moved_to": host,
                 "moved_by": Transfer.FETCH,
@@ -347,7 +369,6 @@ def fetch(
         )
     except Exception as e:
         stuck = journal.undo()  # the copy here goes again, so the session stays where it was
-        log(caller, "fetch-failed", sid, f"{e}" + (f"; could not take back {stuck}" if stuck else ""))
         raise Refused(
             f"the fetch failed ({e}); nothing changed on either machine"
             + (f", except that these could not be taken back here: {'; '.join(stuck)}" if stuck else "")
@@ -355,14 +376,25 @@ def fetch(
     finally:
         if staging.exists():
             remove_tree(staging)
-    moved = LogEntry(
-        action="fetch", session=sid, source=f"{t.hostname}:{src}", to=f"{host}:{dest}", files=len(plan.files)
-    )
-    log(caller, "fetch", sid, json.dumps(moved.written()))
-    t.helper({"action": "log", "entry": moved.model_copy(update={"caller": caller.describe()}).written()})
+    done = replace(plan, cwd_changes=rewritten)
+    t.helper({"action": "log", "entry": moved(done, host).model_copy(update={"caller": by}).written()})
     if plan.memory:
         _fetch_memory(fs, t, sid, plan.memory)
-    return plan
+    return done
+
+
+def moved(plan: TransferPlan, host: str) -> LogEntry:
+    """What a transfer that was carried out says of itself in a log: the session, where it was and where it is,
+    as host:folder, and how many files went. `host` is this machine."""
+    here, there = f"{host}:", f"{plan.remote}:"
+    source, to = (here, there) if plan.direction == Transfer.SEND else (there, here)
+    return LogEntry(
+        action=plan.direction,
+        session=plan.session_id,
+        source=source + plan.src_folder,
+        to=to + plan.dest_folder,
+        files=len(plan.files),
+    )
 
 
 def _send_memory(fs: ClaudeFS, t: Transport, sid: str, files: dict[str, str]) -> None:

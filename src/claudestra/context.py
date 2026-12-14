@@ -22,12 +22,11 @@ from .caller import Caller, Origin, identify
 from .claude_fs import ClaudeFS
 from .clock import Clock
 from .config import load
-from .errors import Refused
+from .errors import NoMatch
 from .model import Machine, Model, build
 from .paths import CONFIG_ENV, Paths
 from .proctree import ClaudeProc
 from .runners.tmux import Tmux
-from .schema import CLAUDE_DEFAULTS, LaunchSettings
 from .transport import SSHTransport, Transport
 from .trust import MachineConf, Trust, tilde
 from .vocabulary import Scope
@@ -181,9 +180,9 @@ class Context:
             return Session(sf.session)  # a staffer whose session may be on another machine
         hits = self.resolve(ref)
         if not hits:
-            raise Refused(f"no session matches {ref!r}")
+            raise NoMatch(f"no session matches {ref!r}")
         if len(hits) > 1:
-            raise Refused(f"{ref!r} matches {len(hits)} sessions: " + ", ".join(f"{s.id} ({s.name})" for s in hits))
+            raise NoMatch(f"{ref!r} matches {len(hits)} sessions: " + ", ".join(f"{s.id} ({s.name})" for s in hits))
         return hits[0]
 
     def staffer(self, ref: str):
@@ -198,7 +197,7 @@ class Context:
         if sf is None:
             s = self.session(t)
             if (sf := self.trust.staff_file(s.id)) is None:
-                raise Refused(f"{ref!r} is not on the staff")
+                raise NoMatch(f"{ref!r} is not on the staff")
         return Staffer(sf.session)
 
     def staff(self) -> list:
@@ -218,61 +217,3 @@ class Context:
             return a.name
         r = self.model.sessions.get(session_id)
         return r.name if r else None
-
-    # --- the actions whose object is not one session ----------------------------------------
-
-    def restore(self, entry: str):
-        from .actions.trash_restore import Restore
-
-        return Restore(entry)
-
-    def purge(self, choice):
-        """`choice` is an ops.trash.Choice: the entries named, or the filters."""
-        from .actions.trash_purge import Purge
-
-        return Purge(choice)
-
-    def fetch(
-        self, session_id: str, host: str, src: str | None = None, dest: Path | None = None, copy_memory: bool = False
-    ):
-        from .actions.session_fetch import Fetch
-
-        return Fetch(session_id, host, src, dest, copy_memory)
-
-    def attach(self, session_id: str | None = None, name: str | None = None):
-        from .actions.session_attach import Attach
-
-        return Attach(session_id, name)
-
-    def install_login_unit(self):
-        from .actions.install_login_unit import InstallUnit
-
-        return InstallUnit()
-
-    def install_guard(self):
-        from .actions.install_guard import InstallGuard
-
-        return InstallGuard()
-
-    def spawn(
-        self,
-        folder,
-        prompt=None,
-        name=None,
-        staff: bool = False,
-        description=None,
-        settings: LaunchSettings = CLAUDE_DEFAULTS,
-    ):
-        from .actions.session_spawn import Spawn
-
-        return Spawn(folder, prompt, name, staff, description, settings)
-
-    def install_completion(self, shell=None):
-        from .actions.install_completion import InstallCompletion
-
-        return InstallCompletion(shell)
-
-    def enable_remote_control(self):
-        from .actions.install_remote_control import EnableRemoteControl
-
-        return EnableRemoteControl()

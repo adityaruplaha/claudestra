@@ -16,13 +16,15 @@ manager, by message, to spawn the specialist, so the work starts under the manag
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..errors import Refused
-from ..ops.common import log
+from ..ops.common import Logged
 from ..ops.rename import check_name
+from ..plan import Plan
 from ..portable import given_folder
-from ..runners import Launch, sentence
+from ..runners import Launch, StartResult, planned, sentence
 from ..runners import tmux as runner
 from ..schema import CLAUDE_DEFAULTS, LaunchSettings
 from ..session import Session
@@ -30,6 +32,15 @@ from ..vocabulary import Kind, Outcome, Relation
 from .base import SessionAction
 from .permissions import ToFolder, relation_to_folder
 from .staff_hire import Hire
+
+
+@dataclass(frozen=True)
+class Spawned:
+    """What a spawn did: how the new session's start ended, its ID, and whether its hire was taken back."""
+
+    start: StartResult
+    session: str
+    unhired: bool = False
 
 
 class Spawn(SessionAction):
@@ -98,26 +109,34 @@ class Spawn(SessionAction):
             settings=self.settings,
         )
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are what the start would run, and its hire's plan where it is hired."""
         c = self.context
-        out = [sentence(runner.start(c.fs, c.machine.hostname, c.tmux, self.launch, c.claude, dry=True))]
-        if self.hire:
-            out += self.hire.describe()
-        return out
+        would = runner.plan_start(c.fs, c.machine.hostname, c.tmux, self.launch, c.claude)
+        hire = self.hire.plan() if self.hire else None
+        return Plan((planned(would), *(hire.items if hire else ())), (would, hire))
 
-    def run(self) -> str:
+    def apply(self, plan: Plan) -> Spawned:
         c = self.context
+        would, hire = plan.facts
         if self.hire:  # first, so that the session is a staffer from its first turn
-            self.hire.run()
+            self.hire.apply(hire)
         try:
-            result = runner.start(c.fs, c.machine.hostname, c.tmux, self.launch, c.claude, dry=False)
+            result = runner.start(c.fs, c.tmux, self.launch, would)
         except Exception:
             if self.hire:
                 self.hire.undo()
             raise
-        line = sentence(result)
-        if self.hire and result.kind is Outcome.EXITED:  # it never ran, so it is no staffer
+        unhired = bool(self.hire) and result.kind is Outcome.EXITED  # it never ran, so it is no staffer
+        if unhired:
             self.hire.undo()
-            line += "; its hire is taken back"
-        log(self.subject, "spawn", self.session.id, line, result.kind)
-        return f"{line}\nsession {self.session.id}"
+        return Spawned(result, self.session.id, unhired)
+
+    def logged(self, plan: Plan, result: Spawned) -> Logged:
+        hired = f"; hired as {self.name!r}" if self.hire and not result.unhired else ""
+        return Logged(self.session.id, spawned_line(result) + hired, result.start.kind)
+
+
+def spawned_line(result: Spawned) -> str:
+    """How a spawned session's start ended, as the line a person reads."""
+    return sentence(result.start) + ("; its hire is taken back" if result.unhired else "")

@@ -7,6 +7,7 @@ from __future__ import annotations
 from ..claude_fs import UUID
 from ..errors import Refused, Unchanged
 from ..ops import trust_file
+from ..plan import Plan
 from ..session import Session
 from ..vocabulary import Kind, Relation, Scope
 from .base import Action
@@ -48,16 +49,24 @@ class StaffScope(Action):
         super().authorize()
         on_this_machine(self, self.object)
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the scope it has and the one it is left with."""
         sid = self.object
         was = self.context.trust.scopes.get(sid)
         who = f"{sid} ({self.context.name_of(sid) or '-'})"
         if self.scope is None:
-            return [f"trust.yaml: {who} loses its {was} scope"]
-        return [f"trust.yaml: {who} gets {self.scope} scope" + (f", was {was}" if was else "")]
+            return Plan.of([f"trust.yaml: {who} loses its {was} scope"], (was, None))
+        return Plan.of(
+            [f"trust.yaml: {who} gets {self.scope} scope" + (f", was {was}" if was else "")], (was, self.scope)
+        )
 
-    def run(self) -> None:
-        self.before = trust_file.change(trust_file.set_scope(self.object, self.scope))
+    @property
+    def about(self) -> str:
+        return self.object
+
+    def apply(self, plan: Plan) -> None:
+        _, scope = plan.facts
+        self.before = trust_file.change(trust_file.set_scope(self.object, scope))
 
     def undo(self) -> None:
         trust_file.restore(self.before)

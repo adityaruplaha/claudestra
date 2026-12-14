@@ -10,23 +10,39 @@ from pathlib import Path
 import pytest
 
 from claudestra.actions import permissions as perm
+from claudestra.actions.session_move import Move
+from claudestra.actions.session_rename import Rename
+from claudestra.actions.session_start import Start
+from claudestra.actions.session_stop import Ended, Stop
+from claudestra.actions.session_type import Type
+from claudestra.actions.staff_describe import Describe
+from claudestra.actions.staff_dismiss import Dismiss
+from claudestra.actions.staff_hire import Hire
+from claudestra.actions.staff_local_folder_assign import AssignLocalFolder
+from claudestra.actions.staff_local_folder_remove import RemoveLocalFolder
+from claudestra.actions.trash_add import Trash
+from claudestra.actions.trash_purge import Purge
+from claudestra.actions.trash_restore import Restore
 from claudestra.caller import Caller
+from claudestra.cli import app
 from claudestra.context import Context
 from claudestra.errors import Refused
 from claudestra.ops import trash as trash_ops
+from claudestra.plan import Plan
+from claudestra.runners import Cleared, Exited, Running, Stopped, sentence
 from claudestra.session import Session, Staffer
 from claudestra.vocabulary import Relation, Scope
 
-from conftest import HERE, HUMAN, A, B, C, D, Home, aged, argv
+from conftest import HERE, HUMAN, A, B, C, D, Home, aged, argv, run
 
 R = {v: getattr(r, "allowed", None) or getattr(r, "kinds", frozenset()) for v, r in perm.matrix().items()}  # by verb
 
 needs_tmux = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
 
 
-def no(plan: list[str]) -> bool:
-    """A go_ahead that only records the plan, as a dry run does."""
-    no.plan = plan
+def no(plan: Plan) -> bool:
+    """A go_ahead that only records the plan's lines, as a dry run does."""
+    no.plan = plan.lines
     return False
 
 
@@ -106,9 +122,9 @@ def test_rename_a_stopped_session_as_slash_rename_does(home: Home):
     home.staff_file(B, "taken", {HERE: "~/w"})
     home.acting(HUMAN)
     with pytest.raises(Refused, match="already named"):
-        Session(A).rename("taken").perform()
-    assert Session(A).rename("  [x] new  ").perform(no) is None and "'name-aaaa' -> '[x] new'" in no.plan[0]
-    Session(A).rename("  [x] new  ").perform()
+        Rename(Session(A), name="taken").perform()
+    assert Rename(Session(A), name="  [x] new  ").perform(no) is None and "'name-aaaa' -> '[x] new'" in no.plan[0]
+    Rename(Session(A), name="  [x] new  ").perform()
     recs = [json.loads(x) for x in tr.read_text().splitlines()]
     assert recs[-2:] == [
         {"type": "custom-title", "customTitle": "[x] new", "sessionId": A},
@@ -121,10 +137,10 @@ def test_rename_a_stopped_session_as_slash_rename_does(home: Home):
 def test_rename_changes_only_the_name_line_of_a_staff_file_claudestra_wrote(home: Home):
     home.transcript(A, home.folder("w"))
     home.acting(HUMAN, {})
-    Session(A).hire(name="old", description="Works on w, with: a colon.").perform()
+    Hire(Session(A), name="old", description="Works on w, with: a colon.").perform()
     f = home.config / "staff.d" / f"{A}.yaml"
     before = f.read_text().splitlines()
-    Session(A).rename('say "hi" [x]').perform()
+    Rename(Session(A), name='say "hi" [x]').perform()
     after = f.read_text().splitlines()
     assert [i for i, (x, y) in enumerate(zip(before, after, strict=True)) if x != y] == [1]
     assert Staffer(A).staff_file.name == 'say "hi" [x]'
@@ -138,7 +154,7 @@ def test_a_change_keeps_the_comments_of_a_staff_file_written_by_hand_and_what_it
         f'# Written by hand.\nname: "old"\nfolder:\n  {HERE}: ~/w\ndescription: >-\n  Folded over\n  two lines.\n'
     )
     home.acting(HUMAN)
-    Session(A).rename("new").perform()
+    Rename(Session(A), name="new").perform()
     assert f.read_text().startswith("# Written by hand.\n")
     sf = Staffer(A).staff_file
     assert (sf.name, sf.folders, sf.description) == ("new", {HERE: "~/w"}, "Folded over two lines.")
@@ -148,7 +164,7 @@ def test_rename_undo_puts_the_old_name_back(home: Home):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "before", {HERE: "~/w"})
     home.acting(HUMAN)
-    action = Session(A).rename("after")
+    action = Rename(Session(A), name="after")
     action.perform()
     assert Session(A).name == "after" and action.reversible
     action.undo()
@@ -166,7 +182,7 @@ def test_start_refuses_without_remote_control(home: Home, server):
     home.settings.write_text("{}")
     home.acting(HUMAN)
     with pytest.raises(Refused, match="remote-control"):
-        Session(A).start().perform()
+        Start(Session(A)).perform()
 
 
 def test_start_then_stop(home: Home, server, monkeypatch: pytest.MonkeyPatch):
@@ -179,17 +195,37 @@ def test_start_then_stop(home: Home, server, monkeypatch: pytest.MonkeyPatch):
     home.staff_file(A, "[x] one", {HERE: "~/w"})
     home.acting(HUMAN)
     one = Session(A)
-    assert one.start().perform(no) is None and no.plan[0].startswith("would start")
-    assert one.start().perform().startswith("started   [x] one")
+    assert Start(one).perform(no) is None and no.plan[0].startswith("would start")
+    assert sentence(Start(one).perform()).startswith("started   [x] one")
     assert argv(tmp)[:4] == ["--resume", A, "--remote-control", "[x] one"]
     assert not [line for line in (tmp / "env").read_text().splitlines() if line.startswith("CLAUDE")]
     path = next(line for line in (tmp / "env").read_text().splitlines() if line.startswith("PATH="))
     assert path.split("=", 1)[1].split(":")[0] == str(Path(claude).parent)  # claude's folder first
     w = home.tmux.window(A)
     assert w and not w.dead
-    assert one.start().perform() == "running   [x] one"
-    assert one.stop().perform() == "stopped   [x] one"
+    assert Start(one).perform() == Running("[x] one")
+    assert Stop(one).perform() == Ended((), Stopped("[x] one"))
     assert home.tmux.window(A) is None
+
+
+@needs_tmux
+def test_a_resumed_session_is_given_an_effort_only_when_one_is_asked_for(home: Home, server, as_him):
+    """A resumed session keeps its model and its effort; `--effort` on a start or a restart sets the effort from
+    then on, and no model is ever given to one."""
+    tmp, claude = server
+    home.transcript(A, home.folder("w"))
+    home.staff_file(A, "one", {HERE: "~/w"})
+    assert run(app, ["session", "start", "one", "-y"]).exit_code == 0
+    assert argv(tmp) == ["--resume", A, "--remote-control", "one"]
+    (tmp / "env").unlink()
+    r = run(app, ["session", "restart", "one", "--effort", "max", "--force", "-y"])
+    assert r.exit_code == 0, r.output
+    assert argv(tmp) == ["--resume", A, "--remote-control", "one", "--effort", "max"]
+    assert run(app, ["session", "stop", "one", "--force", "-y"]).exit_code == 0
+    (tmp / "env").unlink()
+    assert run(app, ["session", "start", "one", "--effort", "low", "-y"]).exit_code == 0
+    assert argv(tmp) == ["--resume", A, "--remote-control", "one", "--effort", "low"]
+    assert run(app, ["session", "start", "one", "--effort", "utmost", "-y"]).exit_code == 2
 
 
 @needs_tmux
@@ -201,10 +237,10 @@ def test_stop_clears_an_exited_window_and_a_dry_run_only_says_so(home: Home, ser
     quits.write_text("#!/bin/sh\nexit 0\n")
     quits.chmod(0o755)
     Context.current().claude = str(quits)
-    assert Session(A).start().perform().startswith("exited")
-    assert Session(A).stop().perform(no) is None and no.plan[0].startswith("would clear  one")
+    assert isinstance(Start(Session(A)).perform(), Exited)
+    assert Stop(Session(A)).perform(no) is None and no.plan[0].startswith("would clear  one")
     assert home.tmux.window(A) is not None
-    assert Session(A).stop().perform().startswith("cleared   one")
+    assert isinstance(Stop(Session(A)).perform().stop, Cleared)
     assert home.tmux.window(A) is None
 
 
@@ -216,20 +252,20 @@ def test_start_any_session_whose_folder_is_known_but_off_the_staff_only_he_does(
     home.acting(HUMAN)
     with pytest.raises(Refused, match="reinstall"):
         Context.current().claude = "/nowhere/claude"
-        Session(A).start().perform()
+        Start(Session(A)).perform()
     with pytest.raises(Refused, match="reinstall"):  # off the staff, but the user's to start: past every check
         Context.current().claude = "/nowhere/claude"
-        Session(B).start().perform()
+        Start(Session(B)).perform()
     assert Session(B).launch.name == f"name-{B[:4]}" and Staffer(A).launch.name == "one"
     home.acting(Caller("device", C, "d", 1))
     with pytest.raises(Refused, match="device over a session not on the staff"):
         Context.current().claude = "/nowhere/claude"
-        Session(B).start().perform()
+        Start(Session(B)).perform()
     home.transcript(D, home.folder("v"), [], slug_name="-somewhere-unknown")  # no folder known to file there
     home.acting(HUMAN)
     with pytest.raises(Refused, match="folder .* is filed under is not known"):
         Context.current().claude = "/nowhere/claude"
-        Session(D).start().perform()
+        Start(Session(D)).perform()
 
 
 # --- type, and rename by typing ----------------------------------------------------------------------
@@ -263,31 +299,31 @@ done
     t = home.tmux
     c = home.acting(HUMAN, {C: "folder"})
     Context.current().claude = str(fake)
-    assert Session(A).start().perform().startswith("started")
+    assert sentence(Start(Session(A)).perform()).startswith("started")
     c.refresh()
     w = t.window(A)
     mgr = home.manager(C, "mgr", home.home)
     c = home.acting(mgr)  # its manager types into it, and renames it
-    assert Session(A).type("hello").perform(no) is None and f"window {w.id}" in no.plan[0]
+    assert Type(Session(A), text="hello").perform(no) is None and f"window {w.id}" in no.plan[0]
     with pytest.raises(Refused, match="one line"):
-        Session(A).type("two\nlines").perform()
+        Type(Session(A), text="two\nlines").perform()
     c = home.acting(home.manager(B, "f", home.folder("other")))  # a folder scope that does not manage it
     with pytest.raises(Refused, match="relation to it is none"):
-        Session(A).type("hello").perform()
+        Type(Session(A), text="hello").perform()
     c = home.acting(HUMAN)
     home.keys(w.id, "-l", "half typed")
     time.sleep(0.3)
     with pytest.raises(Refused, match="unsent text"):
-        Session(A).rename("[x] two").perform()
+        Rename(Session(A), name="[x] two").perform()
     home.keys(w.id, "Enter")
     time.sleep(0.3)
     c = home.acting(mgr)
-    Session(A).rename("[x] two").perform()
+    Rename(Session(A), name="[x] two").perform()
     assert json.loads(title.read_text()) == {"customTitle": "[x] two"}
     assert Staffer(A).staff_file.name == "[x] two"
     assert t.window(A) is not None  # named by its session ID, so the rename does not lose it
     c = home.acting(HUMAN)
-    assert Session(A).stop().perform().splitlines()[-1].startswith("stopped")
+    assert Stop(Session(A)).perform().lines[-1].startswith("stopped")
 
 
 # --- move, trash, restore and purge -----------------------------------------------------------------
@@ -302,21 +338,21 @@ def test_move_trash_and_restore_permissions(home: Home):
     aged(home.transcript(A, lab))
     aged(home.transcript(B, home.folder("plain")))  # a session that is no staffer
     home.staff_file(A, "a", {HERE: "~/lab"})
-    c = home.acting(Caller("unscoped", C, "x", 1))
+    home.acting(Caller("unscoped", C, "x", 1))
     with pytest.raises(Refused, match="relation to it is none"):
-        Session(A).move(home.folder("elsewhere")).perform()
-    c = home.acting(Caller("device", C, "d", 1))
+        Move(Session(A), dest=home.folder("elsewhere")).perform()
+    home.acting(Caller("device", C, "d", 1))
     with pytest.raises(Refused, match="on the staff; dismiss it first"):
-        Session(A).trash(0).perform()  # a staffer is dismissed before its session is trashed
-    entry = Session(B).trash(0).perform()  # a session that is no staffer: a device scope may
+        Trash(Session(A), recent_minutes=0).perform()  # a staffer is dismissed before its session is trashed
+    entry = Trash(Session(B), recent_minutes=0).perform()  # a session that is no staffer: a device scope may
     assert entry is not None and not Session(B).here
-    c = home.acting(home.manager(C, "f", lab))
+    home.acting(home.manager(C, "f", lab))
     with pytest.raises(Refused, match="restore is for"):
-        c.restore(B).perform()
+        Restore(B).perform()
     with pytest.raises(Refused, match="purge is for"):
-        c.purge(trash_ops.Choice(older_than_days=1)).perform()
-    c = home.acting(Caller("device", C, "d", 1))
-    assert c.restore(B[:8]).perform() and Session(B).here
+        Purge(trash_ops.Choice(older_than_days=1)).perform()
+    home.acting(Caller("device", C, "d", 1))
+    assert Restore(B[:8]).perform().lines and Session(B).here
 
 
 def test_undo_puts_a_move_and_a_trash_back(home: Home):
@@ -325,12 +361,12 @@ def test_undo_puts_a_move_and_a_trash_back(home: Home):
     w, x = home.folder("w"), home.folder("x")
     aged(home.transcript(A, w))
     home.acting(HUMAN)
-    move = Session(A).move(x)
+    move = Move(Session(A), dest=x)
     move.perform()
     assert Session(A).folder == x and move.reversible
     move.undo()
     assert Session(A).folder == w
-    trash = Session(A).trash(0)
+    trash = Trash(Session(A), recent_minutes=0)
     trash.perform()
     assert not Session(A).here
     trash.undo()
@@ -352,19 +388,19 @@ def test_a_transaction_is_all_or_nothing(home: Home, monkeypatch: pytest.MonkeyP
     home.staff_file(B, "b", {HERE: "~/w"})
     home.acting(HUMAN)
     with pytest.raises(Refused, match="may only be a transaction's last step"):
-        Transaction([Type(Session(A), "hi"), Session(B).rename("x")])
-    first, second = Session(A).rename("a2"), Session(B).rename("b2")
-    original = second.run
+        Transaction([Type(Session(A), "hi"), Rename(Session(B), name="x")])
+    first, second = Rename(Session(A), name="a2"), Rename(Session(B), name="b2")
+    original = second.apply
 
-    def fail() -> None:
+    def fail(plan: Plan) -> None:
         raise Refused("the disk is full")
 
-    monkeypatch.setattr(second, "run", fail)
+    monkeypatch.setattr(second, "apply", fail)
     with pytest.raises(Refused, match="disk is full"):
         Transaction([first, second]).perform()
     assert Staffer(A).staff_file.name == "a" and Session(A).name == "name-aaaa"  # the first was undone
-    monkeypatch.setattr(second, "run", original)
-    Transaction([Session(A).rename("a2"), Session(B).rename("b2")]).perform()
+    monkeypatch.setattr(second, "apply", original)
+    Transaction([Rename(Session(A), name="a2"), Rename(Session(B), name="b2")]).perform()
     assert (Session(A).name, Session(B).name) == ("a2", "b2")
 
 
@@ -439,12 +475,12 @@ def test_audit_fix_brings_drop_in_names_into_step(home: Home):
     assert action.perform(no) is None
     assert "staff file" in no.plan[0] and "'a' -> 'a renamed'" in no.plan[0]
     assert any(f"skip {B}" in line for line in no.plan) and any("already named 'b'" in line for line in no.plan)
-    assert len(FixAudit().perform()) == 1
+    assert len(FixAudit().perform().lines) == 1
     assert Staffer(A).staff_file.name == "a renamed" and Staffer(B).staff_file.name == "b"
     home.acting(HUMAN)
-    assert len(FixAudit().perform()) == 1  # b now; c still clashes with b's old name until b moves
+    assert len(FixAudit().perform().lines) == 1  # b now; c still clashes with b's old name until b moves
     assert Staffer(B).staff_file.name == "b renamed"
-    assert len(FixAudit().perform()) == 1 and Staffer(C).staff_file.name == "b"
+    assert len(FixAudit().perform().lines) == 1 and Staffer(C).staff_file.name == "b"
     assert Audit(["names"]).perform()["names"] == []
     del lab
 
@@ -522,7 +558,7 @@ def test_a_failed_undo_does_not_hide_the_failure_or_stop_the_other_undos(home: H
     home.staff_file(B, "b", {HERE: "~/w"})
     home.staff_file(C, "c", {HERE: "~/w"})
     home.acting(HUMAN)
-    first, second, third = Session(A).rename("a2"), Session(B).rename("b2"), Session(C).rename("c2")
+    first, second, third = Rename(Session(A), name="a2"), Rename(Session(B), name="b2"), Rename(Session(C), name="c2")
 
     def boom(*a) -> None:
         raise Refused("the disk is full")
@@ -530,7 +566,7 @@ def test_a_failed_undo_does_not_hide_the_failure_or_stop_the_other_undos(home: H
     def stuck(*a) -> None:
         raise Refused("cannot put it back")
 
-    monkeypatch.setattr(third, "run", boom)
+    monkeypatch.setattr(third, "apply", boom)
     monkeypatch.setattr(second, "undo", stuck)
     with pytest.raises(
         Refused, match="the disk is full; and these could not be undone: session rename: cannot put it back"
@@ -550,23 +586,23 @@ def test_hire_writes_the_staff_file_and_dismiss_moves_it_aside_with_its_scope_wa
     home.transcript(A, w)
     c = home.acting(HUMAN, {})
     with pytest.raises(Refused, match="description says what it works on"):
-        Session(A).hire().perform()
-    Session(A).hire(description="Works on w.").perform()
+        Hire(Session(A)).perform()
+    Hire(Session(A), description="Works on w.").perform()
     f = home.config / "staff.d" / f"{A}.yaml"
     assert f.read_text().startswith(STAFF.header) and Staffer(A).staff_name == f"name-{A[:4]}"
     assert Staffer(A).launch.folder == w and Staffer(A).staff_file.description == "Works on w."
     with pytest.raises(Refused, match="on the staff already"):
-        Session(A).hire(description="again").perform()
+        Hire(Session(A), description="again").perform()
     with pytest.raises(Refused, match="dismiss it first"):
-        Session(A).trash(0).perform()
+        Trash(Session(A), recent_minutes=0).perform()
     # A scope, then a dismissal: the scope waits in trust.yaml, and comes back with a rehire.
     home.trust((home.config / "trust.yaml").read_text() + f"sessions:\n  {A}:\n    scope: folder\n")
     c.refresh()
     assert Staffer(A).scope == "folder"
-    Staffer(A).dismiss().perform()
+    Dismiss(Staffer(A)).perform()
     assert not f.exists() and (home.config / "staff-dismissed.d" / f"{A}.yaml").exists()
     assert not c.trust.errors and c.trust.scope(A) is None and c.trust.scopes[A] == "folder"
-    Session(A).hire(name="rehired").perform()  # description and folders from the dismissed file
+    Hire(Session(A), name="rehired").perform()  # description and folders from the dismissed file
     assert Staffer(A).staff_name == "rehired" and Staffer(A).scope == "folder"
     assert Staffer(A).staff_file.description == "Works on w."
     assert not (home.config / "staff-dismissed.d" / f"{A}.yaml").exists()
@@ -583,25 +619,25 @@ def test_who_may_hire_and_dismiss(home: Home):
     c = home.acting(HUMAN, {A: "folder"})
     with pytest.raises(Refused, match="may not run staff hire on itself"):
         c = home.acting(Caller("unscoped", C, "c", 1))
-        Session(C).hire(description="me").perform()
+        Hire(Session(C), description="me").perform()
     c = home.acting(Caller("folder", A, "mgr", 1, folder=top))
-    Session(B).hire(description="under mgr").perform()  # a manager hires into its own folder
+    Hire(Session(B), description="under mgr").perform()  # a manager hires into its own folder
     with pytest.raises(Refused, match="relation to it is none"):
-        Session(C).hire(description="not its folder").perform()
+        Hire(Session(C), description="not its folder").perform()
     c = home.acting(Caller("device", "eeeeeeee-5555-4555-8555-555555555555", "dev", 1))
     with pytest.raises(Refused, match="device over a managed specialist"):
-        Staffer(B).dismiss().perform()  # under a manager: the manager's to dismiss
-    Session(C).hire(description="loose").perform()  # no manager holds ~/loose: the device scope's
-    Staffer(C).dismiss().perform()
+        Dismiss(Staffer(B)).perform()  # under a manager: the manager's to dismiss
+    Hire(Session(C), description="loose").perform()  # no manager holds ~/loose: the device scope's
+    Dismiss(Staffer(C)).perform()
     with pytest.raises(Refused, match="device over a manager"):
-        Staffer(A).dismiss().perform()
+        Dismiss(Staffer(A)).perform()
     c = home.acting(Caller("folder", A, "mgr", 1, folder=top))
-    Staffer(B).dismiss().perform()
+    Dismiss(Staffer(B)).perform()
     c = home.acting(HUMAN)
     home.trust((home.config / "trust.yaml").read_text().replace("sessions:", f"    autostart:\n      - {A}\nsessions:"))
     c.refresh()
     with pytest.raises(Refused, match="autostart first"):
-        Staffer(A).dismiss().perform()
+        Dismiss(Staffer(A)).perform()
 
 
 def test_trust_grant_needs_a_staffer(home: Home):
@@ -632,7 +668,7 @@ def test_attach_never_takes_the_lock(home: Home, monkeypatch: pytest.MonkeyPatch
     home.acting(HUMAN)
     monkeypatch.setattr(base, "locked", lambda: pytest.fail("Attach took the lock"))
     ran = []
-    monkeypatch.setattr(Attach, "run", lambda self: ran.append(1))
+    monkeypatch.setattr(Attach, "apply", lambda self, plan: ran.append(1))
     Attach().perform()
     assert ran == [1]
 
@@ -643,19 +679,19 @@ def test_a_staffer_keeps_its_own_description_current(home: Home):
     home.staff_file(A, "mgr", {HERE: "~/w"})
     home.staff_file(B, "spec", {HERE: "~/w/sub"})
     home.acting(Caller("folder", A, "mgr", 1, folder=home.folder("w")), {A: "folder"})
-    Staffer(A).set_description("Runs the w project.").perform()  # its own
+    Describe(Staffer(A), description="Runs the w project.").perform()  # its own
     assert Staffer(A).staff_file.description == "Runs the w project."
-    Staffer(B).set_description("Something else.").perform()  # its manager states its specialist's work
+    Describe(Staffer(B), description="Something else.").perform()  # its manager states its specialist's work
     assert Staffer(B).staff_file.description == "Something else."
     home.acting(Caller("device", C, "dev", 1))
     with pytest.raises(Refused, match="device over a manager"):
-        Staffer(A).set_description("Not the device scope's to say.").perform()
+        Describe(Staffer(A), description="Not the device scope's to say.").perform()
     home.acting(Caller("unscoped", B, "spec", 1))
-    action = Staffer(B).set_description("  Works on sub.  ")
+    action = Describe(Staffer(B), description="  Works on sub.  ")
     action.perform()
     assert Staffer(B).staff_file.description == "Works on sub."
     with pytest.raises(Refused, match="already has that description"):
-        Staffer(B).set_description("Works on sub.").perform()
+        Describe(Staffer(B), description="Works on sub.").perform()
     action.undo()
     assert Staffer(B).staff_file.description == "Something else."
 
@@ -679,9 +715,9 @@ def test_move_copies_the_projects_memory_only_when_asked_and_never_overwrites(ho
     (mem_x / "MEMORY.md").write_text("other index\n")
     home.acting(HUMAN)
     with pytest.raises(Refused, match="differs at the destination in MEMORY.md"):
-        Session(A).move(x, copy_memory=True).perform()
+        Move(Session(A), dest=x, copy_memory=True).perform()
     (mem_x / "MEMORY.md").write_text("index\n")  # the same file there is no conflict
-    Session(A).move(x, copy_memory=True).perform()
+    Move(Session(A), dest=x, copy_memory=True).perform()
     assert (mem_x / "a.md").read_text() == "a\n" and (mem_w / "a.md").exists()  # copied, not moved
 
 
@@ -722,31 +758,31 @@ def test_a_local_folder_is_assigned_and_removed_only_for_a_staffer_that_lives_el
     c = home.acting(HUMAN, {C: "device"})
     v = home.folder("v")
     with pytest.raises(Refused, match="lives on"):
-        Staffer(A).assign_local_folder(v).perform()
+        AssignLocalFolder(Staffer(A), folder=v).perform()
     with pytest.raises(Refused, match="has no folder on"):
-        Staffer(B).remove_local_folder().perform()
+        RemoveLocalFolder(Staffer(B)).perform()
     with pytest.raises(Refused, match="not a folder"):
-        Staffer(B).assign_local_folder(home.home / "nowhere").perform()
-    Staffer(B).assign_local_folder(v).perform()
+        AssignLocalFolder(Staffer(B), folder=home.home / "nowhere").perform()
+    AssignLocalFolder(Staffer(B), folder=v).perform()
     assert Staffer(B).staff_file.folder == v and Staffer(B).staff_file.folders["FAR"] == "~/x"
     with pytest.raises(Refused, match="already has"):
-        Staffer(B).assign_local_folder(v).perform()
+        AssignLocalFolder(Staffer(B), folder=v).perform()
     c = home.acting(Caller("folder", A, "f", 1, home.folder("w")))
     with pytest.raises(Refused, match="may not run staff local-folder remove"):
-        Staffer(B).remove_local_folder().perform()
+        RemoveLocalFolder(Staffer(B)).perform()
     c = home.acting(Caller("device", C, "d", 1))
-    Staffer(B).remove_local_folder().perform()
+    RemoveLocalFolder(Staffer(B)).perform()
     assert Staffer(B).staff_file.folder is None and Staffer(B).staff_file.folders == {"FAR": "~/x"}
     home.staff_file(D, "only-here", {HERE: "~/v"})  # not yet filed, so it lives where its staff file says
     c.refresh()
     with pytest.raises(Refused, match="lives on"):
-        Staffer(D).remove_local_folder().perform()
+        RemoveLocalFolder(Staffer(D)).perform()
 
 
 def test_an_assigned_local_folder_is_undone(home: Home):
     home.staff_file(B, "far", {"FAR": "~/x"})
     home.acting(HUMAN)
-    action = Staffer(B).assign_local_folder(home.folder("v"))
+    action = AssignLocalFolder(Staffer(B), folder=home.folder("v"))
     action.perform()
     action.undo()
     assert Staffer(B).staff_file.folders == {"FAR": "~/x"}
@@ -792,10 +828,10 @@ def test_a_device_scope_has_only_the_visitor_relation_over_a_staffer_living_else
     assert perm.relation(dev, Session(A)) == Relation.D_VISITOR
     assert perm.relation(dev, Session(B)) == Relation.D_UNMANAGED
     with pytest.raises(Refused, match="relation to it is device over a visitor"):
-        Session(A).rename("other").authorize()  # its check would refuse first: no transcript here
+        Rename(Session(A), name="other").authorize()  # its check would refuse first: no transcript here
     with pytest.raises(Refused, match="relation to it is device over a visitor"):
-        Session(A).type("hello").authorize()
-    Staffer(A).assign_local_folder(home.folder("v")).perform()
+        Type(Session(A), text="hello").authorize()
+    AssignLocalFolder(Staffer(A), folder=home.folder("v")).perform()
     assert Staffer(A).staff_file.folder == home.home / "v"
 
 
@@ -819,4 +855,4 @@ def test_a_running_session_filed_under_two_slugs_is_not_renamed_by_typing(home: 
     home.acting(HUMAN)
     assert Session(A).runs
     with pytest.raises(Refused, match="filed under 2 slugs"):
-        Session(A).rename("another").perform()
+        Rename(Session(A), name="another").perform()

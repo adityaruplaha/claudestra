@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from ..errors import Refused, Unchanged
 from ..ops import staff as staff_ops
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan
 from ..trust import tilde
 from .base import SessionAction
 from .staff_local_folder_assign import AssignLocalFolder
@@ -35,15 +36,19 @@ class RemoveLocalFolder(SessionAction):
         if st.staff_file.folder is None:
             raise Unchanged(f"{st.staff_name!r} has no folder on {host}")
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the folder it has on this machine, which goes."""
         sf, c = self.staffer.staff_file, self.context
-        return [f"staff file {sf.file.name}: folder on {c.machine.hostname} {tilde(sf.folder, c.fs.home)} removed"]
+        return Plan.of(
+            [f"staff file {sf.file.name}: folder on {c.machine.hostname} {tilde(sf.folder, c.fs.home)} removed"],
+            sf.folder,
+        )
 
-    def run(self) -> None:
-        st, host = self.staffer, self.context.machine.hostname
-        gone = st.staff_file.folder
-        self.before = staff_ops.remove_folder(st.staff_file.file, host)
-        log(self.subject, "local-folder remove", st.id, tilde(gone, self.context.fs.home))
+    def apply(self, plan: Plan) -> None:
+        self.before = staff_ops.remove_folder(self.staffer.staff_file.file, self.context.machine.hostname)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        return Logged(self.staffer.id, tilde(plan.facts, self.context.fs.home))
 
     def undo(self) -> None:
         staff_ops.restore(self.staffer.staff_file.file, self.before)

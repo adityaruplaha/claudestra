@@ -11,7 +11,8 @@ from .. import portable
 from ..claude_fs import UUID
 from ..errors import Refused
 from ..ops import staff as staff_ops
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan
 from ..schema import Rotation
 from ..vocabulary import Relation
 from .base import SessionAction
@@ -55,14 +56,20 @@ class StaffHistoryAdd(SessionAction):
         if not self.reason:
             raise Refused("say why it was rotated, with --reason")
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the entry its history gains."""
         sf = self.staffer.staff_file
-        return [f"staff file {sf.file.name}: history adds {self.old}, rotated {self.at}: {self.reason}"]
+        return Plan.of(
+            [f"staff file {sf.file.name}: history adds {self.old}, rotated {self.at}: {self.reason}"],
+            Rotation(session=self.old, rotated=self.at, reason=self.reason),
+        )
 
-    def run(self) -> None:
-        sf = self.staffer.staff_file
-        self.before = staff_ops.add_history(sf.file, Rotation(session=self.old, rotated=self.at, reason=self.reason))
-        log(self.subject, "staff history add", sf.session, f"{self.old} at {self.at}: {self.reason}")
+    def apply(self, plan: Plan) -> None:
+        self.before = staff_ops.add_history(self.staffer.staff_file.file, plan.facts)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        was = plan.facts
+        return Logged(self.staffer.id, f"{was.session} at {was.rotated}: {was.reason}")
 
     def undo(self) -> None:
         staff_ops.restore(self.staffer.staff_file.file, self.before)

@@ -14,12 +14,13 @@ from .. import checks
 from ..actions.audit import Audit
 from ..actions.doctor import Doctor
 from ..actions.fix_audit import FixAudit
+from ..actions.install_remote_control import EnableRemoteControl
 from ..actions.whoami import Whoami
+from ..context import Context
 from ..ops import remote_control
 from ..ops.audit import REPORTS
-from ..proctree import describe as describe_chain
 from ..vocabulary import Kind
-from .base import Ctx, app, refusing
+from .base import app
 from .output import Changes, Shown
 from .session import ANY, lifecycle
 from .ui import OPTIONS, ClaudePath, go_ahead, interactive, lines, out
@@ -33,8 +34,7 @@ def whoami(
     ] = False,
 ) -> Shown:
     """The caller, as the process chain shows it, whether it runs under Claude, and what it may do."""
-    c: Ctx = ctx.obj
-    me = refusing(Whoami().perform)
+    me = Whoami().perform()
     sub = me.subject
     record = {
         "kind": sub.kind,
@@ -50,9 +50,7 @@ def whoami(
     }
     text: list = []
     if chain:
-        text += [
-            Text(line, style="bold" if "session" in line else "dim") for line in describe_chain(c.fs, c.origin.procs)
-        ]
+        text += [Text(line, style="bold" if "session" in line else "dim") for line in me.described]
     text.append(Text(sub.describe(), style="bold"))
     if me.chain:  # restricted mode is announced before every command; here, every Claude process found
         text.append(Text("Claude processes in the chain, nearest first:", style="bold"))
@@ -96,7 +94,7 @@ def audit(
 ) -> Shown | Changes:
     """What needs attention: forks, subagent copies, links, redirects, orphans, stale state. Read-only but for --fix,
     whose result is the fix's."""
-    result = refusing(Audit(reports).perform)
+    result = Audit(reports).perform()
     found = sum(len(fs) for fs in result.values())
     text: list = []
     for name, findings in result.items():
@@ -115,7 +113,7 @@ def audit(
         for line in text:
             out.print(line)
     changes = Changes()
-    changes.one("audit", FixAudit(reports), said=lambda fixed: f"fixed {len(fixed or [])}")
+    changes.one("audit", FixAudit(reports), said=lambda fixed: f"fixed {len(fixed.lines)}")
     return changes
 
 
@@ -135,7 +133,7 @@ def doctor(
     ] = False,
 ) -> Shown:
     """Check on this machine every fact about Claude Code's files that claudestra relies on (docs/architecture.md §3)."""
-    results = refusing(Doctor(names, deep).perform)
+    results = Doctor(names, deep).perform()
     style = {checks.PASS: "green", checks.WARN: "yellow", checks.FAIL: "bold red", checks.NA: "dim"}
     t = Table(box=None, show_header=False, pad_edge=False)
     t.add_column(no_wrap=True)
@@ -152,9 +150,8 @@ def doctor(
         out.print(t)  # the checks first, then the offer
         text = []
         if questionary.confirm("Turn Remote Control on for every session (claudestra install remote-control)?").ask():
-            c: Ctx = ctx.obj
-            lines(refusing(lambda: c.enable_remote_control().perform(go_ahead(True, False))) or [], "green")
-            results = [r for r in results if r.name != "remote-control"] + refusing(Doctor(["remote-control"]).perform)
+            lines(EnableRemoteControl().perform(go_ahead(True, False)).lines, "green")
+            results = [r for r in results if r.name != "remote-control"] + Doctor(["remote-control"]).perform()
     return Shown(
         [{"name": r.name, "status": r.status, "detail": r.detail} for r in results],
         text,
@@ -162,7 +159,7 @@ def doctor(
     )
 
 
-def _may_offer_remote_control(c: Ctx) -> bool:
+def _may_offer_remote_control(c: Context) -> bool:
     """Whether to offer to turn Remote Control on: at the user's terminal, where the user's settings can."""
     return interactive() and c.subject.kind == Kind.HUMAN and remote_control.effective(c.fs)[0] is not True
 
@@ -179,9 +176,9 @@ def log(
     """What claudestra has done on this machine: who did what to which session, and when."""
     from ..actions.log import Log
 
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     sid = ANY.get(session).id if session else None
-    entries = refusing(Log(sid, last).perform)
+    entries = Log(sid, last).perform()
     t = Table(box=None, header_style="bold", pad_edge=False)
     for col in ("at", "action", "session", "by", "detail"):
         t.add_column(col, no_wrap=col in ("at", "action", "session"), style="dim" if col == "at" else None)

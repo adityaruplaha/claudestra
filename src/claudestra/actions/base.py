@@ -4,24 +4,27 @@ The subject is who is calling, as the context identifies it from the process cha
 takes one as an argument. The verb is the action's class. The object is what it acts on: a session,
 a trash entry, a machine, or nothing.
 
-Every action answers four questions, in order: `check()` (is it well formed and possible now?),
-`authorize()` (may this subject do it?), `describe()` (what will happen?) and `run()` (do it).
+An action that changes something answers four questions, in order: `check()` (is it well formed and possible
+now?), `authorize()` (may this subject do it?), `plan()` (what will happen?) and `apply(plan)` (do exactly that).
+One that only reads answers the first two and `run()`.
 """
 
 from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, ClassVar
 
 from .. import checks
 from ..caller import Caller
 from ..context import Context
 from ..errors import Refused
-from ..ops.common import locked
+from ..ops.common import Logged, locked, write_log
 from ..paths import CONFIG_ENV
+from ..plan import Did, Plan
 from ..trust import machine_problem
-from ..vocabulary import Kind
+from ..vocabulary import Kind, Outcome
 from .permissions import Anyone, Rule
 
 # What a run is refused with when its plan is not the one that was shown.
@@ -30,20 +33,20 @@ PLAN_CHANGED = "something changed while you were deciding; run it again to see t
 FS_CHECKS = ["pid-files", "proc-start", "slug-rule", "transcript-ids"]
 
 
-def preamble(c: Context, needs: list[str], machine_known: bool = True) -> Caller:
-    """What comes before every action that changes something; returns the subject, or refuses. An action that
-    describes this machine in trust.yaml does not need it described already (`machine_known`)."""
+def preamble(c: Context, needs: list[str], machine_known: bool = True) -> None:
+    """What comes before every action that changes something: refuses a machine trust.yaml does not describe, a
+    config with errors, another home or config given by anyone but the user, and a failing doctor check among
+    those the action `needs`. An action that describes this machine in trust.yaml does not need it described
+    already (`machine_known`)."""
     if machine_known and (why := machine_problem(c.machine.hostname, c.machine.machine_id, c.trust.machines)):
         raise Refused(f"this machine does not match trust.yaml: {why}")
     if c.trust.errors:
         raise Refused("the config has errors; see `claudestra config check`")
-    subject = c.subject
-    if c.overridden and subject.kind != Kind.HUMAN:
+    if c.overridden and c.subject.kind != Kind.HUMAN:
         raise Refused(f"--home, --config and ${CONFIG_ENV} are honoured for the user only")
     on = checks.CheckInput(c.fs, c.trust, c.machine, c.chain, c.paths.unit)
     if failed := checks.require(on, needs):
         raise Refused("claudestra doctor fails " + "; ".join(f"{r.name} ({r.detail})" for r in failed))
-    return subject
 
 
 class Action:
@@ -51,17 +54,22 @@ class Action:
     who: ClassVar[Rule]  # who may take it (permissions.py), declared by every action
     needs: ClassVar[list[str]]  # the doctor checks it depends on, declared by every action that changes something
     reversible: ClassVar[bool] = False  # if so, it overrides undo()
-    changes: ClassVar[bool] = True  # False: no preamble, no confirmation, no lock (ReadOnlyAction)
+    changes: ClassVar[bool] = True  # False: no preamble, no confirmation, no lock, no log (ReadOnlyAction)
     locks: ClassVar[bool] = True  # False: all of perform but the lock (Attach, whose process becomes tmux)
     machine_known: ClassVar[bool] = (
         True  # False: the preamble does not require this machine in trust.yaml (ChangeMachine)
     )
+    # False: taken whoever calls and whatever state the config is in, so with no preamble and no authorization,
+    # and logged without naming the caller, who is never identified (InstallGuard)
+    asks_who: ClassVar[bool] = True
 
     def __init_subclass__(cls, **kwargs):
         """An action that forgets who may take it, or which doctor checks it depends on where it changes
         something, or says it can be undone without saying how, fails when its module is imported rather than at
-        the first refusal."""
+        the first refusal. So does one that takes `perform` for its own: the order is every action's."""
         super().__init_subclass__(**kwargs)
+        if "perform" in cls.__dict__:
+            raise TypeError(f"{cls.__name__} overrides perform; an action varies it through its flags")
         if "verb" in cls.__dict__ and not hasattr(cls, "who"):
             raise TypeError(f"{cls.__name__} does not declare who may take it")
         if "verb" in cls.__dict__ and cls.changes and not hasattr(cls, "needs"):
@@ -87,44 +95,73 @@ class Action:
         """Refuse, saying why, unless its rule lets the subject take it."""
         self.who.require(self)
 
-    def describe(self) -> list[str]:
-        """What it will do, line by line."""
-        return [f"{self.verb} {getattr(self.object, 'id', self.object) or ''}".rstrip()]
+    def plan(self) -> Plan:
+        """What it will do: the lines a person is shown, and the facts `apply` runs on."""
+        return Plan.of([f"{self.verb} {getattr(self.object, 'id', self.object) or ''}".rstrip()])
 
-    def run(self) -> Any:
+    def apply(self, plan: Plan) -> Any:
+        """Do what the plan says, and nothing it does not; what was done, as data."""
         raise NotImplementedError
+
+    @property
+    def about(self) -> str:
+        """The session its log entry is about: its object's ID, where its object is a session."""
+        return getattr(self.object, "id", "")
+
+    def logged(self, plan: Plan, result: Any) -> Logged | list[Logged]:
+        """What its log entry says once it has run: which session or trash entry it was done to, a sentence of
+        detail, and how it ended. Where the action says nothing else, the detail is what it reported doing, step
+        by step, or else its plan. An action made of other actions gives an entry for each."""
+        lines = result.lines if isinstance(result, Did) else plan.lines
+        return Logged(self.about, "; ".join(line.strip() for line in lines))
 
     def undo(self) -> None:
         raise NotImplementedError(f"{self.verb} cannot be undone")
 
-    # --- performing it: what every action that changes something shares ---------------------
+    # --- performing it: what every action shares --------------------------------------------
 
-    def perform(self, go_ahead: Callable[[list[str]], bool] = lambda plan: True) -> Any:
-        """Check, authorize and describe it; ask `go_ahead` with the plan (False for a dry run or a no);
-        then, inside the lock, check and authorize again from a fresh read of the disk, refuse if the plan
-        changed while the user was deciding, and run it. Returns what `run` returns, or None if it did not run.
-        An action that changes nothing is only checked, authorized and run, and returns what it read."""
-        if not self.changes:
-            self.check()
-            self.authorize()
-            return self.run()
+    def perform(self, go_ahead: Callable[[Plan], bool] = lambda plan: True) -> Any:
+        """Check, authorize and plan it; ask `go_ahead` with the plan (False for a dry run or a no); then, inside
+        the lock, check, authorize and plan again from a fresh read of the disk, refuse if the plan is not the
+        one that was shown, apply it, and log it, unless its plan held no change. Returns what `apply` returns, or
+        None if it did not run. An action that changes nothing is only checked, authorized and run, and returns
+        what it read."""
         c = self.context
-        preamble(c, self.needs, self.machine_known)
+        if self.changes and self.asks_who:
+            preamble(c, self.needs, self.machine_known)
         self.check()
-        self.authorize()
-        plan = self.describe()
-        if not go_ahead(plan):
+        if self.asks_who:
+            self.authorize()
+        if not self.changes:
+            return self.run()
+        shown = self.plan()
+        if not go_ahead(shown):
             return None
         with locked() if self.locks else contextlib.nullcontext():
             c.refresh()
             self.check()
-            self.authorize()
-            if self.describe() != plan:
+            if self.asks_who:
+                self.authorize()
+            plan = self.plan()
+            if plan != shown:
                 raise Refused(PLAN_CHANGED)
+            by = self.subject.describe() if self.asks_who else ""  # as it stands before the action changes anything
             try:
-                return self.run()
+                result = self.apply(plan)
+            except Exception as e:
+                write_log(by, self.verb, Logged(self.about, str(e), Outcome.FAILED))
+                raise
             finally:
                 c.refresh()  # what it changed is what the next reader sees
+            if plan.changes:
+                entries = self.logged(plan, result)
+                for entry in entries if isinstance(entries, list) else [entries]:
+                    write_log(by, self.verb, entry)
+            return result
+
+    def run(self) -> Any:
+        """What an action that changes nothing read."""
+        raise NotImplementedError
 
 
 class SessionAction(Action):
@@ -163,14 +200,16 @@ class Transaction(Action):
         for a in self.actions:
             a.authorize()
 
-    def describe(self) -> list[str]:
-        return [line for a in self.actions for line in a.describe()]
+    def plan(self) -> Plan:
+        """Its steps' plans, one after another; the facts are those plans, each for its own step."""
+        plans = tuple(a.plan() for a in self.actions)
+        return Plan(tuple(item for p in plans for item in p.items), plans)
 
-    def run(self) -> list[Any]:
+    def apply(self, plan: Plan) -> list[Any]:
         done, results = [], []
         try:
-            for a in self.actions:
-                results.append(a.run())
+            for a, its in zip(self.actions, plan.facts, strict=True):
+                results.append(a.apply(its))
                 done.append(a)
         except Exception as failure:
             # Every undo is tried, newest first, even if one fails; the original failure is what is
@@ -186,13 +225,21 @@ class Transaction(Action):
             raise
         return results
 
+    def logged(self, plan: Plan, result: list[Any]) -> list[Logged]:
+        """Each step's own entry, under its own verb, in order."""
+        entries = []
+        for a, its, got in zip(self.actions, plan.facts, result, strict=True):
+            said = a.logged(its, got)
+            entries += [replace(e, verb=e.verb or a.verb) for e in (said if isinstance(said, list) else [said])]
+        return entries
+
 
 class Workflow:
     """Steps in order, with waits between them; not all or nothing: it stops at the first failure,
     then runs its `always` steps (such as stopping what it started), and says how far it got. Every
-    step's permission is checked before the first runs; each step is checked
+    step's permission is checked before the first runs; each step is checked and planned
     just before it runs, since an earlier step changes what a later one finds. It runs inside whatever
-    lock its caller holds, so its steps are run, not performed."""
+    lock its caller holds, so its steps are applied, not performed."""
 
     def __init__(self, steps: list[Action], always: list[Action] | None = None):
         self.steps, self.always = steps, always or []
@@ -202,7 +249,7 @@ class Workflow:
             step.authorize()
 
     def describe(self) -> list[str]:
-        return [line for step in self.steps for line in step.describe()]
+        return [line for step in self.steps for line in step.plan().lines]
 
     def run(self) -> list[Any]:
         results: list[Any] = []
@@ -211,7 +258,7 @@ class Workflow:
         try:
             for step in self.steps:
                 step.check()
-                results.append(step.run())
+                results.append(step.apply(step.plan()))
                 done += 1
         except BaseException as e:  # noqa: BLE001 - re-raised below, after the closing steps
             failure = e
@@ -219,7 +266,7 @@ class Workflow:
         for step in self.always:  # every closing step is tried, and none hides the failure that came first
             try:
                 step.check()
-                results.append(step.run())
+                results.append(step.apply(step.plan()))
             except Exception as e:  # noqa: BLE001
                 closing.append(f"{step.verb}: {e}")
         if failure is not None:
@@ -234,7 +281,10 @@ class Workflow:
 
 class ReadOnlyAction(Action):
     """An action that changes nothing: anyone may take it, with no lock and no confirmation; `perform`
-    returns what it read for the caller to print."""
+    returns what it read for the caller to print. As a step of a workflow, applying it is reading."""
 
     who = Anyone()
     changes = False
+
+    def apply(self, plan: Plan) -> Any:
+        return self.run()

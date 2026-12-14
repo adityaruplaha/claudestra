@@ -1,0 +1,691 @@
+$ claudestra staff hire aaaaaaaa-1111-4111-8111-111111111111 --name one --description the first --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "name-aaaa",
+      "plan": [
+        "hire aaaaaaaa-1111-4111-8111-111111111111 (name-aaaa) as 'one', working in <HOST>: ~/w: the first"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff hire aaaaaaaa-1111-4111-8111-111111111111 --name one --description the first -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "name-aaaa",
+      "plan": [
+        "hire aaaaaaaa-1111-4111-8111-111111111111 (name-aaaa) as 'one', working in <HOST>: ~/w: the first"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff hire bbbbbbbb-2222-4222-8222-222222222222 --name one --description a clash -y
+[exit 1]
+{"error": "refused: the staffer aaaaaaaa-1111-4111-8111-111111111111 is already named 'one'; give another with --name"}
+
+$ claudestra staff hire bbbbbbbb-2222-4222-8222-222222222222 --name two -y
+[exit 1]
+{"error": "give what it works on; claudestra picks it from a list only at a terminal"}
+
+$ claudestra staff hire bbbbbbbb-2222-4222-8222-222222222222 --name two --description the second -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "name-bbbb",
+      "plan": [
+        "hire bbbbbbbb-2222-4222-8222-222222222222 (name-bbbb) as 'two', working in <HOST>: ~/w: the second"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff describe one something else --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: description 'the first' -> 'something else'"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff describe one something else -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: description 'the first' -> 'something else'"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff describe one something else -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": "'one' already has that description"
+    }
+  ]
+}
+
+$ claudestra staff scope one folder --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff scope one folder -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff scope one folder -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": "aaaaaaaa-1111-4111-8111-111111111111 has folder scope already"
+    }
+  ]
+}
+
+$ claudestra staff scope one
+[exit 0]
+{
+  "staffer": "one",
+  "session": "aaaaaaaa-1111-4111-8111-111111111111",
+  "scope": "folder"
+}
+
+$ claudestra staff autostart two on -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [
+        "trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two) starts at login on <HOST>"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff autostart two on -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": "bbbbbbbb-2222-4222-8222-222222222222 already starts at login on <HOST>"
+    }
+  ]
+}
+
+$ claudestra staff autostart two
+[exit 0]
+{
+  "staffer": "two",
+  "session": "bbbbbbbb-2222-4222-8222-222222222222",
+  "machine": "<HOST>",
+  "autostart": "on"
+}
+
+$ claudestra tags two --add no-purge --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "bbbbbbbb-2222-4222-8222-222222222222",
+      "plan": [
+        "trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two): tags none become no-purge"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra tags one two nobody --add no-purge -y
+[exit 1]
+{"error": "no session matches 'nobody'"}
+
+$ claudestra tags <TMP>/home/w --set no-purge -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "<TMP>/home/w",
+      "plan": [
+        "trust.yaml: ~/w on <HOST>: tags none become no-purge"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra tags <TMP>/home/w --set no-purge -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "<TMP>/home/w",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "say which tags: machine-bound, folder-bound, no-trash, no-purge",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra tags
+[exit 0]
+[
+  {
+    "kind": "folder",
+    "folder": "~/w",
+    "machine": "<HOST>",
+    "tags": [
+      "no-purge"
+    ]
+  }
+]
+
+$ claudestra staff rotate two --reason full --prompt carry on --recent-minutes 0 --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [
+        "log a rotation for 'two', carried out at its next start: its old session bbbbbbbb-2222-4222-8222-222222222222 to the trash (1 stores), a new session <UUID-1> begun with the brief"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff rotate two --reason full --prompt carry on --recent-minutes 0 -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [
+        "log a rotation for 'two', carried out at its next start: its old session bbbbbbbb-2222-4222-8222-222222222222 to the trash (1 stores), a new session <UUID-2> begun with the brief"
+      ],
+      "done": true,
+      "report": [
+        "a rotation is pending for 'two'; its next start carries it out"
+      ],
+      "result": "a rotation is pending for 'two'; its next start carries it out",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff rotate two --cancel -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [
+        "drop the rotation pending for 'two' since <TIME>, by the user, at a terminal (full)"
+      ],
+      "done": true,
+      "report": [
+        "no rotation is pending for 'two' now"
+      ],
+      "result": "no rotation is pending for 'two' now",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff rotate two --cancel -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": "no rotation is pending for 'two'"
+    }
+  ]
+}
+
+$ claudestra staff history add one cccccccc-3333-4333-8333-333333333333 --reason before --at <TIME> -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: history adds cccccccc-3333-4333-8333-333333333333, rotated <TIME>: before"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra audit names --fix --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "audit",
+      "plan": [
+        "staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: name 'one' -> 'one renamed', its session's title",
+        "staff file bbbbbbbb-2222-4222-8222-222222222222.yaml: name 'two' -> 'name-bbbb', its session's title"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra audit names --fix -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "audit",
+      "plan": [
+        "staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: name 'one' -> 'one renamed', its session's title",
+        "staff file bbbbbbbb-2222-4222-8222-222222222222.yaml: name 'two' -> 'name-bbbb', its session's title"
+      ],
+      "done": true,
+      "report": [
+        "staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: name 'one' -> 'one renamed', its session's title",
+        "staff file bbbbbbbb-2222-4222-8222-222222222222.yaml: name 'two' -> 'name-bbbb', its session's title"
+      ],
+      "result": [
+        "staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: name 'one' -> 'one renamed', its session's title",
+        "staff file bbbbbbbb-2222-4222-8222-222222222222.yaml: name 'two' -> 'name-bbbb', its session's title"
+      ],
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff local-folder list-missing
+[exit 0]
+[
+  {
+    "session": "dddddddd-4444-4444-8444-444444444444",
+    "name": "far",
+    "folders": {
+      "elsewhere": "~/x"
+    }
+  }
+]
+
+$ claudestra staff local-folder assign far <TMP>/home/w -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "far",
+      "plan": [
+        "staff file dddddddd-4444-4444-8444-444444444444.yaml: folder on <HOST> none -> ~/w"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff local-folder remove far -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "far",
+      "plan": [
+        "staff file dddddddd-4444-4444-8444-444444444444.yaml: folder on <HOST> ~/w removed"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff dismiss far --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "far",
+      "plan": [
+        "dismiss 'far' (dddddddd-4444-4444-8444-444444444444): dddddddd-4444-4444-8444-444444444444.yaml to staff-dismissed.d/"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff dismiss far -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "far",
+      "plan": [
+        "dismiss 'far' (dddddddd-4444-4444-8444-444444444444): dddddddd-4444-4444-8444-444444444444.yaml to staff-dismissed.d/"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff dismiss far -y
+[exit 1]
+{"error": "no session matches 'far'"}
+
+$ claudestra staff list
+[exit 0]
+[
+  {
+    "name": "name-bbbb",
+    "session": "bbbbbbbb-2222-4222-8222-222222222222",
+    "scope": null,
+    "resident": true,
+    "lives_on": [
+      "<HOST>"
+    ],
+    "lost": false,
+    "rotation_pending": false,
+    "folder": "<TMP>/home/w",
+    "folders": {
+      "<HOST>": "~/w"
+    },
+    "answers_to": "aaaaaaaa-1111-4111-8111-111111111111"
+  },
+  {
+    "name": "one renamed",
+    "session": "aaaaaaaa-1111-4111-8111-111111111111",
+    "scope": "folder",
+    "resident": true,
+    "lives_on": [
+      "<HOST>"
+    ],
+    "lost": false,
+    "rotation_pending": false,
+    "folder": "<TMP>/home/w",
+    "folders": {
+      "<HOST>": "~/w"
+    },
+    "answers_to": null
+  }
+]
+
+$ claudestra staff history list bbbbbbbb-2222-4222-8222-222222222222
+[exit 0]
+[
+  {
+    "at": "<TIME>",
+    "event": "staff hire",
+    "session": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "as 'two'"
+  },
+  {
+    "at": "<TIME>",
+    "event": "fix-name",
+    "session": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "'two' -> 'name-bbbb'"
+  }
+]
+
+$ claudestra log
+[exit 0]
+[
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff hire",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "as 'one'"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff hire",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "as 'two'"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff describe",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "'the first' -> 'something else'"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff scope",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff autostart",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two) starts at login on <HOST>"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "tags",
+    "subject": "",
+    "detail": "trust.yaml: ~/w on <HOST>: tags none become no-purge"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff rotate",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "'two': a rotation logged (full)"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff rotate",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "'two': the pending rotation dropped"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff history add",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "cccccccc-3333-4333-8333-333333333333 at <TIME>: before"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "fix-name",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "'one' -> 'one renamed'"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "fix-name",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "'two' -> 'name-bbbb'"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff local-folder assign",
+    "subject": "dddddddd-4444-4444-8444-444444444444",
+    "detail": "~/w"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff local-folder remove",
+    "subject": "dddddddd-4444-4444-8444-444444444444",
+    "detail": "~/w"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff dismiss",
+    "subject": "dddddddd-4444-4444-8444-444444444444",
+    "detail": "'far'"
+  }
+]

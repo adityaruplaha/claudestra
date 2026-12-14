@@ -1,8 +1,8 @@
 """What every mutating operation shares: the lock, the log, the path guard, the
 refusals, and a journal that undoes a half-finished operation.
 
-Every mutating command takes the lock, refuses rather than guesses, has a dry run, and logs what it
-did (docs/architecture.md §5). claudestra's own state is its log, its lock and the backups of what it rewrites.
+Every mutating command takes the lock, refuses rather than guesses, shows its plan first, and is logged
+(docs/architecture.md §5). claudestra's own state is its log, its lock and the backups of what it rewrites.
 """
 
 from __future__ import annotations
@@ -13,13 +13,13 @@ import fcntl
 import json
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .. import portable
-from ..caller import Caller
 from ..claude_fs import ClaudeFS
 from ..context import Context
 from ..errors import Refused
@@ -67,17 +67,58 @@ class LogEntry(BaseModel):
         return self.model_dump(mode="json", by_alias=True, exclude_unset=True, exclude_none=True)
 
 
-def log(caller: Caller, action: str, subject: str, detail: str = "", outcome: Outcome | None = None) -> None:
-    """Add a line to claudestra's log."""
+@dataclass(frozen=True)
+class Logged:
+    """What an action knows of its own log entry: the session or trash entry it was done to, a sentence about
+    what was done, and how it ended, where that is something code reads."""
+
+    subject: str = ""
+    detail: str = ""
+    outcome: Outcome | None = None
+    verb: str = ""  # for a step of an action made of others' actions: the step's own verb, which it is logged under
+
+
+def write_log(caller: str, action: str, logged: Logged) -> None:
+    """Add a line to claudestra's log: `Action.perform` writes one for each action that ran, under its verb."""
     entry = LogEntry(
         at=portable.now_local(),
-        caller=caller.describe(),
-        action=action,
-        subject=subject,
-        detail=detail,
-        outcome=outcome,
+        caller=caller,
+        action=logged.verb or action,
+        subject=logged.subject,
+        detail=logged.detail,
+        outcome=logged.outcome,
     )
     portable.log_line(Context.current().paths.state, entry.written())
+
+
+# A log may hold lines an older claudestra wrote, which name an action more shortly than its verb: each such name,
+# with the verb it stands for, so that a reader finds a session's hires, renames and the rest in lines written
+# either way.
+SHORTER_NAMES = {
+    "start": "session start",
+    "stop": "session stop",
+    "spawn": "session spawn",
+    "type": "session type",
+    "compact": "session compact",
+    "rename": "session rename",
+    "move": "session move",
+    "send": "session send",
+    "fetch": "session fetch",
+    "hire": "staff hire",
+    "dismiss": "staff dismiss",
+    "rotate": "staff rotate",
+    "describe": "staff describe",
+    "local-folder assign": "staff local-folder assign",
+    "local-folder remove": "staff local-folder remove",
+    "trash": "trash add",
+    "restore": "trash restore",
+    "purge": "trash purge",
+}
+
+
+def verb_of(entry: LogEntry) -> str:
+    """The verb of the action a line records, whichever way the line names it."""
+    return SHORTER_NAMES.get(entry.action, entry.action)
 
 
 def read_log() -> list[LogEntry]:
@@ -152,9 +193,10 @@ def refuse_if_recent(
 
 def stopped_since_written(s: SessionRecord) -> bool:
     """Whether claudestra's log on this machine has it stopping the session (or clearing its window once it had
-    exited) no earlier than the last write to its transcript. The log keeps whole seconds."""
-    stops = (e for e in reversed(read_log()) if e.subject == s.session_id and e.action == "stop")
-    last = next((e for e in stops if e.outcome in (Outcome.STOPPED, Outcome.CLEARED)), None)
+    exited) no earlier than the last write to its transcript. A line says so by its outcome, whichever action
+    wrote it and under whatever name. The log keeps whole seconds."""
+    about = (e for e in reversed(read_log()) if e.subject == s.session_id)
+    last = next((e for e in about if e.outcome in (Outcome.STOPPED, Outcome.CLEARED)), None)
     try:
         return last is not None and _dt.datetime.fromisoformat(last.at).timestamp() >= int(s.mtime)
     except ValueError:

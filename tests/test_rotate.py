@@ -12,13 +12,18 @@ import pytest
 import yaml
 
 from claudestra import portable
+from claudestra.actions.session_compact import Compact
+from claudestra.actions.session_start import Start
+from claudestra.actions.staff_rotate import Pending, Rotate
 from claudestra.caller import Caller
 from claudestra.cli import app
 from claudestra.context import Context
 from claudestra.errors import Refused
 from claudestra.ops import audit
 from claudestra.ops import trash as trash_ops
-from claudestra.ops.common import log
+from claudestra.ops.common import Logged, write_log
+from claudestra.plan import Plan
+from claudestra.runners import sentence
 from claudestra.schema import LaunchSettings
 from claudestra.session import Session
 from claudestra.vocabulary import Outcome
@@ -71,18 +76,18 @@ def test_rotate_only_logs_and_the_next_start_carries_it_out(home: Home, server):
     c = home.acting(HUMAN, {A: "folder"})
     c = home.acting(Caller("folder", A, "mgr", 1, folder=top))
     with pytest.raises(Refused, match="--prompt"):  # a session gives the brief
-        staffer(B).rotate(reason="r").perform()
+        Rotate(staffer(B), reason="r").perform()
     with pytest.raises(Refused, match="--reason"):
-        staffer(B).rotate("b").perform()
-    assert "rotation is pending" in staffer(B).rotate("pick up the tests", "r").perform()
+        Rotate(staffer(B), prompt="b").perform()
+    assert Rotate(staffer(B), prompt="pick up the tests", reason="r").perform() == Pending("spec", True)
     assert pending(B).reason == "r" and pending(B).brief == "pick up the tests"
     assert pending(B).by and "T" in pending(B).logged
     assert c.trust.named("spec").session == B and not (tmp / "argv").exists()  # nothing else has changed
 
-    plans: list[list[str]] = []
-    out = Session(B).start().perform(lambda plan: plans.append(plan) or True)
-    assert plans[0][0].startswith("carry out the rotation pending for 'spec' (r)")
-    assert "started" in out
+    plans: list[Plan] = []
+    out = Start(Session(B)).perform(lambda plan: plans.append(plan) or True)
+    assert plans[0].lines[0].startswith("carry out the rotation pending for 'spec' (r)")
+    assert "started" in sentence(out.start)
     new = c.trust.named("spec").session
     written = yaml.safe_load((home.config / "staff.d" / f"{new}.yaml").read_text())
     assert not old.exists() and {k: v for k, v in written.items() if k != "history"} == yaml.safe_load(text)
@@ -98,15 +103,15 @@ def test_logging_again_replaces_it_and_cancel_drops_it(home: Home):
     home.staff_file(A, "s", {HERE: "~/w"})
     home.acting(HUMAN)
     with pytest.raises(Refused, match="no rotation is pending"):
-        staffer(A).rotate(cancel=True).perform()
-    staffer(A).rotate("first", "one", recent_minutes=0).perform()
-    plans: list[list[str]] = []
-    staffer(A).rotate("second", "two", recent_minutes=0).perform(lambda plan: plans.append(plan) or True)
-    assert any(line.startswith("it replaces the rotation pending since") for line in plans[0])
+        Rotate(staffer(A), cancel=True).perform()
+    Rotate(staffer(A), prompt="first", reason="one", recent_minutes=0).perform()
+    plans: list[Plan] = []
+    Rotate(staffer(A), prompt="second", reason="two", recent_minutes=0).perform(lambda plan: plans.append(plan) or True)
+    assert any(line.startswith("it replaces the rotation pending since") for line in plans[0].lines)
     assert pending(A).brief == "second"
     with pytest.raises(Refused, match="rotation is pending .* goes to the trash"):  # compacting it is wasted
-        Session(A).compact("claude").perform()
-    action = staffer(A).rotate(cancel=True)
+        Compact(Session(A), instructions="claude").perform()
+    action = Rotate(staffer(A), cancel=True)
     action.perform()
     assert pending(A) is None
     action.undo()  # logging and dropping can both be undone
@@ -126,9 +131,9 @@ def test_a_running_staffer_or_one_that_may_live_elsewhere_is_refused(home: Home)
     )
     home.acting(HUMAN)
     with pytest.raises(Refused, match="is running .* stop it first"):
-        staffer(A).rotate("b", "r").perform()
+        Rotate(staffer(A), prompt="b", reason="r").perform()
     with pytest.raises(Refused, match="may live on elsewhere"):
-        staffer(C).rotate("b", "r").perform()
+        Rotate(staffer(C), prompt="b", reason="r").perform()
     assert pending(A) is None and pending(C) is None
 
 
@@ -138,9 +143,9 @@ def test_the_start_trashes_a_stopped_staffers_old_session(home: Home, server):
     aged(home.transcript(A, w))
     home.staff_file(A, "s", {HERE: "~/w"})
     c = home.acting(HUMAN)
-    staffer(A).rotate(reason="r").perform()
+    Rotate(staffer(A), reason="r").perform()
     assert A in c.model.sessions  # still its own until its start
-    Session(A).start().perform()
+    Start(Session(A)).perform()
     new = c.trust.named("s").session
     assert A not in c.model.sessions and new != A and pending(new) is None
     [(entry, mf)] = trash_ops.entries(c.fs)
@@ -182,12 +187,12 @@ def test_rotating_a_manager_moves_its_scope_and_autostart_at_autostart_and_its_s
     trust_with(home, {A: "folder", dev: "device"}, [A])
     c = home.acting(Caller("device", dev, "dev", 1))
     with pytest.raises(Refused, match="may not run rotate a staffer"):  # a device scope, over a manager
-        staffer(A).rotate("b", "r").perform()
+        Rotate(staffer(A), prompt="b", reason="r").perform()
     c = home.acting(Caller("folder", A, "mgr"))  # with no transcript, no folder it is known to manage
     with pytest.raises(Refused, match="itself"):  # and, calling, it is running, which is refused before this is
-        staffer(A).rotate("b", "r").authorize()
+        Rotate(staffer(A), prompt="b", reason="r").authorize()
     c = home.acting(HUMAN)
-    staffer(A).rotate(reason="r").perform()
+    Rotate(staffer(A), reason="r").perform()
     r = run(app, ["autostart", "--claude", claude, "-y"])
     assert r.exit_code == 0, r.output
     c.refresh()
@@ -207,7 +212,7 @@ def test_a_specialist_that_starts_at_login_is_the_users_to_rotate(home: Home):
     trust_with(home, {A: "folder"}, [B])
     home.acting(Caller("folder", A, "mgr", 1, folder=top))
     with pytest.raises(Refused, match="rotate a staffer in trust.yaml needs one of: user"):
-        staffer(B).rotate("b", "r").perform()
+        Rotate(staffer(B), prompt="b", reason="r").perform()
 
 
 def test_a_failed_start_puts_everything_back_and_leaves_the_rotation_pending(home: Home, server):
@@ -216,11 +221,11 @@ def test_a_failed_start_puts_everything_back_and_leaves_the_rotation_pending(hom
     old = home.staff_file(A, "s", {HERE: "~/w"})
     c = home.acting(HUMAN)
     trust_with(home, {A: "folder"}, [A])
-    staffer(A).rotate(reason="r").perform()
+    Rotate(staffer(A), reason="r").perform()
     before = (home.config / "trust.yaml").read_text()
     with pytest.raises(Refused, match="claude is not at"):
         Context.current().claude = "/nowhere/claude"
-        Session(A).start().perform()
+        Start(Session(A)).perform()
     c.refresh()
     assert old.exists() and [sf.session for sf in c.trust.staff] == [A] and pending(A).reason == "r"
     assert (home.config / "trust.yaml").read_text() == before and tr.exists()
@@ -234,14 +239,14 @@ def test_every_plan_names_the_session_its_start_begins(home: Home, server):
     aged(home.transcript(A, home.folder("w")))
     home.staff_file(A, "s", {HERE: "~/w"})
     c = home.acting(HUMAN)
-    plans: list[list[str]] = []
-    staffer(A).rotate(reason="r").perform(lambda plan: plans.append(plan) or True)
+    plans: list[Plan] = []
+    Rotate(staffer(A), reason="r").perform(lambda plan: plans.append(plan) or True)
     chosen = pending(A).session
-    assert f"a new session {chosen} begun" in plans[0][0]
-    Session(A).start().perform(lambda plan: plans.append(plan) and False)  # declined
-    out = Session(A).start().perform(lambda plan: plans.append(plan) or True)
-    assert all(any(f"{A}.yaml to {chosen}.yaml" in line for line in plan) for plan in plans[1:])
-    assert c.trust.named("s").session == chosen and out.endswith(f"session {chosen}")
+    assert f"a new session {chosen} begun" in plans[0].lines[0]
+    Start(Session(A)).perform(lambda plan: plans.append(plan) and False)  # declined
+    out = Start(Session(A)).perform(lambda plan: plans.append(plan) or True)
+    assert all(any(f"{A}.yaml to {chosen}.yaml" in line for line in plan.lines) for plan in plans[1:])
+    assert c.trust.named("s").session == chosen and out.session == chosen and not out.undone
     assert argv(tmp)[:2] == ["--session-id", chosen]
 
 
@@ -252,19 +257,20 @@ def test_a_session_claudestra_stopped_after_its_last_write_is_not_held_back_as_r
     home.staff_file(A, "s", {HERE: "~/w"})
     home.acting(HUMAN)
     with pytest.raises(Refused, match="written 0 min ago"):
-        staffer(A).rotate(reason="r").perform()
-    log(HUMAN, "start", A, "exited    s at once", Outcome.EXITED)  # not a stop, whatever its words
+        Rotate(staffer(A), reason="r").perform()
+    by = HUMAN.describe()
+    write_log(by, "session start", Logged(A, "exited    s at once", Outcome.EXITED))  # not a stop, whatever its words
     with pytest.raises(Refused, match="written 0 min ago"):
-        staffer(A).rotate(reason="r").perform()
-    log(HUMAN, "stop", A, "stopped   s", Outcome.STOPPED)
-    staffer(A).rotate(reason="r").perform()
+        Rotate(staffer(A), reason="r").perform()
+    write_log(by, "session stop", Logged(A, "stopped   s", Outcome.STOPPED))
+    Rotate(staffer(A), reason="r").perform()
     assert pending(A).reason == "r"
-    staffer(A).rotate(cancel=True).perform()
+    Rotate(staffer(A), cancel=True).perform()
     tr.write_text(tr.read_text())  # written again after the stop: it may be open somewhere
     os.utime(tr, (time.time() + 2, time.time() + 2))
     Context.current().refresh()
     with pytest.raises(Refused, match="min ago"):
-        staffer(A).rotate(reason="r").perform()
+        Rotate(staffer(A), reason="r").perform()
 
 
 def test_a_rotation_may_begin_its_new_session_on_another_model(home: Home, server):
@@ -273,10 +279,25 @@ def test_a_rotation_may_begin_its_new_session_on_another_model(home: Home, serve
     aged(home.transcript(A, home.folder("w")))
     home.staff_file(A, "s", {HERE: "~/w"})
     home.acting(HUMAN)
-    plans: list[list[str]] = []
-    staffer(A).rotate(reason="r", settings=LaunchSettings(model="claude-fable-5-2")).perform(
+    plans: list[Plan] = []
+    Rotate(staffer(A), reason="r", settings=LaunchSettings(model="claude-fable-5-2")).perform(
         lambda plan: plans.append(plan) or True
     )
-    assert pending(A).launch.model == "claude-fable-5-2" and plans[0][0].endswith(", on claude-fable-5-2")
-    Session(A).start().perform()
+    assert pending(A).launch.model == "claude-fable-5-2" and plans[0].lines[0].endswith(", on claude-fable-5-2")
+    Start(Session(A)).perform()
     assert argv(tmp)[6:8] == ["--model", "claude-fable-5-2"]
+
+
+def test_a_rotation_keeps_the_effort_asked_for_until_the_start_that_carries_it_out(home: Home, server):
+    """The effort is logged beside the model, in the staff file, and the new session begins at it."""
+    tmp, claude = server
+    aged(home.transcript(A, home.folder("w")))
+    home.staff_file(A, "s", {HERE: "~/w"})
+    home.acting(HUMAN)
+    r = run(app, ["staff", "rotate", "s", "--reason", "r", "--model", "claude-fable-5-2", "--effort", "high", "-y"])
+    assert r.exit_code == 0, r.output
+    assert pending(A).launch == LaunchSettings(model="claude-fable-5-2", effort="high")
+    written = yaml.safe_load((home.config / "staff.d" / f"{A}.yaml").read_text())["pending_rotation"]
+    assert (written["model"], written["effort"]) == ("claude-fable-5-2", "high")
+    Start(Session(A)).perform()
+    assert argv(tmp)[6:10] == ["--model", "claude-fable-5-2", "--effort", "high"]

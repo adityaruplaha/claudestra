@@ -9,9 +9,14 @@ from typing import Annotated
 import typer
 from rich.text import Text
 
+from ..actions.trash_add import Trash
+from ..actions.trash_list import TrashList
+from ..actions.trash_purge import Purge
+from ..actions.trash_restore import Restore
+from ..context import Context
 from ..ops import trash as trash_ops
 from . import listing, select
-from .base import FS_CHECKS, Ctx, trash_app
+from .base import trash_app
 from .output import Changes, Shown
 
 TRASHABLE = select.Sessions(
@@ -31,7 +36,6 @@ PURGEABLE = select.TrashEntries(
 def trash_list(ctx: typer.Context) -> Shown:
     """The trash: each entry, the title of the session in it, when it was trashed, and why, for a copy a send or a
     fetch left behind."""
-    c: Ctx = ctx.obj
     return listing.Listing(
         [
             listing.Column("entry", lambda em: Text(em[0].name, style="cyan")),
@@ -40,7 +44,7 @@ def trash_list(ctx: typer.Context) -> Shown:
             listing.Column("reason", lambda em: listing.trash_reason(em[1])),
         ],
         lambda em: {"entry": em[0].name, "manifest": em[1].model_dump(mode="json", by_alias=True) if em[1] else None},
-    ).of(trash_ops.entries(c.fs))
+    ).of(TrashList().perform())
 
 
 @trash_app.command("add")
@@ -50,11 +54,10 @@ def trash(
     recent_minutes: Annotated[float, typer.Option(help="Refuse a session written this recently.")] = 10.0,
 ) -> Changes:
     """Move sessions to the trash, every store with them."""
-    c: Ctx = ctx.obj
-    c.act(FS_CHECKS)
+    c: Context = ctx.obj
     picked = TRASHABLE.get(sessions)
     return Changes().each(
-        [(c.name_of(s.id) or s.id, lambda s=s: s.trash(recent_minutes)) for s in picked],
+        [(c.name_of(s.id) or s.id, lambda s=s: Trash(s, recent_minutes=recent_minutes)) for s in picked],
         "Trash {}? `claudestra trash restore` puts each back.",
         "trashed",
     )
@@ -66,10 +69,9 @@ def restore(
     entry: ENTRY.arg = None,
 ) -> Changes:
     """Put a trashed session back where it came from."""
-    c: Ctx = ctx.obj
     entry = ENTRY.get(entry)
     changes = Changes()
-    changes.one(entry, c.restore(entry), show=lambda line: Text(line, style="green"))
+    changes.one(entry, Restore(entry), style="green")
     return changes
 
 
@@ -101,20 +103,19 @@ def purge(
 ) -> Changes:
     """Delete trash entries permanently (the user only): the ones named, or every one the filters pass, which
     combine. With neither, they are ticked from the trash at a terminal."""
-    c: Ctx = ctx.obj
     choice = trash_ops.Choice(tuple(entries or ()), older_than, moved, tuple(moved_to or ()), rotated)
     if not choice.names and not choice.filtered:
         choice.names = tuple(PURGEABLE.get(None))
     changes = Changes()
     if choice.names and not choice.filtered:  # each entry named is purged on its own
         return changes.each(
-            [(n, lambda n=n: c.purge(trash_ops.Choice((n,)))) for n in choice.names], "Delete {} for good?", "deleted"
+            [(n, lambda n=n: Purge(trash_ops.Choice((n,)))) for n in choice.names], "Delete {} for good?", "deleted"
         )
-    action = c.purge(choice)
+    action = Purge(choice)
     changes.one(
         "the trash",
         action,
-        show=lambda line: Text(line, style="red"),
+        style="red",
         confirm=lambda: bool(action.doomed) and changes.confirm("Delete these for good?"),
     )
     if not action.doomed:

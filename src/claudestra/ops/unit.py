@@ -9,6 +9,7 @@ from __future__ import annotations
 import shlex
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..errors import Refused
@@ -59,31 +60,72 @@ def expected() -> str:
     return unit_text(claudestra_command(), claude_path())
 
 
-def install(path: Path, dry: bool) -> list[str]:
-    """Write the unit at `path` and enable it; what it did, or would do. One that is installed and current is left
-    alone."""
+@dataclass(frozen=True)
+class Install:
+    """What installing the unit takes: its file written, where that is missing or differs, and the unit enabled,
+    where it is not. A unit that is written, current and enabled takes nothing."""
+
+    path: Path
+    text: str
+    write: bool
+    enable: bool
+
+    @property
+    def needed(self) -> bool:
+        return self.write or self.enable
+
+    def describe(self) -> list[str]:
+        if not self.needed:
+            return ["already installed and current"]
+        if not self.write:
+            return [
+                f"{self.path} is current, but the unit is not enabled",
+                f"would run: systemctl --user enable {UNIT}",
+            ]
+        return [
+            f"would write {self.path}:",
+            *("    " + line for line in self.text.splitlines()),
+            f"would run: systemctl --user daemon-reload; systemctl --user enable {UNIT}",
+        ]
+
+
+def enabled() -> bool:
+    """Whether the user's systemd starts the unit at login."""
+    return subprocess.run(["systemctl", "--user", "is-enabled", UNIT], capture_output=True, text=True).returncode == 0
+
+
+def plan_install(path: Path) -> Install:
     text = expected()
-    if path.exists() and path.read_text() == text:
+    current = path.exists() and path.read_text() == text
+    return Install(path, text, write=not current, enable=not (current and enabled()))
+
+
+def install(plan: Install) -> list[str]:
+    """Write the unit and enable it, as far as the plan says either is needed; what systemd answered."""
+    if not plan.needed:
         return ["already installed and current"]
-    out = [f"{'would write' if dry else 'write'} {path}:", *("    " + line for line in text.splitlines())]
-    if dry:
-        out.append(f"would run: systemctl --user daemon-reload; systemctl --user enable {UNIT}")
-        return out
-    path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, text)
-    for args in (["daemon-reload"], ["enable", UNIT]):
+    steps = [["enable", UNIT]]
+    if plan.write:
+        plan.path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(plan.path, plan.text)
+        steps.insert(0, ["daemon-reload"])
+    out = []
+    for args in steps:
         r = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
         out.append(f"systemctl --user {' '.join(args)}: " + ("ok" if r.returncode == 0 else r.stderr.strip()))
     out.append(f"it runs at the next login; `systemctl --user start {UNIT}` runs it now")
     return out
 
 
-def uninstall(path: Path, dry: bool) -> list[str]:
+def plan_uninstall(path: Path) -> list[str]:
+    """What removing the login unit at `path` would do; nothing where there is none."""
+    return [f"would run: systemctl --user disable {UNIT}", f"would remove {path}"] if path.exists() else []
+
+
+def uninstall(path: Path) -> list[str]:
     """Disable and remove the login unit at `path`; it stops nothing that is running."""
     if not path.exists():
         return []
-    if dry:
-        return [f"would run: systemctl --user disable {UNIT}", f"would remove {path}"]
     out = []
     r = subprocess.run(["systemctl", "--user", "disable", UNIT], capture_output=True, text=True)
     out.append(f"systemctl --user disable {UNIT}: " + ("ok" if r.returncode == 0 else r.stderr.strip()))

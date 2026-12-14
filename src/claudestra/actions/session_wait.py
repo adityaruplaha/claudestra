@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ..errors import Refused
+from ..plan import Plan
 from .base import ReadOnlyAction
 
 POLL = 0.5
@@ -18,8 +19,8 @@ class Wait(ReadOnlyAction):
         super().__init__()
         self.what, self.condition, self.seconds = what, condition, seconds
 
-    def describe(self) -> list[str]:
-        return [f"wait up to {self.seconds:g}s for {self.what}"]
+    def plan(self) -> Plan:
+        return Plan.of([f"wait up to {self.seconds:g}s for {self.what}"])
 
     def run(self) -> None:
         if not self.context.clock.wait_until(self.condition, self.seconds, POLL):

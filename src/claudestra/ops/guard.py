@@ -19,6 +19,7 @@ import copy
 import json
 import shlex
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..claude_fs import ClaudeFS
@@ -203,8 +204,30 @@ def _set_hook(settings: dict, config: Path, out: list[str]) -> None:
     out.append(f"    hooks.PreToolUse: {want['hooks'][0]['command']}, on {MATCHER}")
 
 
-def plan(fs: ClaudeFS, config: Path) -> tuple[Path, dict, list[str]]:
-    """The user's settings with the guard added, and what changes, line by line (none if all is in place)."""
+@dataclass(frozen=True)
+class Install:
+    """What putting the guard in place takes: `guard.py` written, where it is missing or stale, and the user's
+    settings written with the guard added, where `added` names anything."""
+
+    path: Path  # the user's settings
+    settings: dict  # what they hold with the guard added
+    added: tuple[str, ...]  # what that adds, line by line
+    guard: Path
+    stale: bool
+
+    @property
+    def needed(self) -> bool:
+        return bool(self.added) or self.stale
+
+    def describe(self) -> list[str]:
+        if not self.needed:
+            return [f"the guard is in place: {self.path} and {self.guard}"]
+        out = [f"would write {self.guard}"] if self.stale else []
+        return out + ([f"would add to {self.path}:", *self.added] if self.added else [])
+
+
+def plan(fs: ClaudeFS, config: Path) -> Install:
+    """The user's settings with the guard added, and what changes (nothing if all is in place)."""
     path = settings_path(fs)
     settings = copy.deepcopy(read_settings(path))
     added: list[str] = []
@@ -216,27 +239,17 @@ def plan(fs: ClaudeFS, config: Path) -> tuple[Path, dict, list[str]]:
         for key in ("denyRead", "denyWrite"):
             _add(hidden, key, [str(config.absolute())], f"sandbox.filesystem.{key}", added)
         _add(sandbox, "excludedCommands", list(COMMANDS), "sandbox.excludedCommands", added)
-    return path, settings, added
+    guard = guard_path(config)
+    return Install(path, settings, tuple(added), guard, not guard.is_file() or guard.read_text() != GUARD_SOURCE)
 
 
-def install(fs: ClaudeFS, config: Path, dry: bool) -> list[str]:
-    path, settings, added = plan(fs, config)
-    guard, text = guard_path(config), GUARD_SOURCE
-    stale = not guard.is_file() or guard.read_text() != text
-    if not added and not stale:
-        return [f"the guard is in place: {path} and {guard}"]
-    out = [f"{'would write' if dry else 'write'} {guard}"] if stale else []
-    if added:
-        out += [f"{'would add to' if dry else 'add to'} {path}:", *added]
-    if dry:
-        return out
-    if stale:  # the guard first, so that the hook never names a file that is not there
-        config.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(guard, text)
-    if added:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(path, json.dumps(settings, indent=2) + "\n")
-    return out
+def install(plan: Install) -> None:
+    if plan.stale:  # the guard first, so that the hook never names a file that is not there
+        plan.guard.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(plan.guard, GUARD_SOURCE)
+    if plan.added:
+        plan.path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(plan.path, json.dumps(plan.settings, indent=2) + "\n")
 
 
 def managed(config: Path) -> list[str]:
@@ -275,13 +288,32 @@ def missing(fs: ClaudeFS, config: Path) -> list[str]:
     return out
 
 
-def uninstall(fs: ClaudeFS, config: Path, dry: bool) -> list[str]:
-    """Take the guard out of the user's settings (its deny rules, its hook, and what it added to the sandbox),
-    keeping everything else there, and remove `guard.py`. Managed settings are root's, and are only named."""
+@dataclass(frozen=True)
+class Uninstall:
+    """What taking the guard out takes: the user's settings written without it, where they hold any of it, and
+    `guard.py` removed, where it exists."""
+
+    path: Path
+    settings: dict | None  # the user's settings without the guard; None where they hold none of it
+    guard: Path | None  # guard.py, where there is one
+
+    def orders(self) -> list[str]:
+        """Each thing it does, as an order: "take …", "remove …"."""
+        out = [f"take the guard's rules and hook out of {self.path}"] if self.settings is not None else []
+        return out + ([f"remove {self.guard}"] if self.guard else [])
+
+
+def root_owned() -> list[str]:
+    """What an uninstall leaves, since it is root's to remove: the managed drop-in."""
+    return [f"{DROP_IN} is root's: remove it with `sudo rm {DROP_IN}`"] if DROP_IN.exists() else []
+
+
+def plan_uninstall(fs: ClaudeFS, config: Path) -> Uninstall:
+    """The user's settings without the guard (its deny rules, its hook, and what it added to the sandbox),
+    everything else there kept, and `guard.py` to remove. Managed settings are root's, and are only named."""
     path = settings_path(fs)
     settings = read_settings(path)
     before = json.dumps(settings, sort_keys=True)
-    out: list[str] = []
     perms = settings.get("permissions")
     if isinstance(perms, dict) and isinstance(perms.get("deny"), list):
         perms["deny"] = [r for r in perms["deny"] if r not in rules(config)]
@@ -297,15 +329,13 @@ def uninstall(fs: ClaudeFS, config: Path, dry: bool) -> list[str]:
                 fs_[key] = [p for p in fs_[key] if p != str(config.absolute())]
         if isinstance(sandbox.get("excludedCommands"), list):
             sandbox["excludedCommands"] = [x for x in sandbox["excludedCommands"] if x not in COMMANDS]
-    if json.dumps(settings, sort_keys=True) != before:
-        out.append(f"{'would take' if dry else 'take'} the guard's rules and hook out of {path}")
-        if not dry:
-            atomic_write_text(path, json.dumps(settings, indent=2) + "\n")
     g = guard_path(config)
-    if g.exists():
-        out.append(f"{'would remove' if dry else 'remove'} {g}")
-        if not dry:
-            g.unlink()
-    if DROP_IN.exists():
-        out.append(f"{DROP_IN} is root's: remove it with `sudo rm {DROP_IN}`")
-    return out
+    changed = json.dumps(settings, sort_keys=True) != before
+    return Uninstall(path, settings if changed else None, g if g.exists() else None)
+
+
+def uninstall(plan: Uninstall) -> None:
+    if plan.settings is not None:
+        atomic_write_text(plan.path, json.dumps(plan.settings, indent=2) + "\n")
+    if plan.guard:
+        plan.guard.unlink()

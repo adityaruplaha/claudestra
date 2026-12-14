@@ -172,10 +172,7 @@ class Selector:
 
 
 def _resolve_session(token: str):
-    try:
-        return _context().session(token)
-    except Refused as e:
-        raise fail(str(e)) from None
+    return _context().session(token)
 
 
 class Sessions(Selector):
@@ -400,7 +397,7 @@ class OneOf(Selector):
 
     def resolve(self, token: str) -> str:
         if token not in self.options:
-            raise fail(f"refused: {self.what} is one of {', '.join(self.options)}, not {token!r}")
+            raise Refused(f"{self.what} is one of {', '.join(self.options)}, not {token!r}")
         return token
 
 

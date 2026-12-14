@@ -20,8 +20,9 @@ from ..claude_fs import BUSY
 from ..context import Context
 from ..errors import Refused
 from ..model import SessionRecord
+from ..plan import Item, Plan
 from ..trust import tilde
-from ..vocabulary import Kind
+from ..vocabulary import Kind, Mark
 
 _tty = sys.stdout.isatty()
 
@@ -81,10 +82,6 @@ def fail(msg: str, code: int = 1) -> typer.Exit:
     return typer.Exit(code)
 
 
-def refused(e: Refused) -> typer.Exit:
-    return fail(f"refused: {e}")
-
-
 # --- formatting -----------------------------------------------------------------------------------
 
 
@@ -110,11 +107,13 @@ def label(s: SessionRecord) -> str:
     return (s.staff_file.name if s.staff_file else s.name) or "-"
 
 
-def outcome(line: str) -> Text:
-    """A runner's one-line report, coloured by its first word."""
-    word = line.split(maxsplit=1)[0] if line.strip() else ""
-    colours = {"started": "green", "stopped": "green", "running": "cyan", "cleared": "yellow", "exited": "yellow"}
-    return Text(line, style=colours.get(word, "dim" if word.startswith("would") or word == "not" else ""))
+# How a line of a plan reads at a terminal, by what it says.
+MARKS = {Mark.CHANGE: "", Mark.SAME: "dim", Mark.NOTE: "yellow"}
+
+
+def plan_line(item: Item, style: str | None = None) -> Text:
+    """A line of a plan as a terminal shows it: in the style of its mark, or in the one given."""
+    return Text(item.text, style=MARKS[item.mark] if style is None else style)
 
 
 def lines(items: list[str], style: str = "") -> None:
@@ -125,16 +124,15 @@ def lines(items: list[str], style: str = "") -> None:
 # --- pickers and confirmation -------------------------------------------------------------------------
 
 
-def go_ahead(yes: bool, dry: bool, show=None, prompt: str = "Go ahead?", console: Console | None = None):
+def go_ahead(yes: bool, dry: bool, prompt: str = "Go ahead?", console: Console | None = None):
     """An action's go_ahead (actions/base.py) for what runs outside a command's own changes, such as setup's steps
-    and the offers made at the user's terminal: print its plan, stop there for a dry run, and ask at a terminal.
-    `show` turns a plan line into what is printed, on `console` (standard output unless given). A command's own
-    changes go through output.Changes."""
+    and the offers made at the user's terminal: print its plan, on `console` (standard output unless given), stop
+    there for a dry run, and ask at a terminal. A command's own changes go through output.Changes."""
     to = console or out
 
-    def decide(plan: list[str]) -> bool:
-        for line in plan:
-            to.print(show(line) if show else Text(line))
+    def decide(plan: Plan) -> bool:
+        for item in plan.items:
+            to.print(plan_line(item))
         if dry:
             to.print(Text("dry run; nothing changed", style="dim"))
             return False
@@ -224,7 +222,7 @@ def claude_to_run(caller_kind: Kind, override: str | None) -> str:
     c = Context.current()
     if override:
         if caller_kind not in (Kind.HUMAN, Kind.LOGIN):
-            raise fail("refused: --claude is honoured for the user and the login unit only")
+            raise Refused("--claude is honoured for the user and the login unit only")
         c.claude = override
     if c.claude is None:
         raise fail("claude is not on PATH; give its path with --claude")

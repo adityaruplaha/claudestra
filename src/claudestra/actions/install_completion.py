@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from ..errors import Refused
 from ..ops import completion
+from ..plan import Did, Plan, same
 from .base import Action
 from .permissions import Anyone
 
@@ -24,8 +25,12 @@ class InstallCompletion(Action):
                 f"no completion for {self.object or 'this shell'}; name one of {', '.join(completion.SHELLS)}"
             )
 
-    def describe(self) -> list[str]:
-        return completion.install(self.object, self.context.fs.home, True)
+    def plan(self) -> Plan:
+        """The facts are each file written."""
+        steps = completion.plan_install(self.object, self.context.fs.home)
+        lines = [f"would {step.order}" for step in steps] or [same(f"completion for {self.object} is in place")]
+        return Plan.of(lines, tuple(steps))
 
-    def run(self) -> list[str]:
-        return completion.install(self.object, self.context.fs.home, False)
+    def apply(self, plan: Plan) -> Did:
+        completion.carry_out(list(plan.facts))
+        return Did.of([step.order for step in plan.facts] or [f"completion for {self.object} is in place"])

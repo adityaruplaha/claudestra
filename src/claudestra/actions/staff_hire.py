@@ -15,8 +15,9 @@ from pathlib import Path
 from ..caller import transcript_problem
 from ..errors import NeedsDescription, Refused
 from ..ops import staff as staff_ops
-from ..ops.common import log
+from ..ops.common import Logged
 from ..ops.rename import check_name
+from ..plan import Plan
 from ..portable import given_folder
 from ..trust import tilde
 from ..vocabulary import Relation
@@ -41,7 +42,7 @@ class Hire(SessionAction):
         super().__init__(session)
         self.name, self.folder, self.description = name, folder, description
         self.new = new  # a session spawn is about to begin, which has no transcript yet
-        self.plan: tuple[str, dict[str, str], str, Path] | None = None  # name, folders, description, folder here
+        self.terms: tuple[str, dict[str, str], str, Path] | None = None  # name, folders, description, folder here
         self.was_dismissed: str | None = None
 
     def check(self) -> None:
@@ -66,18 +67,19 @@ class Hire(SessionAction):
         description = (self.description or (old.description if old else None) or "").strip()
         if not description:
             raise NeedsDescription("a staffer's description says what it works on; give one with --description")
-        self.plan = (name, folders, description, here)
+        self.terms = (name, folders, description, here)
 
     @property
     def folder_here(self) -> Path:
         """The folder it will work in on this machine, which decides who may hire it (ToFolder)."""
-        here = self.plan[3] if self.plan else (self.folder or self.session.folder)
+        here = self.terms[3] if self.terms else (self.folder or self.session.folder)
         if here is None:
             raise Refused(f"the folder {self.session.id} would work in is not known; give it with --folder")
         return given_folder(here)
 
-    def describe(self) -> list[str]:
-        name, folders, description, _ = self.plan
+    def plan(self) -> Plan:
+        """The facts are the name, the folder on each machine and the description its staff file is written with."""
+        name, folders, description, _ = self.terms
         s = self.session
         again = (
             " again, from staff-dismissed.d/"
@@ -85,13 +87,19 @@ class Hire(SessionAction):
             else ""
         )
         where = ", ".join(f"{h}: {v}" for h, v in folders.items())
-        return [f"hire {s.id} ({s.name or '-'}){again} as {name!r}, working in {where}: {description}"]
+        return Plan.of(
+            [f"hire {s.id} ({s.name or '-'}){again} as {name!r}, working in {where}: {description}"],
+            (name, tuple(folders.items()), description),
+        )
 
-    def run(self) -> None:
-        c, s = self.context, self.session
-        name, folders, description, _ = self.plan
-        self.was_dismissed = staff_ops.hire(c.trust.config, s.id, name, folders, description)
-        log(self.subject, "hire", s.id, f"as {name!r}")
+    def apply(self, plan: Plan) -> None:
+        name, folders, description = plan.facts
+        self.was_dismissed = staff_ops.hire(
+            self.context.trust.config, self.session.id, name, dict(folders), description
+        )
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        return Logged(self.session.id, f"as {plan.facts[0]!r}")
 
     def undo(self) -> None:
         staff_ops.unhire(self.context.trust.config, self.session.id, self.was_dismissed)

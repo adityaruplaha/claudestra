@@ -1,0 +1,513 @@
+$ claudestra machine add elsewhere --home /home/x --machine-id 00000000000000000000000000000000 --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "elsewhere",
+      "plan": [
+        "trust.yaml: elsewhere, home /home/x, machine ID 00000000000000000000000000000000, accepting no connections"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra machine add elsewhere --home /home/x --machine-id 00000000000000000000000000000000 -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "elsewhere",
+      "plan": [
+        "trust.yaml: elsewhere, home /home/x, machine ID 00000000000000000000000000000000, accepting no connections"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra machine list
+[exit 0]
+[
+  {
+    "machine": "<HOST>",
+    "this_one": true,
+    "home": "<TMP>/home",
+    "ssh": null,
+    "autostart": []
+  },
+  {
+    "machine": "elsewhere",
+    "this_one": false,
+    "home": "/home/x",
+    "ssh": null,
+    "autostart": []
+  }
+]
+
+$ claudestra machine remove elsewhere -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "elsewhere",
+      "plan": [
+        "trust.yaml: elsewhere is no longer described"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra machine remove elsewhere -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "elsewhere",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "elsewhere is not under machines in trust.yaml",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra permissions allow session move manager --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "session move manager",
+      "plan": [
+        "trust.yaml: session move: allow manager, unlike the default"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra permissions allow session move manager -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "session move manager",
+      "plan": [
+        "trust.yaml: session move: allow manager, unlike the default"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra permissions allow session move manager -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "session move manager",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": "session move: manager is allowed it already"
+    }
+  ]
+}
+
+$ claudestra permissions deny session send user -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "session send user",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "session send cannot be denied to user; the user is never denied anything",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra permissions reset session move -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "session move",
+      "plan": [
+        "trust.yaml: session move back to the default"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra preferences set compact-when every-stop --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "compact-when",
+      "plan": [
+        "<TMP>/config/preferences.yaml: compact-when = every-stop (at every stop, so that its next start resumes from a small context)"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra preferences set compact-when every-stop -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "compact-when",
+      "plan": [
+        "<TMP>/config/preferences.yaml: compact-when = every-stop (at every stop, so that its next start resumes from a small context)"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra preferences set compact-when sometimes -y
+[exit 1]
+{"error": "refused: a value is one of when-asked, every-stop, not 'sometimes'"}
+
+$ claudestra config migrate --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "trust.yaml",
+      "plan": [
+        "staff.d/aaaaaaaa-1111-4111-8111-111111111111.yaml (one): rewritten in claudestra's layout"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra config migrate -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "trust.yaml",
+      "plan": [
+        "staff.d/aaaaaaaa-1111-4111-8111-111111111111.yaml (one): rewritten in claudestra's layout"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra config migrate -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "trust.yaml",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": "every config file is in the layout this claudestra writes"
+    }
+  ]
+}
+
+$ claudestra staff scope one folder -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra open-items add a thing to do --manager one --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "a thing to do",
+      "plan": [
+        "add to the open items of 'one': <ULID:8> a thing to do"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra open-items add a thing to do --manager one -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "a thing to do",
+      "plan": [
+        "add to the open items of 'one': <ULID:8> a thing to do"
+      ],
+      "done": true,
+      "report": [
+        "<ULID-1>"
+      ],
+      "result": "<ULID-1>",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra open-items update <ULID-1> --state waiting --waiting-on user -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "<ULID-1>",
+      "plan": [
+        "update open item <ULID:8> of 'one': state waiting, waiting_on user"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra open-items update <ULID-1> --state waiting --waiting-on user -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "<ULID-1>",
+      "plan": [
+        "update open item <ULID:8> of 'one': state waiting, waiting_on user"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra open-items list one
+[exit 0]
+[
+  {
+    "manager": "aaaaaaaa-1111-4111-8111-111111111111",
+    "id": "<ULID-1>",
+    "title": "a thing to do",
+    "state": "waiting",
+    "waiting_on": "user"
+  }
+]
+
+$ claudestra open-items delete <ULID-1> --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "<ULID-1>",
+      "plan": [
+        "delete open item <ULID:8> of 'one': a thing to do"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra open-items delete <ULID-1> -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "<ULID-1>",
+      "plan": [
+        "delete open item <ULID:8> of 'one': a thing to do"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra open-items delete <ULID-1> -y
+[exit 1]
+{"error": "refused: no open item's ULID ends <ULID-1>"}
+
+$ claudestra log
+[exit 0]
+[
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "machine",
+    "subject": "",
+    "detail": "trust.yaml: elsewhere, home /home/x, machine ID 00000000000000000000000000000000, accepting no connections"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "machine",
+    "subject": "",
+    "detail": "trust.yaml: elsewhere is no longer described"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "permissions",
+    "subject": "",
+    "detail": "trust.yaml: session move: allow manager, unlike the default"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "permissions",
+    "subject": "",
+    "detail": "trust.yaml: session move back to the default"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "preferences set",
+    "subject": "",
+    "detail": "compact-when = every-stop"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "config migrate",
+    "subject": "",
+    "detail": "staff.d/aaaaaaaa-1111-4111-8111-111111111111.yaml"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff scope",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "open-items add",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "<ULID-1> 'a thing to do'"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "open-items update",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "<ULID-1> state, waiting_on"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "open-items update",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "<ULID-1> state, waiting_on"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "open-items delete",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "<ULID-1> 'a thing to do'"
+  }
+]

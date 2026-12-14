@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from ..caller import Caller
 from ..errors import Refused
 from ..proctree import ClaudeProc
+from ..proctree import describe as describe_chain
 from ..session import Session
 from ..vocabulary import Kind
 from .base import ReadOnlyAction
@@ -20,6 +21,7 @@ class Identity:
     subject: Caller
     restricted: bool  # a Claude process is in the chain, so what is the user's alone is refused
     chain: list[ClaudeProc]  # every Claude process in the chain, nearest first
+    described: list[str]  # the whole process chain, as claudestra judged the caller by it, a line for each process
     managed_by: str | None  # for a staffer: who it answers to
     may: dict[str, list[str]]  # per verb, the staffers it may take it on
     spawn_in: str  # where it may spawn and hire sessions
@@ -41,6 +43,7 @@ class Whoami(ReadOnlyAction):
             subject,
             c.restricted,
             c.chain,
+            describe_chain(c.fs, c.origin.procs),
             c.trust.managed_by(me, c.model.sessions) if me else None,
             may,
             _spawn_in(c, subject),

@@ -10,11 +10,14 @@ import pytest
 
 from claudestra import checks
 from claudestra import claude_fs as claude_fs_mod
+from claudestra.actions.session_start import Start
+from claudestra.actions.session_stop import Stop
 from claudestra.claude_fs import KNOWN_VERSIONS
 from claudestra.errors import Refused
 from claudestra.ops import guard
 from claudestra.portable import slug
 from claudestra.session import Session
+from claudestra.vocabulary import Outcome
 
 from conftest import HERE, HOST, HUMAN, A, B, C, Home, doctor
 
@@ -223,7 +226,7 @@ def test_settings_without_the_guard_fail(home: Home):
     r = run_one(home, "guard")
     assert r.status == checks.FAIL and "claudestra install guard" in r.detail
     fs, t, _ = home.setup()
-    guard.install(fs, t.config, False)
+    guard.install(guard.plan(fs, t.config))
     assert run_one(home, "guard").status == checks.PASS
 
 
@@ -270,9 +273,9 @@ def test_an_action_refuses_when_a_check_it_needs_fails(home: Home):
     sessions.mkdir(parents=True, exist_ok=True)
     (sessions / "11.json").write_text(json.dumps({"pid": 11, "sessionId": B}))  # pid-files fails
     with pytest.raises(Refused, match=r"claudestra doctor fails pid-files \(11.json lacks"):
-        Session(A).stop().perform()
+        Stop(Session(A)).perform()
     (sessions / "11.json").unlink()
-    assert str(Session(A).stop().perform()).startswith("not here")  # the checks pass, and the stop runs
+    assert Stop(Session(A)).perform().stop.kind is Outcome.NOT_HERE  # the checks pass, and the stop runs
 
 
 def test_an_action_reads_the_config_it_was_given_for_its_checks(home: Home):
@@ -285,4 +288,4 @@ def test_an_action_reads_the_config_it_was_given_for_its_checks(home: Home):
     (w / ".claude" / "settings.json").write_text('{"remoteControlAtStartup": false}\n')
     home.acting(HUMAN)
     with pytest.raises(Refused, match="claudestra doctor fails remote-control"):
-        Session(A).start().perform()
+        Start(Session(A)).perform()

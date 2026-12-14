@@ -9,7 +9,8 @@ from __future__ import annotations
 from ..context import Context
 from ..errors import Refused
 from ..ops import open_items as items_ops
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan
 from ..session import Session
 from ..vocabulary import Relation
 from .base import SessionAction
@@ -51,28 +52,36 @@ class OpenItemReassign(SessionAction):
         if why := items_ops.owner_problem(t, c.model.sessions, self.to):
             raise Refused(f"{why}; delete the item here and have its manager add it there")
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the manager it goes to, and the specialist that holds it there."""
         c = self.context
         to = c.name_of(self.to) or self.to
         held = f", held by {c.name_of(self.held)!r}" if self.held else ""
-        return [f"reassign open item {self.ulid[-items_ops.SHORT :]} of {self.label!r} to {to!r}{held}: {self.title}"]
+        return Plan.of(
+            [f"reassign open item {self.ulid[-items_ops.SHORT :]} of {self.label!r} to {to!r}{held}: {self.title}"],
+            (self.to, self.held),
+        )
 
-    def run(self) -> None:
+    def apply(self, plan: Plan) -> None:
         cfg = self.context.trust.config
+        to, held = plan.facts
         mine = items_ops.read(cfg, self.session.id)
-        item = next(i for i in mine if i.id == self.ulid).model_copy(update={"held_by": self.held})
+        item = next(i for i in mine if i.id == self.ulid).model_copy(update={"held_by": held})
         try:  # all or nothing: written to the new file first, then taken out of the old
-            if self.to == self.session.id:
-                self.before[self.to] = items_ops.write(cfg, self.to, [item if i.id == self.ulid else i for i in mine])
+            if to == self.session.id:
+                self.before[to] = items_ops.write(cfg, to, [item if i.id == self.ulid else i for i in mine])
             else:
-                self.before[self.to] = items_ops.write(cfg, self.to, [*items_ops.read(cfg, self.to), item])
+                self.before[to] = items_ops.write(cfg, to, [*items_ops.read(cfg, to), item])
                 self.before[self.session.id] = items_ops.write(
                     cfg, self.session.id, [i for i in mine if i.id != self.ulid]
                 )
         except Exception:
             self.undo()
             raise
-        log(self.subject, "open-items reassign", self.session.id, f"{self.ulid} to {self.to}, held by {self.held}")
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        to, held = plan.facts
+        return Logged(self.session.id, f"{self.ulid} to {to}, held by {held}")
 
     def undo(self) -> None:
         for sid, before in self.before.items():

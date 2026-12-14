@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import portable
-from ..caller import Caller
 from ..claude_fs import ClaudeFS
 from ..errors import Refused, Unchanged
 from ..model import SessionRecord
@@ -27,7 +26,6 @@ from .common import (
     Journal,
     backup_dir,
     guard,
-    log,
     refuse_if_running,
     refuse_link_conflicts,
 )
@@ -129,7 +127,8 @@ def plan(
     return plan
 
 
-def apply(fs: ClaudeFS, host: str, caller: Caller, plan: MovePlan) -> None:
+def apply(fs: ClaudeFS, host: str, plan: MovePlan) -> Path:
+    """Carry out a move as planned; where the files it rewrote are backed up."""
     s, sid = plan.session, plan.session.session_id
     refuse_if_running(fs, s)  # again: the user may have resumed it while the plan was shown
     backup = backup_dir("move", sid)
@@ -168,7 +167,6 @@ def apply(fs: ClaudeFS, host: str, caller: Caller, plan: MovePlan) -> None:
         for p in plan.job_states:
             if (copy := backup / f"job-{p.parent.name}-state.json").exists():
                 shutil.copy2(copy, p)
-        log(caller, "move-failed", sid, f"{e}; undone" + (f", except {stuck}" if stuck else ""))
         raise Refused(
             f"the move failed ({e}); everything was put back"
             + (f", except: {'; '.join(stuck)}" if stuck else "")
@@ -178,4 +176,4 @@ def apply(fs: ClaudeFS, host: str, caller: Caller, plan: MovePlan) -> None:
         for d in sorted((p for p in a.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
             d.rmdir()
         a.rmdir()
-    log(caller, "move", sid, f"{s.homes[0]} -> {plan.dest_slug}; backups in {backup}")
+    return backup

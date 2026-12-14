@@ -6,14 +6,19 @@ from __future__ import annotations
 from typing import Annotated
 
 import typer
-from rich.text import Text
 
+from ..actions.base import Action
+from ..actions.install_completion import InstallCompletion
+from ..actions.install_guard import InstallGuard
+from ..actions.install_login_unit import InstallUnit
+from ..actions.install_remote_control import EnableRemoteControl
+from ..context import Context
 from ..errors import Refused
 from ..ops import completion as completion_ops
 from ..ops import guard as guard_ops
-from .base import Ctx, install_app
+from .base import install_app
 from .output import Changes
-from .ui import OPTIONS, fail, refused
+from .ui import OPTIONS, fail
 
 ShellArg = Annotated[
     str | None, typer.Argument(help="zsh, bash or fish; default: the user's shell.", show_default=False)
@@ -23,19 +28,14 @@ ShellArg = Annotated[
 @install_app.command("login-unit")
 def install_unit(ctx: typer.Context) -> Changes:
     """Install the login unit, which runs `claudestra autostart` at login (the user only; docs/architecture.md §7)."""
-    c: Ctx = ctx.obj
-    return _installed("login-unit", c.install_login_unit())
+    return _installed("login-unit", InstallUnit())
 
 
-def _installed(part: str, action) -> Changes:
+def _installed(part: str, action: Action) -> Changes:
     """One part installed, as one action; what it did said in green."""
     changes = Changes()
-    changes.one(part, action, show=green)
+    changes.one(part, action, style="green")
     return changes
-
-
-def green(line: str) -> Text:
-    return Text(line, style="green")
 
 
 @install_app.command("guard")
@@ -46,20 +46,19 @@ def install_guard(
     ] = False,
 ) -> Changes | None:
     """Keep sessions out of claudestra's config: deny rules and a hook in Claude Code's user settings (anyone)."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     if managed:
         if OPTIONS.json:
             raise fail("--managed prints text to paste; it has no JSON form")
         print("\n".join(guard_ops.managed(c.trust.config)))  # unwrapped, to be pasted
         return None
-    return _installed("guard", c.install_guard())
+    return _installed("guard", InstallGuard())
 
 
 @install_app.command("remote-control")
 def enable_remote_control(ctx: typer.Context) -> Changes:
     """Turn Remote Control on for every session, which claudestra requires (the user only)."""
-    c: Ctx = ctx.obj
-    return _installed("remote-control", c.enable_remote_control())
+    return _installed("remote-control", EnableRemoteControl())
 
 
 @install_app.command("completion")
@@ -76,8 +75,7 @@ def install_completion(
             raise fail("--print prints a script; it has no JSON form")
         shell = shell or completion_ops.user_shell()
         if shell not in completion_ops.SHELLS:
-            raise refused(Refused(f"no completion script for {shell!r}; choose zsh, bash or fish"))
+            raise Refused(f"no completion script for {shell!r}; choose zsh, bash or fish")
         print(completion_ops.script(shell), end="")
         return None
-    c: Ctx = ctx.obj
-    return _installed("completion", c.install_completion(shell))
+    return _installed("completion", InstallCompletion(shell))

@@ -1,0 +1,169 @@
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run session move on 'one': its relation to it is none; session move needs one of: device over a manager, user
+
+$ claudestra trash add cccccccc-3333-4333-8333-333333333333 --recent-minutes 0 -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused   name-cccc: session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run trash add on 'name-cccc': its relation to it is none; trash add needs one of: device over a session not on the staff, user
+
+$ claudestra session stop one -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused   one: session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run session stop on 'one': its relation to it is none; session stop needs one of: device over a manager, device over an unmanaged specialist, manager, user
+
+$ claudestra session rename aaaaaaaa-1111-4111-8111-111111111111 another -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run session rename on 'one': its relation to it is none; session rename needs one of: device over a managed specialist, device over a manager, device over an unmanaged specialist, manager, user
+
+$ claudestra staff scope one device -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: giving or taking away device scope is for the user at a terminal; the caller is session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope)
+
+$ claudestra staff rotate one --reason r --prompt p -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run staff rotate on 'one': its relation to it is none; staff rotate needs one of: device over an unmanaged specialist, manager, user
+
+$ claudestra staff dismiss nobody -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+no session matches 'nobody'
+
+$ claudestra session show nosuch
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+no session matches 'nosuch'
+
+$ claudestra session start one --claude /bin/sh -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: --claude is honoured for the user and the login unit only
+
+$ claudestra session spawn <TMP>/home/w --name n --prompt p --claude /bin/sh -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: --claude is honoured for the user and the login unit only
+
+$ claudestra session spawn <TMP>/home/w --name n --prompt p -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: a staffer's description says what it works on; give one with --description
+
+$ claudestra session fetch aaaaaaaa-1111-4111-8111-111111111111 nowhere -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: nowhere is not under machines in trust.yaml
+
+$ claudestra install login-unit -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: install login-unit is for the user at a terminal; the caller is session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope)
+
+$ claudestra trash purge --older-than 1 -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: trash purge is for the user at a terminal; the caller is session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope)
+nothing in the trash passes those filters
+
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+give the folder; claudestra picks it from a list only at a terminal
+
+$ claudestra session nosuchcommand
+[exit 2]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+Usage: root session [OPTIONS] COMMAND [ARGS]...
+Try 'root session -h' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such command 'nosuchcommand'.                                             │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+$ claudestra install guard --print
+[exit 2]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+Usage: root install guard [OPTIONS]
+Try 'root install guard -h' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No such option: --print                                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+$ claudestra install completion tcsh --print
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+refused: no completion script for 'tcsh'; choose zsh, bash or fish
+
+$ claudestra session start one -y
+[exit 1]
+refused   one: claudestra doctor fails remote-control (nothing turns it on, so it is left to Claude Code's default; propose `claudestra install remote-control` to the user)
+
+$ claudestra session start one x -y
+[exit 1]
+refused   one: claudestra doctor fails remote-control (nothing turns it on, so it is left to Claude Code's default; propose `claudestra install remote-control` to the user)
+refused   x: claudestra doctor fails remote-control (nothing turns it on, so it is left to Claude Code's default; propose `claudestra install remote-control` to the user)
+
+$ claudestra session spawn <TMP>/home/w --name n --prompt p -y
+[exit 1]
+refused: claudestra doctor fails remote-control (nothing turns it on, so it is left to Claude Code's default; propose `claudestra install remote-control` to the user)
+
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x --dry-run
+[exit 0]
+move aaaaaaaa-1111-4111-8111-111111111111 from ~/w to ~/x
+  move   ~/.claude/projects/<TMP>-home-w/aaaaaaaa-1111-4111-8111-111111111111.jsonl -> ~/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl
+  cwd    1 x ~/w
+  staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: folder for this host
+dry run; nothing changed
+
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x -y
+[exit 1]
+refused: the config has errors; see `claudestra config check`
+
+$ claudestra trash add aaaaaaaa-1111-4111-8111-111111111111 cccccccc-3333-4333-8333-333333333333 --recent-minutes 0 -y
+[exit 1]
+refused   one: the config has errors; see `claudestra config check`
+refused   name-cccc: the config has errors; see `claudestra config check`
+
+$ claudestra staff scope one folder -y
+[exit 1]
+refused: the config has errors; see `claudestra config check`
+
+$ claudestra install guard --dry-run
+[exit 0]
+would write <TMP>/config/guard.py
+would add to <TMP>/home/.claude/settings.json:
+    permissions.deny: Read(//home/*/.config/claudestra/**)
+    permissions.deny: Edit(//home/*/.config/claudestra/**)
+    permissions.deny: Read(/<TMP>/config/**)
+    permissions.deny: Edit(/<TMP>/config/**)
+    hooks.PreToolUse: <PYTHON> -I -S <TMP>/config/guard.py, on Bash|Read|Edit|MultiEdit|Write|NotebookEdit|Grep|Glob
+dry run; nothing changed
+
+$ claudestra session list
+[exit 0]
+<HOST>: 3 sessions, 0 running
+session  name  state  claude  folder  size  context  compacted  age  last active
+bbbbbbbb  x  stopped  -  ~/w  <SIZE>  -  0  -  <TIME>  staff
+aaaaaaaa  one  stopped  -  ~/w  <SIZE>  -  0  -  <TIME>  staff
+cccccccc  name-cccc  stopped  -  ~/w  <SIZE>  -  0  -  <TIME>

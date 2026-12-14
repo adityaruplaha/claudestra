@@ -4,6 +4,8 @@ user's alone; it replaces this process with tmux."""
 from __future__ import annotations
 
 from ..errors import Refused
+from ..ops.common import Logged
+from ..plan import Plan
 from ..runners import TMUX_SESSION
 from ..vocabulary import Kind
 from .base import Action
@@ -29,9 +31,16 @@ class Attach(Action):
             raise Refused(f"{self.name!r} has no window in claudestra's tmux; start it with `claudestra session start`")
         self.window = w.id
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
         at = f", at {self.name}'s window" if self.object else ""
-        return [f"attach to tmux session {TMUX_SESSION}{at}"]
+        return Plan.of([f"attach to tmux session {TMUX_SESSION}{at}"], self.window)
 
-    def run(self) -> None:
-        self.context.tmux.attach(self.window)
+    @property
+    def about(self) -> str:
+        return self.object or ""
+
+    def apply(self, plan: Plan) -> None:
+        self.context.tmux.attach(plan.facts)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        return Logged(self.about, f"tmux session {TMUX_SESSION}")

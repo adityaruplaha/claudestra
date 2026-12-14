@@ -26,6 +26,20 @@ from conftest import HOST, HUMAN, A, B, C, Home, aged, far_side
 # --- the process chain and the login caller ---------------------------------------------------------
 
 
+BY = HUMAN.describe()  # who a transfer is carried out for, as the other machine's log names them
+
+
+def send(fs, machines, t, s, lt, dest, copy_memory: bool = False) -> transfer.TransferPlan:
+    """Plan a send and carry it out, as `session send` does once its plan is agreed to."""
+    return transfer.send(fs, HOST, lt, BY, transfer.plan_send(fs, HOST, machines, t, s, lt, dest, None, copy_memory))
+
+
+def fetch(fs, machines, t, sid, lt, src, dest, folders, copy_memory: bool = False) -> transfer.TransferPlan:
+    """Plan a fetch and carry it out, as `session fetch` does once its plan is agreed to."""
+    fetching = transfer.plan_fetch(fs, HOST, machines, t, sid, lt, src, dest, folders, copy_memory)
+    return transfer.fetch(fs, HOST, lt, BY, fetching)
+
+
 def called(fs, terminal: bool) -> Origin:
     """The origin of a call from process 30 of the fixture /proc, at a terminal or not."""
     return dataclasses.replace(Origin.read(fs, 30), terminal=terminal)
@@ -135,7 +149,7 @@ def test_move_carries_every_store_and_rewrites_cwd(home: Home):
     fs, t, m = home.setup()
     plan = move_ops.plan(fs, HOST, t, m.sessions[A], dst, None)
     assert plan.cwd_changes == {str(src): 3, str(src / "sub"): 1}
-    move_ops.apply(fs, HOST, HUMAN, plan)
+    move_ops.apply(fs, HOST, plan)
 
     new = home.projects / slug(dst)
     assert not tr.exists() and (new / f"{A}.jsonl").exists()
@@ -169,7 +183,7 @@ def test_move_failing_part_way_puts_everything_back(home: Home, monkeypatch: pyt
 
     monkeypatch.setattr(portable, "move_into", flaky)
     with pytest.raises(Refused, match="put back"):
-        move_ops.apply(fs, HOST, HUMAN, plan)
+        move_ops.apply(fs, HOST, plan)
     monkeypatch.setattr(portable, "move_into", real)
     assert tr.read_bytes() == before and (tr.parent / A / "custom-title.json").exists()
     assert not (home.projects / slug(dst) / f"{A}.jsonl").exists()
@@ -203,18 +217,18 @@ def test_trash_restore_purge(home: Home):
     (fh := home.home / ".claude" / "file-history" / B).mkdir(parents=True)
     (fh / "f@v1").write_text("x")
     fs, t, m = home.setup()
-    trash_ops.apply(fs, HUMAN, trash_ops.plan(fs, t, m.sessions[B], recent_minutes=10))
+    trash_ops.apply(fs, trash_ops.plan(fs, t, m.sessions[B], recent_minutes=10))
     assert not tr.exists() and not fh.exists()
-    trash_ops.restore(fs, HUMAN, B[:8], dry=False)
+    trash_ops.restore(trash_ops.plan_restore(fs, B[:8]))
     assert tr.exists() and (fh / "f@v1").exists() and trash_ops.entries(fs) == []
 
     aged(tr)
     fs, t, m = home.setup()
-    entry = trash_ops.apply(fs, HUMAN, trash_ops.plan(fs, t, m.sessions[B], 10))
+    entry = trash_ops.apply(fs, trash_ops.plan(fs, t, m.sessions[B], 10))
     os.utime(entry, (0, 0))
     doomed = trash_ops.purgeable(fs, trash_ops.Choice(older_than_days=1))
     assert doomed == [entry]
-    trash_ops.purge(fs, HUMAN, doomed)
+    trash_ops.purge(fs, doomed)
     assert not entry.exists()
 
 
@@ -275,10 +289,10 @@ def test_trash_failing_part_way_then_restore(home: Home, monkeypatch: pytest.Mon
 
     monkeypatch.setattr(portable, "move_into", flaky)
     with pytest.raises(OSError):
-        trash_ops.apply(fs, HUMAN, plan)
+        trash_ops.apply(fs, plan)
     monkeypatch.setattr(portable, "move_into", real)
     assert not tr.exists() and fh.exists()  # the first move happened, the manifest records it
-    trash_ops.restore(fs, HUMAN, B[:8], dry=False)
+    trash_ops.restore(trash_ops.plan_restore(fs, B[:8]))
     assert tr.exists() and fh.exists()
 
 
@@ -317,11 +331,10 @@ def test_send_then_fetch_round_trip(home: Home, tmp_path: Path):
     )
     home.staff_file(A, "a", {HOST: "~/work", lt.hostname: "~/dest"})
     fs, t, m = home.setup()
-    with pytest.raises(Refused, match="confirm"):
-        transfer.send(fs, HOST, machines, t, HUMAN, m.sessions[A], lt, None, None, False, lambda sid: False)
-    assert tr.exists()
+    sending = transfer.plan_send(fs, HOST, machines, t, m.sessions[A], lt, None, None)
+    assert tr.exists()  # planned, and nothing has moved
 
-    plan = transfer.send(fs, HOST, machines, t, HUMAN, m.sessions[A], lt, None, None, False, lambda sid: sid == A)
+    plan = transfer.send(fs, HOST, lt, BY, sending)
     landed = far_home / ".claude" / "projects" / slug(far_home / "dest") / f"{A}.jsonl"
     assert plan.cwd_changes and landed.exists() and not tr.exists()
     assert json.loads(landed.read_text())["cwd"] == str(far_home / "dest")
@@ -330,7 +343,7 @@ def test_send_then_fetch_round_trip(home: Home, tmp_path: Path):
     assert trash_ops.why(left) == f"moved to {lt.hostname} by send"
 
     fs, t, _ = home.setup()
-    transfer.fetch(fs, HOST, machines, t, HUMAN, A, lt, None, home.home / "work", t.staff[0].folders, False)
+    fetch(fs, machines, t, A, lt, None, home.home / "work", t.staff[0].folders)
     assert json.loads(tr.read_text())["cwd"] == str(home.home / "work") and not landed.exists()
     [far_entry] = (far_home / ".claude" / portable.TRASH).iterdir()  # and the one a fetch leaves there
     assert trash_ops.manifest(far_entry).moved_to == HOST
@@ -351,13 +364,13 @@ def test_send_and_fetch_copy_memory_only_when_asked_adding_what_is_missing(home:
     (there_mem / "MEMORY.md").write_text("theirs\n")
     fs, t, m = home.setup()
     with pytest.raises(Refused, match="differs at the destination"):
-        transfer.send(fs, HOST, machines, t, HUMAN, m.sessions[A], lt, None, None, False, lambda sid: True, True)
+        send(fs, machines, t, m.sessions[A], lt, None, copy_memory=True)
     (there_mem / "MEMORY.md").unlink()
-    plan = transfer.send(fs, HOST, machines, t, HUMAN, m.sessions[A], lt, None, None, False, lambda sid: True, True)
+    plan = send(fs, machines, t, m.sessions[A], lt, None, copy_memory=True)
     assert plan.memory and (there_mem / "MEMORY.md").read_text() == "index\n" and (here_mem / "MEMORY.md").exists()
     (there_mem / "notes.md").write_text("from there\n")
     fs, t, _ = home.setup()
-    transfer.fetch(fs, HOST, machines, t, HUMAN, A, lt, None, work, t.staff[0].folders, False, True)
+    fetch(fs, machines, t, A, lt, None, work, t.staff[0].folders, copy_memory=True)
     assert (here_mem / "notes.md").read_text() == "from there\n"
 
 
@@ -374,9 +387,7 @@ def test_send_failing_at_the_push_takes_back_what_arrived(home: Home, tmp_path: 
 
     monkeypatch.setattr(lt, "push", half_push)
     with pytest.raises(Refused, match="copy there was moved to its trash"):
-        transfer.send(
-            fs, HOST, machines, t, HUMAN, m.sessions[A], lt, str(far_home / "dest"), None, False, lambda sid: True
-        )
+        send(fs, machines, t, m.sessions[A], lt, str(far_home / "dest"))
     assert tr.exists() and not list((far_home / ".claude" / "projects").glob(f"*/{A}.jsonl"))
 
 
@@ -396,7 +407,7 @@ def test_fetch_failing_at_the_far_trash_leaves_nothing_here(
         lambda req: (_ for _ in ()).throw(Refused("ssh dropped")) if req["action"] == "trash" else real(req),
     )
     with pytest.raises(Refused, match="nothing changed"):
-        transfer.fetch(fs, HOST, machines, t, HUMAN, A, lt, str(far_home / "src"), home.folder("here"), {}, False)
+        fetch(fs, machines, t, A, lt, str(far_home / "src"), home.folder("here"), {})
     assert far_tr.exists() and not list(home.projects.glob(f"*/{A}.jsonl"))
 
 
@@ -405,12 +416,12 @@ def test_transfer_refuses_another_machine_or_one_that_accepts_no_connections(hom
     fs, t, m = home.setup()
     lt, wrong, far_home = far_side(tmp_path, machine_id="0" * 32)
     with pytest.raises(Refused, match="far side"):
-        transfer.send(fs, HOST, wrong, t, HUMAN, m.sessions[A], lt, str(far_home), None, True, lambda s: True)
+        transfer.plan_send(fs, HOST, wrong, t, m.sessions[A], lt, str(far_home), None)
     lt, closed, far_home = far_side(tmp_path / "2", ssh=None)
     with pytest.raises(Refused, match="accepts no connections"):
-        transfer.send(fs, HOST, closed, t, HUMAN, m.sessions[A], lt, str(far_home), None, True, lambda s: True)
+        transfer.plan_send(fs, HOST, closed, t, m.sessions[A], lt, str(far_home), None)
     with pytest.raises(Refused, match="full session ID"):
-        transfer.fetch(fs, HOST, closed, t, HUMAN, "", lt, None, None, {}, True)
+        transfer.plan_fetch(fs, HOST, closed, t, "", lt, None, None, {})
     assert tr.exists()
 
 

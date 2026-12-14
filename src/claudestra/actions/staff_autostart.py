@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from ..errors import Refused, Unchanged
 from ..ops import trust_file
+from ..plan import Plan
 from ..session import Session
 from ..vocabulary import Relation
 from .base import Action
@@ -50,13 +51,22 @@ class StaffAutostart(Action):
         super().authorize()
         on_this_machine(self, self.object, self._host())
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the machine, and whether it starts at login there."""
         sid = self.object
         how = "starts" if self.add else "no longer starts"
-        return [f"trust.yaml: {sid} ({self.context.name_of(sid) or '-'}) {how} at login on {self._host()}"]
+        return Plan.of(
+            [f"trust.yaml: {sid} ({self.context.name_of(sid) or '-'}) {how} at login on {self._host()}"],
+            (self._host(), self.add),
+        )
 
-    def run(self) -> None:
-        self.before = trust_file.change(trust_file.set_autostart(self._host(), self.object, self.add))
+    @property
+    def about(self) -> str:
+        return self.object
+
+    def apply(self, plan: Plan) -> None:
+        host, add = plan.facts
+        self.before = trust_file.change(trust_file.set_autostart(host, self.object, add))
 
     def undo(self) -> None:
         trust_file.restore(self.before)

@@ -21,6 +21,8 @@ from .. import config
 from ..config_file import ConfigFile, Read
 from ..errors import Refused, Unchanged
 from ..ops import migrate
+from ..ops.common import Logged
+from ..plan import Plan
 from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
@@ -95,27 +97,33 @@ class ConfigMigrate(Action):
                 "config folder sync, then migrate"
             )
 
-    def describe(self) -> list[str]:
-        plan = []
+    def plan(self) -> Plan:
+        """The facts are the files written afresh, each with the text it holds."""
+        lines = []
         for d in self.due:
             if d.outdated:
-                plan.append(f"{d.label}: version {d.read.version} becomes version {d.kind.layout.version}")
-                plan += [f"  {line}" for line in d.read.changed]
+                lines.append(f"{d.label}: version {d.read.version} becomes version {d.kind.layout.version}")
+                lines += [f"  {line}" for line in d.read.changed]
             if d.foreign:
                 name = self.context.name_of(d.path.stem)
                 dropped = "; its comments go" if commented(d.read.text or "") else ""
-                plan.append(f"{d.label}{f' ({name})' if name else ''}: rewritten in claudestra's layout{dropped}")
-        return plan
+                lines.append(f"{d.label}{f' ({name})' if name else ''}: rewritten in claudestra's layout{dropped}")
+        return Plan.of(lines, tuple((d.path, d.read.text) for d in self.due))
 
-    def run(self) -> None:
+    def apply(self, plan: Plan) -> None:
         c = self.context
+        due = {d.path: d for d in self.due}
         try:
-            for d in self.due:
+            for path, _ in plan.facts:
+                d = due[path]
                 before, _ = d.kind.migrate(d.path, c.name_of)
                 self.before.append((d, before))
         except Exception:
             self.undo()
             raise
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        return Logged("", ", ".join(d.label for d in self.due))
 
     def undo(self) -> None:
         for d, before in self.before:

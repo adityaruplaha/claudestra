@@ -7,12 +7,8 @@ a machine trust.yaml does not yet describe needs the guard as much as any. Nothi
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
-
-from ..errors import Refused
 from ..ops import guard as guard_ops
-from ..ops.common import locked
+from ..plan import Did, Plan, same
 from .base import Action
 from .permissions import Anyone
 
@@ -21,20 +17,14 @@ class InstallGuard(Action):
     verb = "install guard"
     who = Anyone("it only adds protection")
     needs: list[str] = []
+    asks_who = False  # the plugin runs it as each session starts, whoever that is and whatever the config holds
 
-    def describe(self) -> list[str]:
-        return guard_ops.install(self.context.fs, self.context.trust.config, True)
+    def plan(self) -> Plan:
+        """The facts are what putting the guard in place takes."""
+        install = guard_ops.plan(self.context.fs, self.context.trust.config)
+        return Plan.of(install.describe() if install.needed else [same(install.describe()[0])], install)
 
-    def run(self) -> list[str]:
+    def apply(self, plan: Plan) -> Did:
         """The plan was shown before it ran, so it says only that it is done."""
-        guard_ops.install(self.context.fs, self.context.trust.config, False)
-        return ["the guard is in place"]
-
-    def perform(self, go_ahead: Callable[[list[str]], bool] = lambda plan: True) -> Any:
-        plan = self.describe()
-        if not go_ahead(plan):
-            return None
-        with locked():
-            if self.describe() != plan:
-                raise Refused("something changed while you were deciding; run it again to see the new plan")
-            return self.run()
+        guard_ops.install(plan.facts)
+        return Did(("the guard is in place",))

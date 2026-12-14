@@ -157,7 +157,8 @@ class Transfer(StrEnum):
 
 
 class Outcome(StrEnum):
-    """How a start or a stop ended, or would. The value is how claudestra's log writes it."""
+    """How an action's work ended: the ways a start or a stop ends, or would, and `failed` for any action that
+    raised before it was done. The value is how claudestra's log writes it."""
 
     RUNNING = "running"
     WOULD_START = "would start"
@@ -169,3 +170,22 @@ class Outcome(StrEnum):
     CLEARED = "cleared"
     WOULD_STOP = "would stop"
     STOPPED = "stopped"
+    FAILED = "failed"  # the action raised before it was done
+
+
+class Mark(StrEnum):
+    """What a line of a plan says."""
+
+    CHANGE = "change"  # something the action does
+    SAME = "same"  # something that holds already, which it leaves as it is
+    NOTE = "note"  # something to know before agreeing: a warning, or what is kept
+
+
+class Effort(StrEnum):
+    """How hard a session thinks, as `claude --effort` takes it."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    XHIGH = "xhigh"
+    MAX = "max"

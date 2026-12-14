@@ -35,8 +35,10 @@ from . import (
     NotHere,
     Running,
     Started,
+    StartPlan,
     StartResult,
     Stopped,
+    StopPlan,
     StopResult,
     Unconfirmed,
     WouldClear,
@@ -240,9 +242,9 @@ def drop_claude_env() -> None:
         del os.environ[k]
 
 
-def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str | None, dry: bool) -> StartResult:
-    """Resume the session in a window of its own, named by its session ID. Who may is the action's to
-    decide (actions/start.py); this checks only that it can be done."""
+def plan_start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str | None) -> StartPlan:
+    """What starting the session would run, refusing what cannot be started; nothing, for one that runs in its
+    window already. Who may is the action's to decide (actions/session_start.py)."""
     w = t.window(launch.session)
     if w and not w.dead:
         return Running(launch.name)
@@ -263,18 +265,24 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str | None, 
         raise Refused(
             f"claude is not at {claude}; if the login unit named that path, reinstall it with `claudestra install login-unit`"
         )
-
     if launch.new:
         argv = [claude, "--session-id", launch.session, "--name", launch.name, "--remote-control", launch.name]
         argv += launch.settings.options()
         argv += [launch.prompt] if launch.prompt else []
     else:
         argv = [claude, "--resume", launch.session, "--remote-control", launch.name]
+        argv += launch.settings.options()
+    return WouldStart(launch.name, launch.folder, tuple(argv))
+
+
+def start(fs: ClaudeFS, t: Tmux, launch: Launch, would: StartPlan) -> StartResult:
+    """Run the session as planned, in a window of its own, named by its session ID: resumed, or begun if it is
+    new. One that runs already is left as it is."""
+    if isinstance(would, Running):
+        return would
     env = {v: os.environ[v] for v in DESKTOP_VARS if os.environ.get(v)}
-    if dry:
-        return WouldStart(launch.name, launch.folder, tuple(argv))
     drop_claude_env()
-    if w:
+    if w := t.window(launch.session):  # the window an earlier run of it exited in
         wid = w.id
         t.hold(wid, launch.session)
     else:
@@ -283,9 +291,8 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str | None, 
     # Asked of the server only now that it exists: one started earlier, by anyone, may hold them.
     # PATH goes on env's command line: the shell tmux runs the command in, and tmux itself, would
     # otherwise put back their own.
-    command = shlex.join(
-        ["env", *(x for n in sorted(set(t.claude_vars())) for x in ("-u", n)), f"PATH={launch_path(claude)}", *argv]
-    )
+    path = f"PATH={launch_path(would.argv[0])}"
+    command = shlex.join(["env", *(x for n in sorted(set(t.claude_vars())) for x in ("-u", n)), path, *would.argv])
     t.respawn(wid, launch.folder, env, command)
 
     def outcome() -> StartResult | None:
@@ -298,21 +305,30 @@ def start(fs: ClaudeFS, host: str, t: Tmux, launch: Launch, claude: str | None, 
     return t.clock.wait_until(outcome, STARTUP_WAIT) or Unconfirmed(launch.name, STARTUP_WAIT)
 
 
-def stop(fs: ClaudeFS, t: Tmux, sid: str, name: str, dry: bool, force: bool) -> StopResult:
-    """Stop the session's window: two Ctrl-Cs, then SIGTERM. Who may is the action's to decide."""
+def plan_stop(fs: ClaudeFS, t: Tmux, sid: str, name: str, force: bool) -> StopPlan:
+    """What stopping the session would do to its window, refusing one in the middle of a turn unless forced. Who
+    may is the action's to decide."""
     w = t.window(sid)
     if not w:
         return NotHere(name, portable.running_pid(fs.sessions, fs.proc, sid))
     if w.dead:
-        if dry:
-            return WouldClear(name, w.status)
-        t.kill_window(w.id)
-        return Cleared(name, w.status)
+        return WouldClear(name, w.status)
     pf = fs.live_pid_file(w.pid) if w.pid else None
     if pf and pf.get("status") == BUSY and not force:
         raise Refused(f"{name!r} is in the middle of a turn; wait, or pass --force")
-    if dry:
-        return WouldStop(name, w.pid)
+    return WouldStop(name, w.pid)
+
+
+def stop(t: Tmux, sid: str, would: StopPlan) -> StopResult:
+    """Stop the session's window as planned: two Ctrl-Cs, then SIGTERM; or clear away the window of one that had
+    exited. One with no window is left as it is."""
+    w = t.window(sid)
+    if isinstance(would, NotHere) or w is None:
+        return would if isinstance(would, NotHere) else Stopped(would.name)
+    name = would.name
+    if isinstance(would, WouldClear):
+        t.kill_window(w.id)
+        return Cleared(name, would.status)
 
     def gone() -> bool:
         now = t.window(sid)

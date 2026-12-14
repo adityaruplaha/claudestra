@@ -13,6 +13,7 @@ from typing import Annotated
 import typer
 
 from ..actions.tags import Tags
+from ..actions.tags_list import TagsList
 from ..context import Context
 from ..trust import tilde
 from ..vocabulary import Tag
@@ -44,20 +45,22 @@ def _now(target: Path | str, host: str | None) -> frozenset[str]:
 
 
 def _list() -> Shown:
-    c = Context.current()
-    rows = [("folder", f, h, tags) for h, entries in c.trust.protected_raw.items() for f, tags in entries]
-    rows += [("session", sid, c.name_of(sid) or "-", tags) for sid, tags in c.trust.session_tags.items()]
     return listing.Listing(
         [
-            listing.Column("", lambda r: listing.dim(r[0])),
-            listing.Column("session", lambda r: listing.short_id(r[1]) if r[0] == "session" else ""),
-            listing.Column("folder or name", lambda r: listing.name(r[1] if r[0] == "folder" else r[2])),
-            listing.Column("machine", lambda r: r[2] if r[0] == "folder" else ""),
-            listing.Column("tags", lambda r: listing.tag_set(r[3])),
+            listing.Column("", lambda r: listing.dim(r.kind)),
+            listing.Column("session", lambda r: listing.short_id(r.target) if r.kind == "session" else ""),
+            listing.Column("folder or name", lambda r: listing.name(r.target if r.kind == "folder" else r.beside)),
+            listing.Column("machine", lambda r: r.beside if r.kind == "folder" else ""),
+            listing.Column("tags", lambda r: listing.tag_set(r.tags)),
         ],
-        lambda r: {"kind": r[0], r[0]: r[1], "machine" if r[0] == "folder" else "name": r[2], "tags": sorted(r[3])},
+        lambda r: {
+            "kind": r.kind,
+            r.kind: r.target,
+            "machine" if r.kind == "folder" else "name": r.beside,
+            "tags": sorted(r.tags),
+        },
         empty="nothing is tagged",
-    ).of(rows)
+    ).of(TagsList().perform())
 
 
 @app.command()
@@ -101,10 +104,10 @@ def tags(
         now = _now(picked[0], machine)
         wanted = _tags(set_) if set_ is not None else frozenset(TICK.where(checked=now, none=True).get())
         done = Changes()
-        done.one(str(picked[0]), Tags(picked[0], wanted - now, now - wanted, machine))
+        done.one(str(picked[0]), Tags(picked[0], add=wanted - now, remove=now - wanted, host=machine))
         return done
     return Changes().each(
-        [(str(t), lambda t=t: Tags(t, _tags(add), _tags(remove), machine)) for t in picked],
+        [(str(t), lambda t=t: Tags(t, add=_tags(add), remove=_tags(remove), host=machine)) for t in picked],
         "Change the tags of {}?",
         "tagged",
     )

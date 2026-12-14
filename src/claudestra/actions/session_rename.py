@@ -10,7 +10,8 @@ from __future__ import annotations
 from ..errors import Refused
 from ..ops import rename as rename_ops
 from ..ops import staff as staff_ops
-from ..ops.common import log, refuse_if_running
+from ..ops.common import Logged, refuse_if_running
+from ..plan import Plan
 from ..runners import tmux as runner
 from ..vocabulary import Relation
 from .base import FS_CHECKS, SessionAction
@@ -50,23 +51,31 @@ class Rename(SessionAction):
         s = self.session
         return self.context.staffer(s.id) if s.on_staff else None
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the title it has, the one it gets, and the window that is typed into, if it runs."""
         s, st = self.session, self.staffer
         how = f", by typing /rename into its window {self.window.id}" if self.window else ""
         staff_file = f" (and its staff file {st.staff_file.file.name})" if st else ""
-        return [f"rename {s.id}: {s.name!r} -> {self.new!r}{how}{staff_file}"]
+        return Plan.of(
+            [f"rename {s.id}: {s.name!r} -> {self.new!r}{how}{staff_file}"],
+            (s.name, self.new, self.window.id if self.window else None),
+        )
 
-    def run(self) -> None:
+    def apply(self, plan: Plan) -> None:
         c, s, st = self.context, self.session, self.staffer
+        _, new, _ = plan.facts
         self.old, self.old_staff_name = s.name, st.staff_name if st else None
         if self.window is None:
-            rename_ops.write(c.fs, self.subject, s.record, self.new)
+            rename_ops.write(c.fs, s.record, new)
             return
         title = s.transcript.parent / s.id / "custom-title.json"
-        runner.rename_in_window(c.fs, c.tmux, s.id, title, self.window, self.new)
+        runner.rename_in_window(c.fs, c.tmux, s.id, title, self.window, new)
         if st:
-            staff_ops.set_name(st.staff_file.file, self.new)
-        log(self.subject, "rename", s.id, f"{self.old!r} -> {self.new!r} (typed into {self.window.id})")
+            staff_ops.set_name(st.staff_file.file, new)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        old, new, window = plan.facts
+        return Logged(self.session.id, f"{old!r} -> {new!r}" + (f" (typed into {window})" if window else ""))
 
     def undo(self) -> None:
         """Put the session's title back, and its staff file's name, each to what it was."""
@@ -75,7 +84,7 @@ class Rename(SessionAction):
         staff_name = self.old_staff_name
         self.name = self.old
         self.check()
-        self.run()
+        self.apply(self.plan())
         self.context.refresh()
         if staff_name is not None and (st := self.staffer) is not None:
             staff_ops.set_name(st.staff_file.file, staff_name)

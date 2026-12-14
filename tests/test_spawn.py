@@ -12,6 +12,7 @@ import yaml
 from claudestra.actions.session_spawn import Spawn
 from claudestra.caller import Caller
 from claudestra.errors import Refused
+from claudestra.runners import sentence
 from claudestra.schema import LaunchSettings
 
 from conftest import HERE, HUMAN, A, Home, argv
@@ -21,7 +22,7 @@ def test_it_begins_a_session_under_a_chosen_id_with_its_name_and_prompt(home: Ho
     tmp, claude = server
     home.acting(HUMAN)
     s = Spawn(home.folder("w"), "look", "helper")
-    assert "started" in s.perform()
+    assert "started" in sentence(s.perform().start)
     assert argv(tmp) == ["--session-id", s.session.id, "--name", "helper", "--remote-control", "helper", "look"]
     w = home.tmux.window(s.session.id)  # found by the ID it holds, and showing the name
     assert w and w.name == "helper" and w.session == s.session.id
@@ -32,8 +33,18 @@ def test_it_begins_on_the_model_given(home: Home, server):
     tmp, claude = server
     home.acting(HUMAN)
     s = Spawn(home.folder("w"), "look", "helper", settings=LaunchSettings(model="claude-fable-5-2"))
-    assert "started" in s.perform()
+    assert "started" in sentence(s.perform().start)
     assert argv(tmp)[6:] == ["--model", "claude-fable-5-2", "look"]
+
+
+def test_it_begins_at_the_effort_given(home: Home, server):
+    tmp, claude = server
+    home.acting(HUMAN)
+    settings = LaunchSettings(model="claude-fable-5-2", effort="xhigh")
+    Spawn(home.folder("w"), "look", "helper", settings=settings).perform()
+    assert argv(tmp)[6:] == ["--model", "claude-fable-5-2", "--effort", "xhigh", "look"]
+    with pytest.raises(ValueError, match="effort"):
+        LaunchSettings(effort="utmost")
 
 
 def test_staff_hires_it_first_by_hirings_rules_and_needs_a_name_a_description_and_a_brief(home: Home, server):

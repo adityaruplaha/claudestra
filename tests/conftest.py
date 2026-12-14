@@ -424,15 +424,20 @@ def no_real_claude_version(monkeypatch: pytest.MonkeyPatch):
 
 
 class _NoSystemctl:
-    """subprocess for ops/unit.py in tests: records what would have run, and runs nothing."""
+    """subprocess for ops/unit.py in tests: records what would have run, and runs nothing. Asked whether the unit
+    is enabled, it answers from what was run."""
 
     def __init__(self):
         self.ran: list[list[str]] = []
+        self.enabled = False
 
     def run(self, argv, **kw):
-        self.ran.append(list(argv))
         import subprocess
 
+        if "is-enabled" in argv:
+            return subprocess.CompletedProcess(argv, 0 if self.enabled else 1, "", "")
+        self.ran.append(list(argv))
+        self.enabled = "enable" in argv or (self.enabled and "disable" not in argv)
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
@@ -444,3 +449,9 @@ def no_real_login_unit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     fake = _NoSystemctl()
     monkeypatch.setattr(unit, "subprocess", fake)
     return fake
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--write-golden", action="store_true", help="Write tests/golden/ again from what the commands print now."
+    )

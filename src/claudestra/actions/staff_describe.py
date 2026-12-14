@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from ..errors import Refused, Unchanged
 from ..ops import staff as staff_ops
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan
 from ..vocabulary import Relation
 from .base import SessionAction
 from .permissions import Relations
@@ -38,17 +39,21 @@ class Describe(SessionAction):
         if self.description == self.staffer.staff_file.description:  # refuses one no longer on the staff
             raise Unchanged(f"{self.staffer.staff_name!r} already has that description")
 
-    def describe(self) -> list[str]:
-        st = self.staffer
-        return [
-            f"staff file {st.staff_file.file.name}: description {st.staff_file.description!r} -> {self.description!r}"
-        ]
+    def plan(self) -> Plan:
+        """The facts are the description it has and the one it gets."""
+        sf = self.staffer.staff_file
+        return Plan.of(
+            [f"staff file {sf.file.name}: description {sf.description!r} -> {self.description!r}"],
+            (sf.description, self.description),
+        )
 
-    def run(self) -> None:
-        st = self.staffer
-        old = st.staff_file.description
-        self.before = staff_ops.set_description(st.staff_file.file, self.description)
-        log(self.subject, "describe", st.id, f"{old!r} -> {self.description!r}")
+    def apply(self, plan: Plan) -> None:
+        _, new = plan.facts
+        self.before = staff_ops.set_description(self.staffer.staff_file.file, new)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        old, new = plan.facts
+        return Logged(self.staffer.id, f"{old!r} -> {new!r}")
 
     def undo(self) -> None:
         staff_ops.restore(self.staffer.staff_file.file, self.before)

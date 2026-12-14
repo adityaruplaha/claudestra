@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from ..errors import Refused, Unchanged
 from ..ops import trust_file
+from ..plan import Plan
 from ..schema import Permission
 from ..vocabulary import Kind, Relation
 from .base import Action
@@ -81,16 +82,19 @@ class ChangePermissions(Action):
                     + ("; the user is never denied anything" if self.slug == Relation.USER.slug else "")
                 )
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the action's departures from its default once the change is made; none where every
+        permission goes back to its default."""
         if self.key is None:
-            return ["trust.yaml: every permission back to its default"]
+            return Plan.of(["trust.yaml: every permission back to its default"])
+        entry = self.context.trust.permissions.get(self.key, UNSET)
+        after = self.after(entry)
         if self.mode == "reset":
             what = f"{self.slug} on {self.key}" if self.slug else self.key
-            return [f"trust.yaml: {what} back to the default"]
-        entry = self.context.trust.permissions.get(self.key, UNSET)
+            return Plan.of([f"trust.yaml: {what} back to the default"], after)
         if self.slug in (entry.deny if self.mode == "allow" else entry.allow):
-            return [f"trust.yaml: {self.key}: {self.slug} back to the default, which {self.mode}s it"]
-        return [f"trust.yaml: {self.key}: {self.mode} {self.slug}, unlike the default"]
+            return Plan.of([f"trust.yaml: {self.key}: {self.slug} back to the default, which {self.mode}s it"], after)
+        return Plan.of([f"trust.yaml: {self.key}: {self.mode} {self.slug}, unlike the default"], after)
 
     def after(self, entry: Permission) -> Permission:
         """The action's departures from its default once this change is made to `entry`, the ones it has now:
@@ -104,12 +108,11 @@ class ChangePermissions(Action):
             return Permission(**others)
         return Permission(**others | {mode: [*getattr(entry, mode), slug]})
 
-    def run(self) -> None:
+    def apply(self, plan: Plan) -> None:
         if self.key is None:
             edit = trust_file.reset_permissions()
         else:
-            entry = self.context.trust.permissions.get(self.key, UNSET)
-            edit = trust_file.set_permissions({self.key: self.after(entry)})
+            edit = trust_file.set_permissions({self.key: plan.facts})
         self.before = trust_file.change(edit)
 
     def undo(self) -> None:

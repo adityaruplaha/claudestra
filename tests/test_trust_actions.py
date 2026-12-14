@@ -37,7 +37,7 @@ def test_trust_machine_remove_and_undo(home: Home):
     ChangeMachine(add=True, host="far", home=Path("/home/far"), machine_id="abc").perform()
     assert "ssh" not in machines(home)["far"]
     remove = ChangeMachine(add=False, host="FAR")  # hostnames match in any case
-    assert remove.describe() == ["trust.yaml: FAR is no longer described"]
+    assert remove.plan().lines == ["trust.yaml: FAR is no longer described"]
     remove.perform()
     assert "far" not in machines(home)
     remove.undo()
@@ -68,7 +68,7 @@ def test_trust_autostart_refusals_and_undo(home: Home):
     with pytest.raises(Refused, match="does not start at login"):
         StaffAutostart(A, False).perform()
     add = StaffAutostart(A, True)
-    assert add.describe() == [f"trust.yaml: {A} (one) starts at login on {HERE}"]
+    assert add.plan().lines == [f"trust.yaml: {A} (one) starts at login on {HERE}"]
     add.perform()
     with pytest.raises(Refused, match="already starts at login"):
         StaffAutostart(A, True).perform()

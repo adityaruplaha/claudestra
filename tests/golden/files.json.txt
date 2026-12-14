@@ -1,0 +1,350 @@
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "name-aaaa",
+      "plan": [
+        "move aaaaaaaa-1111-4111-8111-111111111111 from ~/w to ~/x",
+        "  move   ~/.claude/projects/<TMP>-home-w/aaaaaaaa-1111-4111-8111-111111111111.jsonl -> ~/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl",
+        "  cwd    1 x ~/w"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "name-aaaa",
+      "plan": [
+        "move aaaaaaaa-1111-4111-8111-111111111111 from ~/w to ~/x",
+        "  move   ~/.claude/projects/<TMP>-home-w/aaaaaaaa-1111-4111-8111-111111111111.jsonl -> ~/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl",
+        "  cwd    1 x ~/w"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session move nosuch <TMP>/home/x -y
+[exit 1]
+{"error": "no session matches 'nosuch'"}
+
+$ claudestra session rename aaaaaaaa-1111-4111-8111-111111111111 a new name --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "name-aaaa",
+      "plan": [
+        "rename aaaaaaaa-1111-4111-8111-111111111111: 'name-aaaa' -> 'a new name'"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session rename aaaaaaaa-1111-4111-8111-111111111111 a new name -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "name-aaaa",
+      "plan": [
+        "rename aaaaaaaa-1111-4111-8111-111111111111: 'name-aaaa' -> 'a new name'"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash add aaaaaaaa-1111-4111-8111-111111111111 --recent-minutes 0 --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "a new name",
+      "plan": [
+        "trash aaaaaaaa-1111-4111-8111-111111111111 (a new name): 2 stores, <SIZE>"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash add aaaaaaaa-1111-4111-8111-111111111111 bbbbbbbb-2222-4222-8222-222222222222 cccccccc-3333-4333-8333-333333333333 --recent-minutes 0 -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "a new name",
+      "plan": [
+        "trash aaaaaaaa-1111-4111-8111-111111111111 (a new name): 2 stores, <SIZE>"
+      ],
+      "done": true,
+      "report": [],
+      "result": "<TMP>/home/.claude/session-trash/<STAMP>-aaaaaaaa-1111-4111-8111-111111111111",
+      "refused": null,
+      "unchanged": null
+    },
+    {
+      "target": "two",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "'two' is on the staff; dismiss it first",
+      "unchanged": null
+    },
+    {
+      "target": "name-cccc",
+      "plan": [
+        "trash cccccccc-3333-4333-8333-333333333333 (name-cccc): 1 stores, <SIZE>"
+      ],
+      "done": true,
+      "report": [],
+      "result": "<TMP>/home/.claude/session-trash/<STAMP>-cccccccc-3333-4333-8333-333333333333",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash list
+[exit 0]
+[
+  {
+    "entry": "<STAMP>-aaaaaaaa-1111-4111-8111-111111111111",
+    "manifest": {
+      "session_id": "aaaaaaaa-1111-4111-8111-111111111111",
+      "slug": "<TMP>-home-x",
+      "title": "a new name",
+      "removed_at": "<TIME>",
+      "moves": [
+        {
+          "from": "<TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl",
+          "to": "<TMP>/home/.claude/session-trash/<STAMP>-aaaaaaaa-1111-4111-8111-111111111111/stores/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl"
+        },
+        {
+          "from": "<TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111",
+          "to": "<TMP>/home/.claude/session-trash/<STAMP>-aaaaaaaa-1111-4111-8111-111111111111/stores/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111"
+        }
+      ]
+    }
+  },
+  {
+    "entry": "<STAMP>-cccccccc-3333-4333-8333-333333333333",
+    "manifest": {
+      "session_id": "cccccccc-3333-4333-8333-333333333333",
+      "slug": "<TMP>-home-w",
+      "title": "name-cccc",
+      "removed_at": "<TIME>",
+      "moves": [
+        {
+          "from": "<TMP>/home/.claude/projects/<TMP>-home-w/cccccccc-3333-4333-8333-333333333333.jsonl",
+          "to": "<TMP>/home/.claude/session-trash/<STAMP>-cccccccc-3333-4333-8333-333333333333/stores/projects/<TMP>-home-w/cccccccc-3333-4333-8333-333333333333.jsonl"
+        }
+      ]
+    }
+  }
+]
+
+$ claudestra trash restore <STAMP>-aaaaaaaa-1111-4111-8111-111111111111 --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "<STAMP>-aaaaaaaa-1111-4111-8111-111111111111",
+      "plan": [
+        "would restore <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl",
+        "would restore <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash restore <STAMP>-aaaaaaaa-1111-4111-8111-111111111111 -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "<STAMP>-aaaaaaaa-1111-4111-8111-111111111111",
+      "plan": [
+        "would restore <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl",
+        "would restore <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111"
+      ],
+      "done": true,
+      "report": [
+        "restored <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl",
+        "restored <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111"
+      ],
+      "result": [
+        "restored <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl",
+        "restored <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111"
+      ],
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash purge <STAMP>-cccccccc-3333-4333-8333-333333333333 no-such-entry --dry-run
+[exit 1]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "<STAMP>-cccccccc-3333-4333-8333-333333333333",
+      "plan": [
+        "delete <STAMP>-cccccccc-3333-4333-8333-333333333333  name-cccc"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    },
+    {
+      "target": "no-such-entry",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "no trash entry with a manifest matches 'no-such-entry'",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash purge <STAMP>-cccccccc-3333-4333-8333-333333333333 no-such-entry -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "<STAMP>-cccccccc-3333-4333-8333-333333333333",
+      "plan": [
+        "delete <STAMP>-cccccccc-3333-4333-8333-333333333333  name-cccc"
+      ],
+      "done": true,
+      "report": [
+        "deleted <STAMP>-cccccccc-3333-4333-8333-333333333333 (<SIZE>)"
+      ],
+      "result": [
+        "deleted <STAMP>-cccccccc-3333-4333-8333-333333333333 (<SIZE>)"
+      ],
+      "refused": null,
+      "unchanged": null
+    },
+    {
+      "target": "no-such-entry",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "no trash entry with a manifest matches 'no-such-entry'",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash purge --older-than 1 -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "the trash",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra log
+[exit 0]
+[
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session move",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "<TMP>-home-w -> <TMP>-home-x; backups in <TMP>/state/backups/<STAMP>-move-aaaaaaaa-1111-4111-8111-111111111111"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session rename",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "'name-aaaa' -> 'a new name'"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "trash add",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "<STAMP>-aaaaaaaa-1111-4111-8111-111111111111"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "trash add",
+    "subject": "cccccccc-3333-4333-8333-333333333333",
+    "detail": "<STAMP>-cccccccc-3333-4333-8333-333333333333"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "trash restore",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "<STAMP>-aaaaaaaa-1111-4111-8111-111111111111"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "trash purge",
+    "subject": "",
+    "detail": "<STAMP>-cccccccc-3333-4333-8333-333333333333"
+  }
+]

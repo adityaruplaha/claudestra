@@ -1,0 +1,85 @@
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x --dry-run
+[exit 0]
+move aaaaaaaa-1111-4111-8111-111111111111 from ~/w to ~/x
+  move   ~/.claude/projects/<TMP>-home-w/aaaaaaaa-1111-4111-8111-111111111111.jsonl -> ~/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl
+  cwd    1 x ~/w
+dry run; nothing changed
+
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x -y
+[exit 0]
+move aaaaaaaa-1111-4111-8111-111111111111 from ~/w to ~/x
+  move   ~/.claude/projects/<TMP>-home-w/aaaaaaaa-1111-4111-8111-111111111111.jsonl -> ~/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl
+  cwd    1 x ~/w
+moved
+
+$ claudestra session move nosuch <TMP>/home/x -y
+[exit 1]
+no session matches 'nosuch'
+
+$ claudestra session rename aaaaaaaa-1111-4111-8111-111111111111 a new name --dry-run
+[exit 0]
+rename aaaaaaaa-1111-4111-8111-111111111111: 'name-aaaa' -> 'a new name'
+dry run; nothing changed
+
+$ claudestra session rename aaaaaaaa-1111-4111-8111-111111111111 a new name -y
+[exit 0]
+rename aaaaaaaa-1111-4111-8111-111111111111: 'name-aaaa' -> 'a new name'
+renamed
+
+$ claudestra trash add aaaaaaaa-1111-4111-8111-111111111111 --recent-minutes 0 --dry-run
+[exit 0]
+trash aaaaaaaa-1111-4111-8111-111111111111 (a new name): 2 stores, <SIZE>
+dry run; nothing changed
+
+$ claudestra trash add aaaaaaaa-1111-4111-8111-111111111111 bbbbbbbb-2222-4222-8222-222222222222 cccccccc-3333-4333-8333-333333333333 --recent-minutes 0 -y
+[exit 1]
+trash aaaaaaaa-1111-4111-8111-111111111111 (a new name): 2 stores, <SIZE>
+refused   two: 'two' is on the staff; dismiss it first
+trash cccccccc-3333-4333-8333-333333333333 (name-cccc): 1 stores, <SIZE>
+trashed   a new name
+trashed   name-cccc
+
+$ claudestra trash list
+[exit 0]
+entry  title  trashed  reason
+<STAMP>-aaaaaaaa-1111-4111-8111-111111111111  a new name  <TIME>  -
+<STAMP>-cccccccc-3333-4333-8333-333333333333  name-cccc  <TIME>  -
+
+$ claudestra trash restore <STAMP>-aaaaaaaa-1111-4111-8111-111111111111 --dry-run
+[exit 0]
+would restore <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl
+would restore <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111
+dry run; nothing changed
+
+$ claudestra trash restore <STAMP>-aaaaaaaa-1111-4111-8111-111111111111 -y
+[exit 0]
+would restore <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl
+would restore <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111
+restored <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl
+restored <TMP>/home/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111
+
+$ claudestra trash purge <STAMP>-cccccccc-3333-4333-8333-333333333333 no-such-entry --dry-run
+[exit 1]
+delete <STAMP>-cccccccc-3333-4333-8333-333333333333  name-cccc
+refused   no-such-entry: no trash entry with a manifest matches 'no-such-entry'
+dry run; nothing changed
+
+$ claudestra trash purge <STAMP>-cccccccc-3333-4333-8333-333333333333 no-such-entry -y
+[exit 1]
+delete <STAMP>-cccccccc-3333-4333-8333-333333333333  name-cccc
+refused   no-such-entry: no trash entry with a manifest matches 'no-such-entry'
+deleted   <STAMP>-cccccccc-3333-4333-8333-333333333333
+
+$ claudestra trash purge --older-than 1 -y
+[exit 0]
+nothing in the trash passes those filters
+
+$ claudestra log
+[exit 0]
+at  action  session  by  detail
+<TIME>  session move  a new name  the user, at a terminal  <TMP>-home-w -> <TMP>-home-x; backups in <TMP>/state/backups/<STAMP>-move-aaaaaaaa-1111-4111-8111-111111111111
+<TIME>  session rename  a new name  the user, at a terminal  'name-aaaa' -> 'a new name'
+<TIME>  trash add  a new name  the user, at a terminal  <STAMP>-aaaaaaaa-1111-4111-8111-111111111111
+<TIME>  trash add  cccccccc  the user, at a terminal  <STAMP>-cccccccc-3333-4333-8333-333333333333
+<TIME>  trash restore  a new name  the user, at a terminal  <STAMP>-aaaaaaaa-1111-4111-8111-111111111111
+<TIME>  trash purge  the user, at a terminal  <STAMP>-cccccccc-3333-4333-8333-333333333333

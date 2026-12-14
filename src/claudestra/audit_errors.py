@@ -89,9 +89,10 @@ class NameMismatch(AuditError):
     report = "names"
 
     def fix(self):
+        from .actions.set_staff_name import SetStaffName
         from .context import Context
 
         try:
-            return Context.current().staffer(self.subject).fix_name()
+            return SetStaffName(Context.current().staffer(self.subject))
         except Refused:
             return None  # off the staff since the audit read it

@@ -10,6 +10,7 @@ from pathlib import Path
 from .. import portable
 from ..errors import Refused
 from ..ops import trust_file
+from ..plan import Plan
 from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
@@ -56,17 +57,19 @@ class ChangeMachine(Action):
         elif self.home is None or self.machine_id is None:
             raise Refused(f"give {self.host}'s --home and --machine-id, as `claudestra machine add` prints them there")
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the machine as trust.yaml describes it once added: its home, its ID and where it accepts
+        connections."""
         if not self.add:
-            return [f"trust.yaml: {self.host} is no longer described"]
+            return Plan.of([f"trust.yaml: {self.host} is no longer described"])
         ssh = f", accepting connections at {self.ssh}" if self.ssh else ", accepting no connections"
-        return [f"trust.yaml: {self.host}, home {self.home}, machine ID {self.machine_id}{ssh}"]
+        return Plan.of(
+            [f"trust.yaml: {self.host}, home {self.home}, machine ID {self.machine_id}{ssh}"],
+            (self.home, self.machine_id, self.ssh),
+        )
 
-    def run(self) -> None:
-        if self.add:
-            edit = trust_file.add_machine(self.host, self.home, self.machine_id, self.ssh)
-        else:
-            edit = trust_file.remove_machine(self.host)
+    def apply(self, plan: Plan) -> None:
+        edit = trust_file.add_machine(self.host, *plan.facts) if self.add else trust_file.remove_machine(self.host)
         self.before = trust_file.change(edit)
 
     def undo(self) -> None:

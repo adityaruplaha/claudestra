@@ -15,14 +15,17 @@ The records turn runs claudestra inside the staffer, so a stop that gives one ta
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from ..claude_fs import IDLE
 from ..errors import Refused
 from ..ops import compact as compact_ops
 from ..ops import preferences as prefs
-from ..ops.common import log, refuse_if_recent
-from ..runners import sentence
+from ..ops.common import Logged, refuse_if_recent
+from ..plan import Plan, note
+from ..runners import StopResult, planned, sentence
 from ..runners import tmux as runner
-from ..vocabulary import Outcome, Relation
+from ..vocabulary import Relation
 from .base import SessionAction, Workflow
 from .permissions import Relations
 from .session_wait import Wait
@@ -44,10 +47,12 @@ class RecordsTurn(SessionAction):
         super().__init__(session)
         self.timeout = timeout
 
-    def describe(self) -> list[str]:
-        return [f"ask claudestra's plugin in {self.session.id[:8]} to have it bring its records up to date, and wait"]
+    def plan(self) -> Plan:
+        return Plan.of(
+            [f"ask claudestra's plugin in {self.session.id[:8]} to have it bring its records up to date, and wait"]
+        )
 
-    def run(self) -> str:
+    def apply(self, plan: Plan) -> str:
         sid = self.session.id
         rid = compact_ops.ask(sid, "", True, True, self.subject.describe(), compact=False)
         got: dict = {}
@@ -70,6 +75,18 @@ class RecordsTurn(SessionAction):
         if got.get("outcome") != "recorded":
             raise Refused(f"{sid} did not bring its records up to date: {got.get('reason') or 'no reason given'}")
         return f"{self.label} brought its records up to date"
+
+
+@dataclass(frozen=True)
+class Ended:
+    """What a stop did: what came before it, step by step, and how the stop itself ended."""
+
+    before: tuple[str, ...]
+    stop: StopResult
+
+    @property
+    def lines(self) -> list[str]:
+        return [*self.before, sentence(self.stop)]
 
 
 class Stop(SessionAction):
@@ -157,27 +174,29 @@ class Stop(SessionAction):
         elif self.first == "records":
             self._records().authorize()
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are what comes before the stop, its compaction's plan where it is compacted first, and what
+        the stop would do to the session's window."""
+        c = self.context
+        compaction = self._compaction().plan() if self.first == "compact" else None
         before = {
-            "compact": lambda: self._compaction().describe(),
-            "records": lambda: self._records().describe(),
-            "unrecorded": lambda: [f"note: {self.unrecorded}"],
-        }.get(self.first or "", list)()
-        stop = runner.stop(self.context.fs, self.context.tmux, self.session.id, self.label, dry=True, force=self.force)
-        return [*before, sentence(stop)]
+            "compact": lambda: compaction.items,
+            "records": lambda: Plan.of(self._records().describe()).items,
+            "unrecorded": lambda: (note(f"note: {self.unrecorded}"),),
+        }.get(self.first or "", tuple)()
+        would = runner.plan_stop(c.fs, c.tmux, self.session.id, self.label, self.force)
+        return Plan((*before, planned(would)), (self.first, compaction, would))
 
-    def run(self) -> str:
-        out: list[str] = []
-        if self.first == "compact":
-            out += [line for line in self._compaction().run() if isinstance(line, str)]
-        elif self.first == "records":
-            out += [line for line in self._records().run() if isinstance(line, str)]
-        elif self.first == "unrecorded":
-            out.append(f"not recorded  {self.unrecorded}")
-        result = runner.stop(
-            self.context.fs, self.context.tmux, self.session.id, self.label, dry=False, force=self.force
-        )
-        line = sentence(result)
-        if result.kind in (Outcome.STOPPED, Outcome.CLEARED):
-            log(self.subject, "stop", self.session.id, line, result.kind)
-        return "\n".join([*out, line])
+    def apply(self, plan: Plan) -> Ended:
+        first, compaction, would = plan.facts
+        before: list[str] = []
+        if first == "compact":
+            before += self._compaction().apply(compaction).lines
+        elif first == "records":
+            before += [line for line in self._records().run() if isinstance(line, str)]
+        elif first == "unrecorded":
+            before.append(f"not recorded  {self.unrecorded}")
+        return Ended(tuple(before), runner.stop(self.context.tmux, self.session.id, would))
+
+    def logged(self, plan: Plan, result: Ended) -> Logged:
+        return Logged(self.session.id, "; ".join(result.lines), result.stop.kind)

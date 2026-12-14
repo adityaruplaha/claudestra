@@ -1,0 +1,138 @@
+$ claudestra session start one --dry-run
+[exit 0]
+would start  one  in <TMP>/home/w:  <TMP>/claude --resume aaaaaaaa-1111-4111-8111-111111111111 --remote-control one
+dry run; nothing changed
+
+$ claudestra session start one two -y
+[exit 0]
+would start  one  in <TMP>/home/w:  <TMP>/claude --resume aaaaaaaa-1111-4111-8111-111111111111 --remote-control one
+would start  two  in <TMP>/home/w:  <TMP>/claude --resume bbbbbbbb-2222-4222-8222-222222222222 --remote-control two
+started   one; no session file after 1s, so `claudestra session list` may show it stopped for a moment
+started   two; no session file after 1s, so `claudestra session list` may show it stopped for a moment
+
+$ claudestra session start one -y
+[exit 0]
+running   one
+running   one
+
+$ claudestra session type cccccccc-3333-4333-8333-333333333333 hello -y
+[exit 1]
+refused: cccccccc-3333-4333-8333-333333333333 is not running in claudestra's tmux
+
+$ claudestra session stop one nosuch --force --dry-run
+[exit 1]
+no session matches 'nosuch'
+
+$ claudestra session stop one cccccccc-3333-4333-8333-333333333333 --force --dry-run
+[exit 0]
+would stop  one (pid <PID>)
+not here  name-cccc
+dry run; nothing changed
+
+$ claudestra session stop one cccccccc-3333-4333-8333-333333333333 --force -y
+[exit 0]
+would stop  one (pid <PID>)
+not here  name-cccc
+stopped   one
+not here  name-cccc
+
+$ claudestra session restart two --force --dry-run
+[exit 0]
+would stop  two (pid <PID>)
+dry run; nothing changed
+
+$ claudestra session restart two --force -y
+[exit 0]
+would stop  two (pid <PID>)
+stopped   two
+started   two; no session file after 1s, so `claudestra session list` may show it stopped for a moment
+
+$ claudestra session compact cccccccc-3333-4333-8333-333333333333 --dry-run
+[exit 0]
+warning: this starts the session only to compact it, which pays to cache its context twice; compact a staffer as you stop it instead (`claudestra session stop --compact`)
+compact cccccccc-3333-4333-8333-333333333333 (name-cccc): resume it in claudestra's tmux, compact it through its plugin or by typing /compact, then stop it
+dry run; nothing changed
+
+$ claudestra session spawn <TMP>/home/w --name three --prompt begin --staff --dry-run
+[exit 1]
+refused: a staffer's description says what it works on; give one with --description
+
+$ claudestra session spawn <TMP>/home/w --name three --prompt begin --staff --description new -y
+[exit 0]
+would start  three  in <TMP>/home/w:  <TMP>/claude --session-id <UUID-1> --name three --remote-control three begin
+hire <UUID-1> (-) as 'three', working in <HOST>: ~/w: new
+started   three; no session file after 1s, so `claudestra session list` may show it stopped for a moment
+session <UUID-1>
+
+$ claudestra session spawn <TMP>/home/w --name three --prompt begin --staff --description new -y
+[exit 1]
+refused: the staffer <UUID-1> is already named 'three'; give another with --name
+
+$ claudestra session spawn <TMP>/home/w --name off the staff --model opus --dry-run
+[exit 0]
+would start  off the staff  in <TMP>/home/w:  <TMP>/claude --session-id <UUID-2> --name 'off the staff' --remote-control 'off the staff' --model opus
+dry run; nothing changed
+
+$ claudestra staff rotate one --reason full --prompt carry on --recent-minutes 0 -y
+[exit 0]
+log a rotation for 'one', carried out at its next start: its old session aaaaaaaa-1111-4111-8111-111111111111 to the trash (1 stores), a new session <UUID-3> begun with the brief
+a rotation is pending for 'one'; its next start carries it out
+
+$ claudestra session start one --dry-run
+[exit 0]
+carry out the rotation pending for 'one' (full), in place of resuming it
+trash aaaaaaaa-1111-4111-8111-111111111111 (name-aaaa): 1 stores, <SIZE>
+staff file of 'one': aaaaaaaa-1111-4111-8111-111111111111.yaml to <UUID-3>.yaml
+would start  one  in <TMP>/home/w:  <TMP>/claude --session-id <UUID-3> --name one --remote-control one 'You are one, a staffer claudestra has rotated: you replace session aaaaaaaa-1111-4111-8111-111111111111, whose conversation is in claudestra'"'"'s trash. Your staff file says you work on: test staffer. You work in ~/w and answer to the user (no device-scope manager on this machine). Load the claudestra:cli and claudestra:coordination skills; `claudestra whoami` says what you may do.
+
+carry on'
+dry run; nothing changed
+
+$ claudestra session start one -y
+[exit 0]
+carry out the rotation pending for 'one' (full), in place of resuming it
+trash aaaaaaaa-1111-4111-8111-111111111111 (name-aaaa): 1 stores, <SIZE>
+staff file of 'one': aaaaaaaa-1111-4111-8111-111111111111.yaml to <UUID-3>.yaml
+would start  one  in <TMP>/home/w:  <TMP>/claude --session-id <UUID-3> --name one --remote-control one 'You are one, a staffer claudestra has rotated: you replace session aaaaaaaa-1111-4111-8111-111111111111, whose conversation is in claudestra'"'"'s trash. Your staff file says you work on: test staffer. You work in ~/w and answer to the user (no device-scope manager on this machine). Load the claudestra:cli and claudestra:coordination skills; `claudestra whoami` says what you may do.
+
+carry on'
+started   one; no session file after 1s, so `claudestra session list` may show it stopped for a moment
+session <UUID-3>
+
+$ claudestra session stop one two three --force -y
+[exit 0]
+would stop  one (pid <PID>)
+would stop  two (pid <PID>)
+would stop  three (pid <PID>)
+stopped   one
+stopped   two
+stopped   three
+
+$ claudestra autostart --dry-run
+[exit 1]
+trust.yaml autostarts nothing on <HOST>
+
+$ claudestra staff autostart two on -y
+[exit 0]
+trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two) starts at login on <HOST>
+
+$ claudestra autostart --dry-run
+[exit 0]
+would start  two  in <TMP>/home/w:  <TMP>/claude --resume bbbbbbbb-2222-4222-8222-222222222222 --remote-control two
+dry run; nothing changed
+
+$ claudestra log
+[exit 0]
+at  action  session  by  detail
+<TIME>  session start  aaaaaaaa  the user, at a terminal  started  one; no session file after 1s, so `claudestra session list` may show it stopped for a moment
+<TIME>  session start  two  the user, at a terminal  started  two; no session file after 1s, so `claudestra session list` may show it stopped for a moment
+<TIME>  session stop  aaaaaaaa  the user, at a terminal  stopped  one
+<TIME>  session stop  two  the user, at a terminal  stopped  two
+<TIME>  session start  two  the user, at a terminal  started  two; no session file after 1s, so `claudestra session list` may show it stopped for a moment
+<TIME>  session spawn  three  the user, at a terminal  started  three; no session file after 1s, so `claudestra session list` may show it stopped for a moment; hired as 'three'
+<TIME>  staff rotate  aaaaaaaa  the user, at a terminal  'one': a rotation logged (full)
+<TIME>  session start  one  the user, at a terminal  rotated from aaaaaaaa-1111-4111-8111-111111111111: started  one; no session file after 1s, so `claudestra session list` may show it stopped for a moment
+<TIME>  session stop  one  the user, at a terminal  stopped  one
+<TIME>  session stop  two  the user, at a terminal  stopped  two
+<TIME>  session stop  three  the user, at a terminal  stopped  three
+<TIME>  staff autostart  two  the user, at a terminal  trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two) starts at login on <HOST>

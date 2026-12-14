@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from claudestra import portable
+from claudestra.actions.session_fetch import Fetch
+from claudestra.actions.session_send import Send
 from claudestra.caller import Caller
 from claudestra.cli import app, ui
 from claudestra.cli.output import Changes
@@ -204,31 +206,31 @@ def test_send_and_fetch_as_actions(home: Home, tmp_path: Path, monkeypatch: pyte
     f.write_text(f.read_text() + "    ssh: stand-in\n")  # the far side accepts connections
     c.refresh()
     with pytest.raises(Refused, match="not under machines"):
-        Session(A).send("nowhere").perform()
+        Send(Session(A), host="nowhere").perform()
     c = home.acting(Caller("device", B, "d", 1))
     with pytest.raises(Refused, match="needs one of: user"):
-        Session(A).send(HERE, str(far_home / "dest")).perform()
+        Send(Session(A), host=HERE, dest=str(far_home / "dest")).perform()
     c = home.acting(HUMAN)
-    plan = Session(A).send(HERE, str(far_home / "dest")).perform()
+    plan = Send(Session(A), host=HERE, dest=str(far_home / "dest")).perform()
     assert plan is not None and not Session(A).here
     assert list((far_home / ".claude" / "projects").glob(f"*/{A}.jsonl"))
     c = home.acting(Caller("device", B, "d", 1))
     with pytest.raises(Refused, match="fetch is for the user"):
-        c.fetch(A, HERE, str(far_home / "dest"), home.folder("work")).perform()
+        Fetch(A, host=HERE, src=str(far_home / "dest"), dest=home.folder("work")).perform()
     c = home.acting(HUMAN)
-    c.fetch(A, HERE, str(far_home / "dest"), home.folder("work")).perform()
+    Fetch(A, host=HERE, src=str(far_home / "dest"), dest=home.folder("work")).perform()
     assert Session(A).here
     f.write_text(f.read_text() + f"sessions:\n  {A}:\n    scope: device\n")  # a device scope stays on its machine
     c.refresh()
     with pytest.raises(Refused, match="bound to its own machine"):
-        Session(A).send(HERE, str(far_home / "dest")).perform()
+        Send(Session(A), host=HERE, dest=str(far_home / "dest")).perform()
     with pytest.raises(Refused, match="bound to its own machine"):
-        c.fetch(A, HERE, str(far_home / "dest"), home.folder("work")).perform()
+        Fetch(A, host=HERE, src=str(far_home / "dest"), dest=home.folder("work")).perform()
     preferences.save(home.config, "device-scopes-machine-bound", "no")
     c.refresh()
     plans = []
-    Session(A).send(HERE, str(far_home / "dest")).perform(lambda plan: plans.append(plan) or False)
-    assert plans[0][0].startswith("warning: a device scope")
+    Send(Session(A), host=HERE, dest=str(far_home / "dest")).perform(lambda plan: plans.append(plan) or False)
+    assert plans[0].lines[0].startswith("warning: a device scope")
 
 
 def test_send_on_the_command_line_needs_the_full_id_typed(
@@ -275,20 +277,15 @@ def test_hire_and_dismiss_on_the_command_line(home: Home, as_him):
     assert r.exit_code == 0 and (home.config / "staff-dismissed.d" / f"{A}.yaml").exists()
 
 
-def test_the_login_unit_runs_autostart_and_nothing_else(home: Home, capsys):
-    import typer
-
-    from claudestra.cli.base import Ctx
-    from claudestra.cli.session import lifecycle as _lifecycle
+def test_the_login_unit_runs_autostart_and_nothing_else(home: Home):
     from claudestra.ops import unit
 
     assert "ExecStart=/x/claudestra autostart --claude /x/claude" in unit.unit_text(["/x/claudestra"], "/x/claude")
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     home.acting(Caller("login"))
-    with pytest.raises(typer.Exit):  # `session start one`, as the login unit
-        _lifecycle(Ctx(), ["one"], False, do_stop=False, do_start=True)
-    assert "only runs `claudestra autostart`" in capsys.readouterr().err
+    r = run(app, ["session", "start", "one"])  # as the login unit
+    assert r.exit_code == 1 and "refused: the login unit only runs `claudestra autostart`" in r.output
 
 
 def test_every_reading_command_prints_json(home: Home, as_him):
@@ -320,7 +317,7 @@ def test_the_log_says_who_did_it_and_is_the_one_claudestra_wrote(home: Home, as_
     written = [json.loads(line) for line in (home.paths.state / "log").read_text().splitlines()]
     r = run(app, ["log", "--json"])
     assert r.exit_code == 0 and json.loads(r.stdout) == written
-    assert [(e["action"], e["subject"], e["caller"]) for e in written] == [("trash", A, HUMAN.describe())]
+    assert [(e["action"], e["subject"], e["caller"]) for e in written] == [("trash add", A, HUMAN.describe())]
 
 
 def test_the_log_reads_every_line_ever_written_to_it(home: Home, as_him):
@@ -332,13 +329,13 @@ def test_the_log_reads_every_line_ever_written_to_it(home: Home, as_him):
     home.context()
     home.paths.state.mkdir(parents=True, exist_ok=True)
     (home.paths.state / "log").write_text("\n".join([json.dumps(far), "not an entry", "[1]", json.dumps(plain)]) + "\n")
-    common.log(HUMAN, "stop", A, "stopped   one", Outcome.STOPPED)
+    common.write_log(HUMAN.describe(), "session stop", common.Logged(A, "stopped   one", Outcome.STOPPED))
     r = run(app, ["log", "--json"])
     shown = json.loads(r.stdout)
     assert shown[:2] == [far, plain] and shown[2]["outcome"] == "stopped" and len(shown) == 3
     assert [e["action"] for e in json.loads(run(app, ["log", A, "--json"]).stdout)] == [
         "hire",
-        "stop",
+        "session stop",
     ]
 
 

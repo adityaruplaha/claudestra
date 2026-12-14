@@ -6,7 +6,8 @@ sent or overwritten; a dimmed suggestion does not count, since typing replaces i
 
 from __future__ import annotations
 
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan
 from ..runners import tmux as runner
 from ..vocabulary import Relation
 from .base import SessionAction
@@ -38,9 +39,16 @@ class Type(SessionAction):
         runner.check_text(self.text)
         self.window = runner.window_to_type_into(self.context.fs, self.context.tmux, self.session.id)
 
-    def describe(self) -> list[str]:
-        return [f"type into {self.label} ({self.session.id[:8]}, window {self.window.id}): {self.text}"]
+    def plan(self) -> Plan:
+        """The facts are the window and the text typed into it."""
+        return Plan.of(
+            [f"type into {self.label} ({self.session.id[:8]}, window {self.window.id}): {self.text}"],
+            (self.window, self.text),
+        )
 
-    def run(self) -> None:
-        runner.type_into(self.context.fs, self.context.tmux, self.session.id, self.window, self.text)
-        log(self.subject, "type", self.session.id, self.text)
+    def apply(self, plan: Plan) -> None:
+        window, text = plan.facts
+        runner.type_into(self.context.fs, self.context.tmux, self.session.id, window, text)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        return Logged(self.session.id, self.text)

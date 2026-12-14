@@ -1,9 +1,9 @@
 """Runners start and stop sessions (docs/architecture.md §7). The names here are the ones other modules need
 without importing a runner and its dependencies: what a runner is told to run, and what it reports back.
 
-A runner reports a start or a stop as a result: one class for each way it can end, holding the facts of that
-ending, with the `Outcome` that names it as its `kind`. Code that acts on a result reads its kind; `sentence`
-is the one place a result becomes the line a person reads.
+A runner plans a start or a stop, and reports one, as data: one class for each thing it would do and each way
+it can end, holding the facts of that, with the `Outcome` that names it as its `kind`. Code that acts on one
+reads its kind; `sentence` is the one place it becomes the line a person reads, and `planned` the line of a plan.
 """
 
 from __future__ import annotations
@@ -13,8 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar, assert_never
 
+from ..plan import Item
 from ..schema import CLAUDE_DEFAULTS, LaunchSettings
-from ..vocabulary import Outcome
+from ..vocabulary import Mark, Outcome
 
 TMUX_SESSION = "claudestra"  # the tmux session claudestra keeps its sessions in, one window each
 
@@ -34,7 +35,7 @@ class Launch:
     settings: LaunchSettings = CLAUDE_DEFAULTS
 
 
-# --- what a start reports ---------------------------------------------------------------------------------
+# --- what a start would do, and what it reports ---------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,7 @@ class Running:
 
 @dataclass(frozen=True)
 class WouldStart:
-    """What a start would run, for a plan: nothing was started."""
+    """What a start would run."""
 
     kind: ClassVar[Outcome] = Outcome.WOULD_START
     name: str
@@ -82,10 +83,11 @@ class Unconfirmed:
     waited: float
 
 
-StartResult = Running | WouldStart | Started | Exited | Unconfirmed
+StartPlan = Running | WouldStart
+StartResult = Running | Started | Exited | Unconfirmed
 
 
-# --- what a stop reports ----------------------------------------------------------------------------------
+# --- what a stop would do, and what it reports ----------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -132,11 +134,17 @@ class Stopped:
     name: str
 
 
-StopResult = NotHere | WouldClear | Cleared | WouldStop | Stopped
+StopPlan = NotHere | WouldClear | WouldStop
+StopResult = NotHere | Cleared | Stopped
 
 
-def sentence(result: StartResult | StopResult) -> str:
-    """A result as the line a person reads."""
+def planned(would: StartPlan | StopPlan) -> Item:
+    """What a start or a stop would do, as a line of a plan: a change, or what is so already and is left."""
+    return Item(sentence(would), Mark.SAME if isinstance(would, Running | NotHere) else Mark.CHANGE)
+
+
+def sentence(result: StartPlan | StartResult | StopPlan | StopResult) -> str:
+    """What a start or a stop would do, or did, as the line a person reads."""
     match result:
         case Running(name):
             return f"running   {name}"

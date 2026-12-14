@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..errors import Refused, Unchanged
 from ..ops import trust_file
+from ..plan import Plan
 from ..trust import tilde
 from ..vocabulary import Kind, Tag
 from .base import Action
@@ -78,16 +79,26 @@ class Tags(Action):
     def after(self) -> list[Tag]:
         return sorted(Tag(t) for t in (self.now | self.add) - self.remove)
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the folder as trust.yaml writes it, for a folder, and the tags it or the session is left
+        with."""
         was = ", ".join(sorted(self.now)) or "none"
-        return [f"trust.yaml: {self.where}: tags {was} become {', '.join(self.after) or 'none'}"]
+        return Plan.of(
+            [f"trust.yaml: {self.where}: tags {was} become {', '.join(self.after) or 'none'}"],
+            (self.written, tuple(self.after)),
+        )
 
-    def run(self) -> None:
+    @property
+    def about(self) -> str:
+        return "" if self.is_folder else self.object
+
+    def apply(self, plan: Plan) -> None:
+        written, after = plan.facts
         if self.is_folder:
             host = self.host or self.context.machine.hostname
-            edit = trust_file.set_folder_tags(host, self.written, self.after)
+            edit = trust_file.set_folder_tags(host, written, list(after))
         else:
-            edit = trust_file.set_session_tags(self.object, self.after)
+            edit = trust_file.set_session_tags(self.object, list(after))
         self.before = trust_file.change(edit)
 
     def undo(self) -> None:

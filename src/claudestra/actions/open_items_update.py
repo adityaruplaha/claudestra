@@ -6,7 +6,8 @@ from __future__ import annotations
 from ..context import Context
 from ..errors import Refused
 from ..ops import open_items as items_ops
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan
 from ..schema import OpenItem
 from ..session import Session
 from ..vocabulary import ItemState, Relation
@@ -24,10 +25,10 @@ class OpenItemUpdate(SessionAction):
     needs: list[str] = []
     reversible = True
 
-    def __init__(self, ulid: str, changes: dict):
+    def __init__(self, ulid: str, fields: dict):
         owner, item = items_ops.find(Context.current().trust.config, ulid)
         super().__init__(Session(owner))
-        self.ulid, self.changes = item.id, {k: v for k, v in changes.items() if v is not None}
+        self.ulid, self.fields = item.id, {k: v for k, v in fields.items() if v is not None}
         self.before: str | None = None
         self.new: OpenItem | None = None
 
@@ -35,13 +36,13 @@ class OpenItemUpdate(SessionAction):
         c = self.context
         if why := items_ops.owner_problem(c.trust, c.model.sessions, self.session.id):
             raise Refused(why)
-        if not self.changes:
+        if not self.fields:
             raise Refused(f"say what changes: {', '.join('--' + k.replace('_', '-') for k in CHANGEABLE)}")
         item = next((i for i in items_ops.read(c.trust.config, self.session.id) if i.id == self.ulid), None)
         if item is None:
             raise Refused(f"{self.ulid} is no longer among the open items of {self.label!r}")
         new: dict[str, str | None] = {}
-        for k, v in self.changes.items():
+        for k, v in self.fields.items():
             v = v.strip()
             if k == "title" and not v:
                 raise Refused("an open item needs a title")
@@ -50,15 +51,18 @@ class OpenItemUpdate(SessionAction):
             new[k] = items_ops.resolve_wait(c.trust, v) if k == "waiting_on" else ItemState(v) if k == "state" else v
         self.new = item.model_copy(update=new)
 
-    def describe(self) -> list[str]:
-        what = ", ".join(f"{k} {getattr(self.new, k) or '-'}" for k in self.changes)
-        return [f"update open item {self.ulid[-items_ops.SHORT :]} of {self.label!r}: {what}"]
+    def plan(self) -> Plan:
+        """The facts are the item as it is once updated."""
+        what = ", ".join(f"{k} {getattr(self.new, k) or '-'}" for k in self.fields)
+        return Plan.of([f"update open item {self.ulid[-items_ops.SHORT :]} of {self.label!r}: {what}"], self.new)
 
-    def run(self) -> None:
-        c = self.context
-        items = [self.new if i.id == self.ulid else i for i in items_ops.read(c.trust.config, self.session.id)]
+    def apply(self, plan: Plan) -> None:
+        c, new = self.context, plan.facts
+        items = [new if i.id == new.id else i for i in items_ops.read(c.trust.config, self.session.id)]
         self.before = items_ops.write(c.trust.config, self.session.id, items)
-        log(self.subject, "open-items update", self.session.id, f"{self.ulid} {', '.join(self.changes)}")
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        return Logged(self.session.id, f"{self.ulid} {', '.join(self.fields)}")
 
     def undo(self) -> None:
         items_ops.restore(self.context.trust.config, self.session.id, self.before)

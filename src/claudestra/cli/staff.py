@@ -10,14 +10,25 @@ import typer
 from rich.text import Text
 
 from ..actions.staff_autostart import StaffAutostart
+from ..actions.staff_autostart_show import ShowStaffAutostart
+from ..actions.staff_describe import Describe
+from ..actions.staff_dismiss import Dismiss
+from ..actions.staff_hire import Hire
+from ..actions.staff_history_add import StaffHistoryAdd
+from ..actions.staff_list import StaffList
+from ..actions.staff_local_folder_assign import AssignLocalFolder
+from ..actions.staff_local_folder_list_missing import MissingLocalFolders
+from ..actions.staff_local_folder_remove import RemoveLocalFolder
+from ..actions.staff_rotate import Rotate
 from ..actions.staff_scope import StaffScope
+from ..actions.staff_scope_show import ShowStaffScope
 from ..context import Context
-from ..errors import NeedsDescription, Refused
+from ..errors import NeedsDescription
 from ..ops import preferences as prefs
 from ..schema import LaunchSettings
-from ..vocabulary import Scope
+from ..vocabulary import Effort, Scope
 from . import listing, select
-from .base import Ctx, Group, refusing, staff_app
+from .base import Group, staff_app
 from .output import Changes, Shown
 from .ui import OPTIONS, fail, interactive
 
@@ -83,27 +94,22 @@ def staff_list(
 
     from ..trust import tilde
 
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     t_ = c.trust
-    lives_here = set(c.model.sessions)
     scopes = {x.strip() for x in scope.split(",") if x.strip()} if scope is not None else None
     if scopes is not None and (not scopes or not scopes <= set(Scope)):
         raise fail("--scope takes device, folder, or both, comma-separated")
-
-    def wanted(sf) -> bool:
-        if scopes is not None and t_.scope(sf.session) not in scopes:
-            return False
-        if not (resident or non_resident or visitors):
-            return True
-        home = sf.session in lives_here
-        return (resident and home) or (non_resident and not home) or (visitors and not home and sf.folder is not None)
-
-    staff = sorted((sf for sf in t_.staff if wanted(sf)), key=lambda f: f.name)
+    found = StaffList(
+        scopes=frozenset(Scope(x) for x in scopes) if scopes is not None else None,
+        resident=resident,
+        non_resident=non_resident,
+        visitors=visitors,
+    ).perform()
+    staff, lives_here = found.staff, found.lives_here
 
     def boss(sf) -> str | None:
         """Who it answers to, on the machine it lives on (`Trust.boss`): None for the user."""
-        b = t_.boss(sf, lives_here)
-        return b.session if b else None
+        return found.answers_to[sf.session]
 
     def session_cell(sf) -> Text:
         """Its session, marked where a rotation waits for its next start."""
@@ -169,15 +175,13 @@ def hire(
 ) -> Changes:
     """Put a session on the staff, or back on it after a dismissal (the user's; a manager's, into its folder; a device scope's, where no manager is)."""
     s = HIRABLE.get(session)
-    action = s.hire(name, folder, description)
+    action = Hire(s, name=name, folder=folder, description=description)
     try:
         action.check()
-    except NeedsDescription as e:
+    except NeedsDescription:
         if description:
-            raise fail(f"refused: {e}") from None
+            raise
         action.description = DESCRIPTION.get()
-    except Refused as e:
-        raise fail(f"refused: {e}") from None
     changes = Changes()
     changes.one(s.name or s.id, action, said="hired; `claudestra staff dismiss` takes it off the staff")
     return changes
@@ -189,10 +193,10 @@ def dismiss(
     staffer: STAFFER.arg = None,
 ) -> Changes:
     """Take a staffer off the staff; its session and any scope are kept, and `claudestra staff hire` brings it back."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     st = c.staffer(STAFFER.get(staffer))
     changes = Changes()
-    changes.one(st.staff_file.name, st.dismiss(), said="dismissed; `claudestra staff hire` brings it back")
+    changes.one(st.staff_file.name, Dismiss(st), said="dismissed; `claudestra staff hire` brings it back")
     return changes
 
 
@@ -219,16 +223,26 @@ def rotate(
             "--model", help="The model its new session runs on, as claude --model takes it; default: claude's."
         ),
     ] = None,
+    effort: Annotated[
+        Effort | None,
+        typer.Option(
+            "--effort", help="How hard its new session thinks, as claude --effort takes it; default: claude's."
+        ),
+    ] = None,
 ) -> Changes:
     """Log a rotation for a stopped staffer, which its next `session start`, `restart` or `autostart` carries out: a
     new session takes its place, keeping its name, description, folders, scope and autostart, and the old session,
     if it has a transcript here, goes to the trash (as dismiss allows; one with a scope or autostart, the user's).
     A running staffer is refused; logging again replaces the rotation pending, and --cancel drops it."""
-    c: Ctx = ctx.obj
-    c.act(["pid-files", "proc-start"])
+    c: Context = ctx.obj
     st = c.staffer(STAFFER.get(staffer))
-    action = st.rotate(
-        prompt, None if cancel else REASON.get(reason), recent_minutes, cancel, LaunchSettings(model=model)
+    action = Rotate(
+        st,
+        prompt=prompt,
+        reason=None if cancel else REASON.get(reason),
+        recent_minutes=recent_minutes,
+        cancel=cancel,
+        settings=LaunchSettings(model=model, effort=effort),
     )
     changes = Changes()
     changes.one(st.staff_file.name, action)
@@ -245,11 +259,11 @@ def describe(
     ] = None,
 ) -> Changes:
     """Change what a staffer works on, as its staff file says (whoever may hire it, and the staffer itself)."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     st = c.staffer(STAFFER.get(staffer))
     description = DESCRIPTION.get(description, st.staff_file.description)
     changes = Changes()
-    changes.one(st.staff_file.name, st.set_description(description), said="described")
+    changes.one(st.staff_file.name, Describe(st, description=description), said="described")
     return changes
 
 
@@ -271,13 +285,13 @@ def local_folder_assign(
     folder: LOCAL_FOLDER.arg = None,
 ) -> Changes:
     """Give a staffer that lives on another machine a folder on this one, in its staff file."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     st = c.staffer(ELSEWHERE.get(staffer))
     folder = LOCAL_FOLDER.get(folder)
     changes = Changes()
     changes.one(
         st.staff_file.name,
-        st.assign_local_folder(folder),
+        AssignLocalFolder(st, folder=folder),
         said="assigned; `claudestra staff local-folder remove` takes it away",
     )
     return changes
@@ -286,10 +300,10 @@ def local_folder_assign(
 @local_folder_app.command("remove")
 def local_folder_remove(ctx: typer.Context, staffer: ELSEWHERE_WITH_FOLDER.arg = None) -> Changes:
     """Take this machine's folder out of the staff file of a staffer that lives on another machine."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     st = c.staffer(ELSEWHERE_WITH_FOLDER.get(staffer))
     changes = Changes()
-    changes.one(st.staff_file.name, st.remove_local_folder(), said="removed")
+    changes.one(st.staff_file.name, RemoveLocalFolder(st), said="removed")
     return changes
 
 
@@ -297,15 +311,8 @@ def local_folder_remove(ctx: typer.Context, staffer: ELSEWHERE_WITH_FOLDER.arg =
 def local_folder_list_missing(ctx: typer.Context) -> Shown:
     """The staffers that live on another machine and have no folder on this one; device scopes are left out while
     they are bound to their own machines (`claudestra preferences list`)."""
-    c: Ctx = ctx.obj
-    missing = sorted(
-        (
-            sf
-            for sf in c.trust.staff
-            if sf.folder is None and sf.session not in c.model.sessions and not _bound_device(sf.session)
-        ),
-        key=lambda f: f.name,
-    )
+    c: Context = ctx.obj
+    missing = MissingLocalFolders().perform()
     return listing.Listing(
         [
             listing.Column("name", lambda sf: listing.name(sf.name)),
@@ -336,7 +343,7 @@ def history_list(ctx: typer.Context, staffer: STAFFER.arg = None) -> Shown:
     from ..actions.staff_history_list import StaffHistoryList
 
     sid = STAFFER.get(staffer)
-    entries = refusing(lambda: StaffHistoryList(sid).perform())
+    entries = StaffHistoryList(sid).perform()
     return listing.Listing(
         [
             listing.Column("at", lambda r: listing.dim(r["at"])),
@@ -360,11 +367,11 @@ def history_add(
     reason: Annotated[str | None, typer.Option("--reason", help="Why; asked for at a terminal if not given.")] = None,
 ) -> Changes:
     """Record a session a staffer had before, as rotate does (who may describe it, and the staffer itself)."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     st = c.staffer(STAFFER.get(staffer))
     old = OLD_SESSION.get(session)
     changes = Changes()
-    changes.one(st.staff_file.name, st.add_history(old, at, REASON.get(reason)))
+    changes.one(st.staff_file.name, StaffHistoryAdd(st, session_id=old, at=at, reason=REASON.get(reason)))
     return changes
 
 
@@ -390,16 +397,16 @@ def scope(
 ) -> Changes | Shown:
     """Give a staffer device or folder scope, or `none` to clear it (the user's; folder scope, on its own machine,
     a device scope's where the user allows it). With no scope given off a terminal, show the one it has."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     sid = STAFFER.get(staffer)
-    now = c.trust.scopes.get(sid) or NO_SCOPE
+    now = ShowStaffScope(sid).perform() or NO_SCOPE
     if value is None and not interactive():
         name = c.name_of(sid) or sid
         return Shown({"staffer": name, "session": sid, "scope": now}, [Text(f"{name}: {now}")])
     chosen = value if value is not None else SCOPE.where(message="Which scope?", current=now).get()
     chosen = SCOPE.resolve(chosen)
     changes = Changes()
-    changes.one(c.name_of(sid) or sid, StaffScope(sid, None if chosen == NO_SCOPE else Scope(chosen)))
+    changes.one(c.name_of(sid) or sid, StaffScope(sid, scope=None if chosen == NO_SCOPE else Scope(chosen)))
     return changes
 
 
@@ -421,7 +428,7 @@ def autostart(
     """Whether a machine's login unit starts a staffer (the user's; on its own machine, a device scope's where the
     user allows it). With no value given off a terminal, show whether it does; with no staffer at a terminal, tick
     the staffers that start at login."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     host = machine or c.machine.hostname
     if staffer is None and value is None and interactive():
         now_on = set(c.trust.autostart(host))
@@ -435,16 +442,16 @@ def autostart(
             changes.say(Text("nothing to change"))
             return changes
         return changes.each(
-            [(c.name_of(s) or s, lambda s=s: StaffAutostart(s, s in ticked, machine)) for s in changed],
+            [(c.name_of(s) or s, lambda s=s: StaffAutostart(s, add=s in ticked, host=machine)) for s in changed],
             "Change whether {} start at login?",
             "changed",
         )
     sid = STAFFER.where(on=host).get(staffer)
-    now = "on" if sid in c.trust.autostart(host) else "off"
+    now = "on" if ShowStaffAutostart(sid, host=machine).perform() else "off"
     if value is None and not interactive():
         name = c.name_of(sid) or sid
         return Shown({"staffer": name, "session": sid, "machine": host, "autostart": now}, [Text(f"{name}: {now}")])
     chosen = ON_OFF.resolve(value) if value is not None else ON_OFF.where(message="Autostart?", current=now).get()
     changes = Changes()
-    changes.one(c.name_of(sid) or sid, StaffAutostart(sid, chosen == "on", machine))
+    changes.one(c.name_of(sid) or sid, StaffAutostart(sid, add=chosen == "on", host=machine))
     return changes

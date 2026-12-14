@@ -14,16 +14,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import config, portable
-from ..caller import Caller
 from ..claude_fs import ClaudeFS
 from ..errors import Refused
 from ..model import SessionRecord, stores
-from ..schema import Manifest
+from ..schema import Manifest, Move
 from ..trust import Trust
 from ..vocabulary import Tag, Transfer
 from .common import (
     guard,
-    log,
     move_path,
     refuse_if_recent,
     refuse_if_running,
@@ -64,7 +62,6 @@ def plan(fs: ClaudeFS, trust: Trust, s: SessionRecord, recent_minutes: float) ->
 
 def apply(
     fs: ClaudeFS,
-    caller: Caller,
     plan: Plan,
     reason: str | None = None,
     moved_to: str | None = None,
@@ -87,7 +84,6 @@ def apply(
         )
     except FileExistsError as e:
         raise Refused(str(e)) from None
-    log(caller, "trash", plan.session.session_id, entry.name)
     return entry
 
 
@@ -117,9 +113,21 @@ def find_entry(fs: ClaudeFS, token: str) -> tuple[Path, Manifest]:
     return hits[0]
 
 
-def restore(fs: ClaudeFS, caller: Caller, token: str, dry: bool) -> list[str]:
-    """Move an entry's stores back. The manifest is updated after each move, so a restore that fails
-    part way can be run again, and what is already back is skipped."""
+@dataclass(frozen=True)
+class Restore:
+    """What restoring an entry takes: the moves still to make, of those its manifest records."""
+
+    entry: Path
+    manifest: Manifest
+    pending: tuple[Move, ...]
+
+    def describe(self) -> list[str]:
+        return [f"would restore {mv.origin}" for mv in self.pending]
+
+
+def plan_restore(fs: ClaudeFS, token: str) -> Restore:
+    """What moving an entry's stores back takes, refusing what cannot go back. What is already back is left out,
+    so a restore that failed part way can be run again."""
     entry, mf = find_entry(fs, token)
     sid = mf.session_id
     pending = [mv for mv in mf.moves if not (Path(mv.origin).exists() and not Path(mv.to).exists())]
@@ -133,10 +141,15 @@ def restore(fs: ClaudeFS, caller: Caller, token: str, dry: bool) -> list[str]:
         if dst.exists() or dst.is_symlink():
             raise Refused(f"{dst} already exists; refusing to overwrite it")
         guard(fs, dst)
-    if dry:
-        return [f"would restore {mv.origin}" for mv in pending]
+    return Restore(entry, mf, tuple(pending))
+
+
+def restore(plan: Restore) -> list[str]:
+    """Move an entry's stores back. The manifest is updated after each move, so a restore that fails part way
+    can be run again."""
+    entry, mf = plan.entry, plan.manifest
     left = mf.moves
-    for mv in pending:
+    for mv in plan.pending:
         move_path(Path(mv.to), Path(mv.origin))
         left = [m for m in left if m is not mv]
         config.MANIFEST.write(entry / portable.MANIFEST, mf.model_copy(update={"moves": left}))
@@ -144,8 +157,7 @@ def restore(fs: ClaudeFS, caller: Caller, token: str, dry: bool) -> list[str]:
     for d in sorted((p for p in entry.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
         d.rmdir()  # only the emptied scaffolding; anything left makes this fail
     entry.rmdir()
-    log(caller, "restore", sid, entry.name)
-    return [f"restored {mv.origin}" for mv in pending]
+    return [f"restored {mv.origin}" for mv in plan.pending]
 
 
 def moved_to(manifest: Manifest | None) -> str | None:
@@ -240,7 +252,7 @@ def purgeable(fs: ClaudeFS, choice: Choice) -> list[Path]:
     ]
 
 
-def purge(fs: ClaudeFS, caller: Caller, doomed: list[Path]) -> list[str]:
+def purge(fs: ClaudeFS, doomed: list[Path]) -> list[str]:
     """Delete exactly the entries given, as `purgeable` chose them and the user was shown."""
     root = trash_dir(fs).resolve()
     out = []
@@ -249,5 +261,4 @@ def purge(fs: ClaudeFS, caller: Caller, doomed: list[Path]) -> list[str]:
             raise Refused(f"refusing {e}: not directly inside the trash")
         out.append(f"deleted {e.name} ({size(e) / 1e6:.2f} MB)")
         remove_tree(e)
-        log(caller, "purge", e.name)
     return out

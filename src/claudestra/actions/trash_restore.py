@@ -8,6 +8,8 @@ from pathlib import Path
 
 from ..errors import Refused
 from ..ops import trash as trash_ops
+from ..ops.common import Logged
+from ..plan import Did, Plan
 from ..vocabulary import Kind, Relation
 from .base import Action
 from .permissions import Kinds, Relations, relation_to_folder, require_on_session
@@ -22,7 +24,7 @@ class Restore(Action):
 
     def __init__(self, entry: str):
         super().__init__(entry)
-        self.would: list[str] = []
+        self.restoring: trash_ops.Restore | None = None
 
     def authorize(self) -> None:
         try:
@@ -47,10 +49,13 @@ class Restore(Action):
         require_on_session(self.specialist.key, self.subject, Session(sid), self.specialist.effective(""), rel)
 
     def check(self) -> None:
-        self.would = trash_ops.restore(self.context.fs, self.subject, self.object, dry=True)
+        self.restoring = trash_ops.plan_restore(self.context.fs, self.object)
 
-    def describe(self) -> list[str]:
-        return self.would
+    def plan(self) -> Plan:
+        return Plan.of(self.restoring.describe(), self.restoring)
 
-    def run(self) -> list[str]:
-        return trash_ops.restore(self.context.fs, self.subject, self.object, dry=False)
+    def apply(self, plan: Plan) -> Did:
+        return Did.of(trash_ops.restore(plan.facts))
+
+    def logged(self, plan: Plan, result: Did) -> Logged:
+        return Logged(plan.facts.manifest.session_id, plan.facts.entry.name)

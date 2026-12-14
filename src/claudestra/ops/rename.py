@@ -12,14 +12,13 @@ from __future__ import annotations
 
 import json
 
-from ..caller import Caller
 from ..claude_fs import ClaudeFS
 from ..errors import Refused
 from ..model import SessionRecord
 from ..portable import atomic_write_text
 from ..trust import Trust
 from . import staff as staff_ops
-from .common import log, refuse_if_running
+from .common import refuse_if_running
 
 MAX_NAME = 120
 
@@ -42,7 +41,7 @@ def check(trust: Trust, s: SessionRecord, name: str) -> str:
     return name
 
 
-def write(fs: ClaudeFS, caller: Caller, s: SessionRecord, name: str) -> None:
+def write(fs: ClaudeFS, s: SessionRecord, name: str) -> None:
     refuse_if_running(fs, s)  # again: the user may have resumed it while the plan was shown
     sid = s.session_id
     t = fs.transcript(s.homes[0], sid)
@@ -64,4 +63,3 @@ def write(fs: ClaudeFS, caller: Caller, s: SessionRecord, name: str) -> None:
     )
     if s.staff_file:
         staff_ops.set_name(s.staff_file.file, name)
-    log(caller, "rename", sid, f"{s.name!r} -> {name!r}")

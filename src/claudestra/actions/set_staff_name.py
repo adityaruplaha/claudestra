@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from ..errors import Refused, Unchanged
 from ..ops import staff as staff_ops
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan
 from ..vocabulary import Relation
 from .base import SessionAction
 from .permissions import Relations
@@ -48,15 +49,21 @@ class SetStaffName(SessionAction):
         if clash := next((f for f in self.context.trust.staff if f.name == st.name and f.session != st.id), None):
             raise Refused(f"the staffer {clash.session} is already named {st.name!r}; rename one of them first")
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the name its staff file has and the one it gets."""
         st = self.staffer
-        return [f"staff file {st.staff_file.file.name}: name {st.staff_name!r} -> {st.name!r}, its session's title"]
+        return Plan.of(
+            [f"staff file {st.staff_file.file.name}: name {st.staff_name!r} -> {st.name!r}, its session's title"],
+            (st.staff_name, st.name),
+        )
 
-    def run(self) -> None:
-        st = self.staffer
-        old = st.staff_name
-        self.before = staff_ops.set_name(st.staff_file.file, st.name)
-        log(self.subject, "fix-name", st.id, f"{old!r} -> {st.name!r}")
+    def apply(self, plan: Plan) -> None:
+        _, new = plan.facts
+        self.before = staff_ops.set_name(self.staffer.staff_file.file, new)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        old, new = plan.facts
+        return Logged(self.staffer.id, f"{old!r} -> {new!r}")
 
     def undo(self) -> None:
         staff_ops.restore(self.staffer.staff_file.file, self.before)

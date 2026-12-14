@@ -12,7 +12,7 @@ from ..actions.preferences_list import ShowPreferences
 from ..actions.preferences_set import SetPreference
 from ..preferences import PREFERENCES, Choice
 from . import select
-from .base import preferences_app, refusing
+from .base import preferences_app
 from .output import Changes, Shown
 
 KEY = select.OneOf(
@@ -28,13 +28,13 @@ def value_of(key: str, token: str | None = None):
     pref = PREFERENCES[key]
     if isinstance(pref, Choice):
         return select.OneOf(pref.choices, "a value", pref.question).get(token)
-    return refusing(lambda: select.Text(f"{pref.question} ({pref.takes})", "a value").get(token))
+    return select.Text(f"{pref.question} ({pref.takes})", "a value").get(token)
 
 
 @preferences_app.command("list")
 def list_() -> Shown:
     """Every preference, its value, and what that means; one not chosen says what holds until it is."""
-    shown = refusing(ShowPreferences().perform)
+    shown = ShowPreferences().perform()
     means = {k: PREFERENCES[k].means(v) for k, v in shown.items()}
     return Shown(
         {k: {"value": v, "means": means[k]} for k, v in shown.items()},
@@ -61,5 +61,5 @@ def set_(
     key = KEY.get(key)
     chosen = value_of(key, value)
     changes = Changes()
-    changes.one(key, SetPreference(key, chosen))
+    changes.one(key, SetPreference(key, value=chosen))
     return changes

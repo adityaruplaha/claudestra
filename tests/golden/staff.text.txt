@@ -1,0 +1,187 @@
+$ claudestra staff hire aaaaaaaa-1111-4111-8111-111111111111 --name one --description the first --dry-run
+[exit 0]
+hire aaaaaaaa-1111-4111-8111-111111111111 (name-aaaa) as 'one', working in <HOST>: ~/w: the first
+dry run; nothing changed
+
+$ claudestra staff hire aaaaaaaa-1111-4111-8111-111111111111 --name one --description the first -y
+[exit 0]
+hire aaaaaaaa-1111-4111-8111-111111111111 (name-aaaa) as 'one', working in <HOST>: ~/w: the first
+hired; `claudestra staff dismiss` takes it off the staff
+
+$ claudestra staff hire bbbbbbbb-2222-4222-8222-222222222222 --name one --description a clash -y
+[exit 1]
+refused: the staffer aaaaaaaa-1111-4111-8111-111111111111 is already named 'one'; give another with --name
+
+$ claudestra staff hire bbbbbbbb-2222-4222-8222-222222222222 --name two -y
+[exit 1]
+give what it works on; claudestra picks it from a list only at a terminal
+
+$ claudestra staff hire bbbbbbbb-2222-4222-8222-222222222222 --name two --description the second -y
+[exit 0]
+hire bbbbbbbb-2222-4222-8222-222222222222 (name-bbbb) as 'two', working in <HOST>: ~/w: the second
+hired; `claudestra staff dismiss` takes it off the staff
+
+$ claudestra staff describe one something else --dry-run
+[exit 0]
+staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: description 'the first' -> 'something else'
+dry run; nothing changed
+
+$ claudestra staff describe one something else -y
+[exit 0]
+staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: description 'the first' -> 'something else'
+described
+
+$ claudestra staff describe one something else -y
+[exit 0]
+nothing to change: 'one' already has that description
+
+$ claudestra staff scope one folder --dry-run
+[exit 0]
+trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope
+dry run; nothing changed
+
+$ claudestra staff scope one folder -y
+[exit 0]
+trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope
+
+$ claudestra staff scope one folder -y
+[exit 0]
+nothing to change: aaaaaaaa-1111-4111-8111-111111111111 has folder scope already
+
+$ claudestra staff scope one
+[exit 0]
+one: folder
+
+$ claudestra staff autostart two on -y
+[exit 0]
+trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two) starts at login on <HOST>
+
+$ claudestra staff autostart two on -y
+[exit 0]
+nothing to change: bbbbbbbb-2222-4222-8222-222222222222 already starts at login on <HOST>
+
+$ claudestra staff autostart two
+[exit 0]
+two: on
+
+$ claudestra tags two --add no-purge --dry-run
+[exit 0]
+trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two): tags none become no-purge
+dry run; nothing changed
+
+$ claudestra tags one two nobody --add no-purge -y
+[exit 1]
+no session matches 'nobody'
+
+$ claudestra tags <TMP>/home/w --set no-purge -y
+[exit 0]
+trust.yaml: ~/w on <HOST>: tags none become no-purge
+
+$ claudestra tags <TMP>/home/w --set no-purge -y
+[exit 1]
+refused: say which tags: machine-bound, folder-bound, no-trash, no-purge
+
+$ claudestra tags
+[exit 0]
+        session  folder or name  machine  tags
+folder  ~/w  <HOST>  no-purge
+
+$ claudestra staff rotate two --reason full --prompt carry on --recent-minutes 0 --dry-run
+[exit 0]
+log a rotation for 'two', carried out at its next start: its old session bbbbbbbb-2222-4222-8222-222222222222 to the trash (1 stores), a new session <UUID-1> begun with the brief
+dry run; nothing changed
+
+$ claudestra staff rotate two --reason full --prompt carry on --recent-minutes 0 -y
+[exit 0]
+log a rotation for 'two', carried out at its next start: its old session bbbbbbbb-2222-4222-8222-222222222222 to the trash (1 stores), a new session <UUID-2> begun with the brief
+a rotation is pending for 'two'; its next start carries it out
+
+$ claudestra staff rotate two --cancel -y
+[exit 0]
+drop the rotation pending for 'two' since <TIME>, by the user, at a terminal (full)
+no rotation is pending for 'two' now
+
+$ claudestra staff rotate two --cancel -y
+[exit 0]
+nothing to change: no rotation is pending for 'two'
+
+$ claudestra staff history add one cccccccc-3333-4333-8333-333333333333 --reason before --at <TIME> -y
+[exit 0]
+staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: history adds cccccccc-3333-4333-8333-333333333333, rotated <TIME>: before
+
+$ claudestra audit names --fix --dry-run
+[exit 0]
+names      2
+    aaaaaaaa-1111-4111-8111-111111111111  staff file says 'one', the session is titled 'one renamed'
+    bbbbbbbb-2222-4222-8222-222222222222  staff file says 'two', the session is titled 'name-bbbb'
+staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: name 'one' -> 'one renamed', its session's title
+staff file bbbbbbbb-2222-4222-8222-222222222222.yaml: name 'two' -> 'name-bbbb', its session's title
+dry run; nothing changed
+
+$ claudestra audit names --fix -y
+[exit 0]
+names      2
+    aaaaaaaa-1111-4111-8111-111111111111  staff file says 'one', the session is titled 'one renamed'
+    bbbbbbbb-2222-4222-8222-222222222222  staff file says 'two', the session is titled 'name-bbbb'
+staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: name 'one' -> 'one renamed', its session's title
+staff file bbbbbbbb-2222-4222-8222-222222222222.yaml: name 'two' -> 'name-bbbb', its session's title
+fixed 2
+
+$ claudestra staff local-folder list-missing
+[exit 0]
+name  session  lives on  folder there
+far  dddddddd  elsewhere  ~/x
+
+$ claudestra staff local-folder assign far <TMP>/home/w -y
+[exit 0]
+staff file dddddddd-4444-4444-8444-444444444444.yaml: folder on <HOST> none -> ~/w
+assigned; `claudestra staff local-folder remove` takes it away
+
+$ claudestra staff local-folder remove far -y
+[exit 0]
+staff file dddddddd-4444-4444-8444-444444444444.yaml: folder on <HOST> ~/w removed
+removed
+
+$ claudestra staff dismiss far --dry-run
+[exit 0]
+dismiss 'far' (dddddddd-4444-4444-8444-444444444444): dddddddd-4444-4444-8444-444444444444.yaml to staff-dismissed.d/
+dry run; nothing changed
+
+$ claudestra staff dismiss far -y
+[exit 0]
+dismiss 'far' (dddddddd-4444-4444-8444-444444444444): dddddddd-4444-4444-8444-444444444444.yaml to staff-dismissed.d/
+dismissed; `claudestra staff hire` brings it back
+
+$ claudestra staff dismiss far -y
+[exit 1]
+no session matches 'far'
+
+$ claudestra staff list
+[exit 0]
+name  session  scope  lives on  folder here
+name-bbbb  bbbbbbbb  -  <HOST>  ~/w
+one renamed  aaaaaaaa  folder  <HOST>  ~/w
+
+$ claudestra staff history list bbbbbbbb-2222-4222-8222-222222222222
+[exit 0]
+at  event  session  detail
+<TIME>  staff hire  bbbbbbbb  as 'two'
+<TIME>  fix-name  bbbbbbbb  'two' -> 'name-bbbb'
+
+$ claudestra log
+[exit 0]
+at  action  session  by  detail
+<TIME>  staff hire  one renamed  the user, at a terminal  as 'one'
+<TIME>  staff hire  name-bbbb  the user, at a terminal  as 'two'
+<TIME>  staff describe  one renamed  the user, at a terminal  'the first' -> 'something else'
+<TIME>  staff scope  one renamed  the user, at a terminal  trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope
+<TIME>  staff autostart  name-bbbb  the user, at a terminal  trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two) starts at login on <HOST>
+<TIME>  tags  the user, at a terminal  trust.yaml: ~/w on <HOST>: tags none become no-purge
+<TIME>  staff rotate  name-bbbb  the user, at a terminal  'two': a rotation logged (full)
+<TIME>  staff rotate  name-bbbb  the user, at a terminal  'two': the pending rotation dropped
+<TIME>  staff history add  one renamed  the user, at a terminal  cccccccc-3333-4333-8333-333333333333 at <TIME>: before
+<TIME>  fix-name  one renamed  the user, at a terminal  'one' -> 'one renamed'
+<TIME>  fix-name  name-bbbb  the user, at a terminal  'two' -> 'name-bbbb'
+<TIME>  staff local-folder assign  dddddddd  the user, at a terminal  ~/w
+<TIME>  staff local-folder remove  dddddddd  the user, at a terminal  ~/w
+<TIME>  staff dismiss  dddddddd  the user, at a terminal  'far'

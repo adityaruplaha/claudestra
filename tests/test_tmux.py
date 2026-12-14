@@ -8,10 +8,14 @@ from pathlib import Path
 
 import pytest
 
+from claudestra.actions.session_compact import Compact
+from claudestra.actions.session_start import Start
+from claudestra.actions.staff_rotate import Rotate
 from claudestra.caller import Caller
 from claudestra.cli import app
 from claudestra.context import Context
 from claudestra.errors import Refused
+from claudestra.plan import Plan
 
 from conftest import HERE, HUMAN, A, B, Home, run
 
@@ -46,18 +50,18 @@ def test_compact_a_stopped_session(home: Home, tmp_path: Path, monkeypatch: pyte
     fake, sessions = _compacting_claude(home, tmp_path, tr)
     t = home.tmux
     home.acting(HUMAN)
-    plans: list[list[str]] = []
+    plans: list[Plan] = []
     Context.current().claude = str(fake)
-    action = Session(A).compact("keep the decisions", timeout=10)
-    out = action.perform(lambda plan: plans.append(plan) or True)
-    assert plans[0][0].startswith("warning: this starts the session only to compact it")
+    action = Compact(Session(A), instructions="keep the decisions", timeout=10)
+    out = action.perform(lambda plan: plans.append(plan) or True).lines
+    assert plans[0].lines[0].startswith("warning: this starts the session only to compact it")
     assert out[0].startswith("started") and out[1] == f"compacted {A}" and out[2].startswith("stopped")
     assert '"note":"/compact keep the decisions"' in tr.read_text()
     assert t.window(A) is None and not list(sessions.glob("*.json"))
     home.acting(Caller("unscoped", B, "x", 1))
     with pytest.raises(Refused, match="relation to it is none"):
         Context.current().claude = str(fake)
-        Session(A).compact().perform()
+        Compact(Session(A)).perform()
 
 
 def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -77,11 +81,11 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
     monkeypatch.setattr(compact_action, "ANSWER_WAIT", 2.0)
     home.acting(HUMAN)
     Context.current().claude = str(fake)
-    Session(A).start().perform()
+    Start(Session(A)).perform()
     wait.Wait("it to come up", lambda: compact_ops.status(Context.current().fs, A) == "idle", 10).run()
     pid = Session(A).running_pid
-    out = Session(A).compact("", timeout=10).perform()
-    assert out == [f"compacted {A}"] and tr.read_text().count("compact_boundary") == 1
+    out = Compact(Session(A), instructions="", timeout=10).perform()
+    assert out.lines == (f"compacted {A}",) and tr.read_text().count("compact_boundary") == 1
     assert Session(A).running_pid == pid
 
     folder = compact_ops.requests()
@@ -106,14 +110,14 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
         return th
 
     th = plugin("compacting")
-    out = Session(A).compact("", timeout=10).perform()
+    out = Compact(Session(A), instructions="", timeout=10).perform()
     th.join()
-    assert out == [f"compacted {A}", f"the plugin in {A} is compacting it"]
+    assert out.lines == (f"compacted {A}", f"the plugin in {A} is compacting it")
     assert not (folder / f"{A}.request.json").exists()
 
     th = plugin("skipped", "the context holds only 40000 tokens")
     with pytest.raises(Refused, match="only 40000 tokens"):
-        Session(A).compact("", timeout=10).perform()
+        Compact(Session(A), instructions="", timeout=10).perform()
     th.join()
 
 
@@ -134,17 +138,17 @@ def test_stop_without_the_plugin_notes_the_records_and_a_rotation_waits_for_the_
     t = home.tmux
     c = home.acting(HUMAN)
     Context.current().claude = str(fake)
-    Session(A).start().perform()
+    Start(Session(A)).perform()
     wait.Wait("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 10).run()
     with pytest.raises(Refused, match="stop it first"):
-        c.staffer(A).rotate("b", "r").perform()
+        Rotate(c.staffer(A), prompt="b", reason="r").perform()
     r = run(app, ["session", "stop", "one", "-y"])
     assert r.exit_code == 0, r.output
     assert "stopped" in r.output and "compact_boundary" not in tr.read_text()
     assert "not brought up to date" in r.output
     assert t.window(A) is None and not list(sessions.glob("*.json"))
     c.refresh()
-    c.staffer(A).rotate("pick it up", "done", recent_minutes=0).perform()
+    Rotate(c.staffer(A), prompt="pick it up", reason="done", recent_minutes=0).perform()
     args = ["session", "restart", "one", "-y", "--claude", str(fake)]
     r = run(app, args)
     assert r.exit_code == 0, r.output
@@ -212,7 +216,7 @@ def _running(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     fake, sessions = _compacting_claude(home, tmp_path, tr)
     c = home.acting(HUMAN)
     Context.current().claude = str(fake)
-    Session(A).start().perform()
+    Start(Session(A)).perform()
     wait.Wait("it to come up", lambda: compact_ops.status(c.fs, A) == "idle", 10).run()
     return c, tr, Session(A).running_pid, sessions
 

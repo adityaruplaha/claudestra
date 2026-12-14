@@ -14,7 +14,7 @@ from ..actions.permissions_change import ChangePermissions
 from ..actions.permissions_list import Permissions
 from ..vocabulary import Kind
 from . import select
-from .base import permissions_app, refusing
+from .base import permissions_app
 from .output import Changes, Shown
 
 
@@ -22,7 +22,7 @@ from .output import Changes, Shown
 def list_() -> Shown:
     """Who may take each action: on a session, by the caller's relation to it; otherwise, by the caller's kind.
     As the rules stand, with what trust.yaml changed from the defaults marked *."""
-    relations, rules = refusing(Permissions().perform)
+    relations, rules = Permissions().perform()
 
     def rule(verb, r) -> dict:
         if isinstance(r, Relations):
@@ -110,7 +110,9 @@ def _change(mode: str, action: str | None, who: str | None) -> Changes:
             {s: "" for s in sorted(offered)}, "a relation or kind", f"{mode.capitalize()} it to whom?"
         ).get()
     changes = Changes()
-    changes.one(" ".join(x for x in (action, who) if x) or "every action", ChangePermissions(mode, action, who))
+    changes.one(
+        " ".join(x for x in (action, who) if x) or "every action", ChangePermissions(mode=mode, key=action, who=who)
+    )
     return changes
 
 
@@ -133,5 +135,7 @@ def reset(
 ) -> Changes:
     """Put permissions back to their defaults: one relation's on an action, one action's, or all of them."""
     changes = Changes()
-    changes.one(" ".join(x for x in (action, who) if x) or "every action", ChangePermissions("reset", action, who))
+    changes.one(
+        " ".join(x for x in (action, who) if x) or "every action", ChangePermissions(mode="reset", key=action, who=who)
+    )
     return changes

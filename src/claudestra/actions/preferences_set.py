@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from ..ops import preferences as prefs
+from ..ops.common import Logged
+from ..plan import Plan
 from ..preferences import PREFERENCES
 from ..vocabulary import Kind
 from .base import Action
@@ -23,12 +25,18 @@ class SetPreference(Action):
     def check(self) -> None:
         prefs.check(self.object, self.value)
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the value it is set to."""
         meaning = PREFERENCES[self.object].means(self.value)
-        return [f"{prefs.path(self.context.trust.config)}: {self.object} = {self.value} ({meaning})"]
+        return Plan.of(
+            [f"{prefs.path(self.context.trust.config)}: {self.object} = {self.value} ({meaning})"], self.value
+        )
 
-    def run(self) -> None:
-        self.before = prefs.save(self.context.trust.config, self.object, self.value)
+    def apply(self, plan: Plan) -> None:
+        self.before = prefs.save(self.context.trust.config, self.object, plan.facts)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        return Logged("", f"{self.object} = {plan.facts}")
 
     def undo(self) -> None:
         prefs.restore(self.context.trust.config, self.before)

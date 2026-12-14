@@ -11,20 +11,26 @@ through this action, so they do the same.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ..context import Context
-from ..ops.common import log
-from ..runners import Launch, sentence
+from ..ops.common import Logged
+from ..plan import Plan
+from ..runners import Launch, StartResult, planned, sentence
 from ..runners import tmux as runner
-from ..vocabulary import Outcome, Relation
+from ..schema import CLAUDE_DEFAULTS, LaunchSettings
+from ..vocabulary import Relation
 from .base import SessionAction
 from .permissions import Relations
-from .staff_rotate import Rotation
+from .staff_rotate import Rotated, Rotation
 
 
-def launch(session) -> Launch:
-    """How to run the session: a staffer's from its staff file, any other's from where it is filed."""
+def launch(session, settings: LaunchSettings = CLAUDE_DEFAULTS) -> Launch:
+    """How to run the session: a staffer's from its staff file, any other's from where it is filed; resumed with
+    the settings given, and its own where none is."""
     c = Context.current()
-    return c.staffer(session.id).launch if session.on_staff else session.launch
+    resumed = c.staffer(session.id).launch if session.on_staff else session.launch
+    return replace(resumed, settings=settings)
 
 
 class Start(SessionAction):
@@ -34,12 +40,13 @@ class Start(SessionAction):
     )
     needs = ["pid-files", "proc-start", "slug-rule", "remote-control"]
 
-    def __init__(self, session):
+    def __init__(self, session, settings: LaunchSettings = CLAUDE_DEFAULTS):
         super().__init__(session)
+        self.settings = settings  # how it is resumed; a rotation begins its new session as it was logged
         self.rotation: Rotation | None = None  # the rotation it carries out, for a staffer with one pending
 
     def check(self) -> None:
-        launch(self.session)  # refuses a session whose folder is not known
+        self._launch()  # refuses a session whose folder is not known
         st = self.context.staffer(self.session.id) if self.session.on_staff else None
         if st is None or st.staff_file.pending_rotation is None:
             self.rotation = None
@@ -47,19 +54,26 @@ class Start(SessionAction):
         self.rotation = self.rotation or Rotation(self, st)
         self.rotation.check()
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are what the start would run: the session resumed, or the new one its rotation begins."""
         c = self.context
         if self.rotation is not None:
-            return self.rotation.describe()
-        would = runner.start(c.fs, c.machine.hostname, c.tmux, launch(self.session), c.claude, dry=True)
-        return [sentence(would)]
+            return self.rotation.plan()
+        would = runner.plan_start(c.fs, c.machine.hostname, c.tmux, self._launch(), c.claude)
+        return Plan((planned(would),), would)
 
-    def run(self) -> str:
+    def _launch(self) -> Launch:
+        return launch(self.session, self.settings)
+
+    def apply(self, plan: Plan) -> StartResult | Rotated:
         if self.rotation is not None:
-            return self.rotation.run()
+            return self.rotation.run(plan.facts)
         c = self.context
-        result = runner.start(c.fs, c.machine.hostname, c.tmux, launch(self.session), c.claude, dry=False)
-        line = sentence(result)
-        if result.kind in (Outcome.STARTED, Outcome.UNCONFIRMED, Outcome.EXITED):
-            log(self.subject, "start", self.session.id, line, result.kind)
-        return line
+        return runner.start(c.fs, c.tmux, self._launch(), plan.facts)
+
+    def logged(self, plan: Plan, result: StartResult | Rotated) -> Logged:
+        if isinstance(result, Rotated):
+            return Logged(
+                result.session, f"rotated from {self.session.id}: {sentence(result.start)}", result.start.kind
+            )
+        return Logged(self.session.id, sentence(result), result.kind)

@@ -1,0 +1,551 @@
+$ claudestra session start one --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "would start  one  in <TMP>/home/w:  <TMP>/claude --resume aaaaaaaa-1111-4111-8111-111111111111 --remote-control one"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session start one two -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "would start  one  in <TMP>/home/w:  <TMP>/claude --resume aaaaaaaa-1111-4111-8111-111111111111 --remote-control one"
+      ],
+      "done": true,
+      "report": [
+        "started   one; no session file after 1s, so `claudestra session list` may show it stopped for a moment"
+      ],
+      "result": "started   one; no session file after 1s, so `claudestra session list` may show it stopped for a moment",
+      "refused": null,
+      "unchanged": null
+    },
+    {
+      "target": "two",
+      "plan": [
+        "would start  two  in <TMP>/home/w:  <TMP>/claude --resume bbbbbbbb-2222-4222-8222-222222222222 --remote-control two"
+      ],
+      "done": true,
+      "report": [
+        "started   two; no session file after 1s, so `claudestra session list` may show it stopped for a moment"
+      ],
+      "result": "started   two; no session file after 1s, so `claudestra session list` may show it stopped for a moment",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session start one -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "running   one"
+      ],
+      "done": true,
+      "report": [
+        "running   one"
+      ],
+      "result": "running   one",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session type cccccccc-3333-4333-8333-333333333333 hello -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "name-cccc",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "cccccccc-3333-4333-8333-333333333333 is not running in claudestra's tmux",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session stop one nosuch --force --dry-run
+[exit 1]
+{"error": "no session matches 'nosuch'"}
+
+$ claudestra session stop one cccccccc-3333-4333-8333-333333333333 --force --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "would stop  one (pid <PID>)"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    },
+    {
+      "target": "name-cccc",
+      "plan": [
+        "not here  name-cccc"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session stop one cccccccc-3333-4333-8333-333333333333 --force -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "would stop  one (pid <PID>)"
+      ],
+      "done": true,
+      "report": [
+        "stopped   one"
+      ],
+      "result": "stopped   one",
+      "refused": null,
+      "unchanged": null
+    },
+    {
+      "target": "name-cccc",
+      "plan": [
+        "not here  name-cccc"
+      ],
+      "done": true,
+      "report": [
+        "not here  name-cccc"
+      ],
+      "result": "not here  name-cccc",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session restart two --force --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [
+        "would stop  two (pid <PID>)"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session restart two --force -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [
+        "would stop  two (pid <PID>)"
+      ],
+      "done": true,
+      "report": [
+        "stopped   two",
+        "started   two; no session file after 1s, so `claudestra session list` may show it stopped for a moment"
+      ],
+      "result": "started   two; no session file after 1s, so `claudestra session list` may show it stopped for a moment",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session compact cccccccc-3333-4333-8333-333333333333 --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "name-cccc",
+      "plan": [
+        "warning: this starts the session only to compact it, which pays to cache its context twice; compact a staffer as you stop it instead (`claudestra session stop --compact`)",
+        "compact cccccccc-3333-4333-8333-333333333333 (name-cccc): resume it in claudestra's tmux, compact it through its plugin or by typing /compact, then stop it"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session spawn <TMP>/home/w --name three --prompt begin --staff --dry-run
+[exit 1]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "three",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "a staffer's description says what it works on; give one with --description",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session spawn <TMP>/home/w --name three --prompt begin --staff --description new -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "three",
+      "plan": [
+        "would start  three  in <TMP>/home/w:  <TMP>/claude --session-id <UUID-1> --name three --remote-control three begin",
+        "hire <UUID-1> (-) as 'three', working in <HOST>: ~/w: new"
+      ],
+      "done": true,
+      "report": [
+        "started   three; no session file after 1s, so `claudestra session list` may show it stopped for a moment",
+        "session <UUID-1>"
+      ],
+      "result": "started   three; no session file after 1s, so `claudestra session list` may show it stopped for a moment\nsession <UUID-1>",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session spawn <TMP>/home/w --name three --prompt begin --staff --description new -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "three",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "the staffer <UUID-1> is already named 'three'; give another with --name",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session spawn <TMP>/home/w --name off the staff --model opus --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "off the staff",
+      "plan": [
+        "would start  off the staff  in <TMP>/home/w:  <TMP>/claude --session-id <UUID-2> --name 'off the staff' --remote-control 'off the staff' --model opus"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff rotate one --reason full --prompt carry on --recent-minutes 0 -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "log a rotation for 'one', carried out at its next start: its old session aaaaaaaa-1111-4111-8111-111111111111 to the trash (1 stores), a new session <UUID-3> begun with the brief"
+      ],
+      "done": true,
+      "report": [
+        "a rotation is pending for 'one'; its next start carries it out"
+      ],
+      "result": "a rotation is pending for 'one'; its next start carries it out",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session start one --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "carry out the rotation pending for 'one' (full), in place of resuming it",
+        "trash aaaaaaaa-1111-4111-8111-111111111111 (name-aaaa): 1 stores, <SIZE>",
+        "staff file of 'one': aaaaaaaa-1111-4111-8111-111111111111.yaml to <UUID-3>.yaml",
+        "would start  one  in <TMP>/home/w:  <TMP>/claude --session-id <UUID-3> --name one --remote-control one 'You are one, a staffer claudestra has rotated: you replace session aaaaaaaa-1111-4111-8111-111111111111, whose conversation is in claudestra'\"'\"'s trash. Your staff file says you work on: test staffer. You work in ~/w and answer to the user (no device-scope manager on this machine). Load the claudestra:cli and claudestra:coordination skills; `claudestra whoami` says what you may do.\n\ncarry on'"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session start one -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "carry out the rotation pending for 'one' (full), in place of resuming it",
+        "trash aaaaaaaa-1111-4111-8111-111111111111 (name-aaaa): 1 stores, <SIZE>",
+        "staff file of 'one': aaaaaaaa-1111-4111-8111-111111111111.yaml to <UUID-3>.yaml",
+        "would start  one  in <TMP>/home/w:  <TMP>/claude --session-id <UUID-3> --name one --remote-control one 'You are one, a staffer claudestra has rotated: you replace session aaaaaaaa-1111-4111-8111-111111111111, whose conversation is in claudestra'\"'\"'s trash. Your staff file says you work on: test staffer. You work in ~/w and answer to the user (no device-scope manager on this machine). Load the claudestra:cli and claudestra:coordination skills; `claudestra whoami` says what you may do.\n\ncarry on'"
+      ],
+      "done": true,
+      "report": [
+        "started   one; no session file after 1s, so `claudestra session list` may show it stopped for a moment",
+        "session <UUID-3>"
+      ],
+      "result": "started   one; no session file after 1s, so `claudestra session list` may show it stopped for a moment\nsession <UUID-3>",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session stop one two three --force -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "would stop  one (pid <PID>)"
+      ],
+      "done": true,
+      "report": [
+        "stopped   one"
+      ],
+      "result": "stopped   one",
+      "refused": null,
+      "unchanged": null
+    },
+    {
+      "target": "two",
+      "plan": [
+        "would stop  two (pid <PID>)"
+      ],
+      "done": true,
+      "report": [
+        "stopped   two"
+      ],
+      "result": "stopped   two",
+      "refused": null,
+      "unchanged": null
+    },
+    {
+      "target": "three",
+      "plan": [
+        "would stop  three (pid <PID>)"
+      ],
+      "done": true,
+      "report": [
+        "stopped   three"
+      ],
+      "result": "stopped   three",
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra autostart --dry-run
+[exit 1]
+{"error": "trust.yaml autostarts nothing on <HOST>"}
+
+$ claudestra staff autostart two on -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [
+        "trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two) starts at login on <HOST>"
+      ],
+      "done": true,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra autostart --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "two",
+      "plan": [
+        "would start  two  in <TMP>/home/w:  <TMP>/claude --resume bbbbbbbb-2222-4222-8222-222222222222 --remote-control two"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra log
+[exit 0]
+[
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session start",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "started   one; no session file after 1s, so `claudestra session list` may show it stopped for a moment",
+    "outcome": "started, unconfirmed"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session start",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "started   two; no session file after 1s, so `claudestra session list` may show it stopped for a moment",
+    "outcome": "started, unconfirmed"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session stop",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "stopped   one",
+    "outcome": "stopped"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session stop",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "stopped   two",
+    "outcome": "stopped"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session start",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "started   two; no session file after 1s, so `claudestra session list` may show it stopped for a moment",
+    "outcome": "started, unconfirmed"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session spawn",
+    "subject": "<UUID-1>",
+    "detail": "started   three; no session file after 1s, so `claudestra session list` may show it stopped for a moment; hired as 'three'",
+    "outcome": "started, unconfirmed"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff rotate",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "'one': a rotation logged (full)"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session start",
+    "subject": "<UUID-3>",
+    "detail": "rotated from aaaaaaaa-1111-4111-8111-111111111111: started   one; no session file after 1s, so `claudestra session list` may show it stopped for a moment",
+    "outcome": "started, unconfirmed"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session stop",
+    "subject": "<UUID-3>",
+    "detail": "stopped   one",
+    "outcome": "stopped"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session stop",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "stopped   two",
+    "outcome": "stopped"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session stop",
+    "subject": "<UUID-1>",
+    "detail": "stopped   three",
+    "outcome": "stopped"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "staff autostart",
+    "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+    "detail": "trust.yaml: bbbbbbbb-2222-4222-8222-222222222222 (two) starts at login on <HOST>"
+  }
+]

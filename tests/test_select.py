@@ -8,6 +8,7 @@ import pytest
 import typer
 
 from claudestra.cli import select
+from claudestra.errors import NoMatch, Refused
 
 from conftest import HERE, HUMAN, A, B, C, Home
 
@@ -43,7 +44,7 @@ def test_a_value_given_is_used_and_a_bad_choice_refused(home: Home):
     assert [s.id for s in select.Sessions(many=True).get([A])] == [A]
     assert select.Staffers().get("one") == A
     assert select.OneOf({"device": "", "folder": ""}, "a scope", "?").get("folder") == "folder"
-    with pytest.raises(typer.Exit):
+    with pytest.raises(Refused, match="a scope is one of device, not 'nope'"):
         select.OneOf({"device": ""}, "a scope", "?").get("nope")
 
 
@@ -115,5 +116,5 @@ def test_a_staffer_that_lives_elsewhere_is_named_by_its_id_prefix(home: Home):
     home.staff_file(B, "far", {"elsewhere": "~/w"})
     home.acting(HUMAN)
     assert select.Staffers().get(B[:8]) == B
-    with pytest.raises(typer.Exit):
+    with pytest.raises(NoMatch):
         select.Staffers().get(B[:7])  # shorter than a prefix may be

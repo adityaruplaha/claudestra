@@ -8,6 +8,8 @@ import pytest
 
 from claudestra.actions.audit import Audit
 from claudestra.actions.session_list import List
+from claudestra.actions.session_show import Show
+from claudestra.actions.session_summary import Summary
 from claudestra.actions.whoami import Whoami
 from claudestra.caller import Caller
 from claudestra.context import Context
@@ -100,8 +102,8 @@ def test_reading_actions(home: Home):
     with pytest.raises(Refused, match="no such report"):
         Audit(["nonsense"]).perform()
     assert set(Audit(["orphans"]).perform()) == {"orphans"}
-    assert Session(A).show().perform()["staffer"] == "one"
-    assert Session(A).summary().perform().typed == ["hello"]
+    assert Show(Session(A)).perform()["staffer"] == "one"
+    assert Summary(Session(A)).perform().typed == ["hello"]
 
 
 def test_whoami_reports_restriction_and_reach(home: Home):

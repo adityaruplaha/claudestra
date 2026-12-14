@@ -10,6 +10,7 @@ which would otherwise put the guard back when the next session starts, and the C
 from __future__ import annotations
 
 from ..ops import completion, guard, unit
+from ..plan import Did, Plan, note, same
 from ..vocabulary import Kind
 from .base import Action
 from .permissions import Kinds
@@ -20,24 +21,34 @@ class Uninstall(Action):
     who = Kinds(frozenset({Kind.HUMAN}))
     needs: list[str] = []
 
-    def _plan(self, dry: bool) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are whether the login unit goes, what taking the guard out takes, and each step that
+        removes completion."""
         c = self.context
-        return [
-            *unit.uninstall(c.paths.unit, dry),
-            *guard.uninstall(c.fs, c.trust.config, dry),
-            *completion.uninstall(c.fs.home, dry),
-        ]
+        the_unit = unit.plan_uninstall(c.paths.unit)
+        the_guard = guard.plan_uninstall(c.fs, c.trust.config)
+        steps = completion.plan_uninstall(c.fs.home)
+        would = [*the_unit, *(f"would {x}" for x in the_guard.orders()), *guard.root_owned()]
+        would += [f"would {step.order}" for step in steps]
+        return Plan(
+            (
+                *(Plan.of(would).items or (same("nothing of claudestra's is installed outside its package"),)),
+                note(f"kept: the config folder, {c.trust.config}, and Remote Control in Claude Code's settings"),
+            ),
+            (bool(the_unit), the_guard, tuple(steps)),
+        )
 
-    def describe(self) -> list[str]:
-        c = self.context
-        return [
-            *(self._plan(True) or ["nothing of claudestra's is installed outside its package"]),
-            f"kept: the config folder, {c.trust.config}, and Remote Control in Claude Code's settings",
-        ]
-
-    def run(self) -> list[str]:
-        return [
-            *self._plan(False),
-            "now disable the claudestra plugin (`/plugin`), or it puts the guard back when the next session starts,",
-            "and remove the CLI with `uv tool uninstall claudestra`",
-        ]
+    def apply(self, plan: Plan) -> Did:
+        _, the_guard, steps = plan.facts
+        done = unit.uninstall(self.context.paths.unit)
+        guard.uninstall(the_guard)
+        done += [*the_guard.orders(), *guard.root_owned()]
+        completion.carry_out(list(steps))
+        done += [step.order for step in steps]
+        return Did.of(
+            [
+                *done,
+                "now disable the claudestra plugin (`/plugin`), or it puts the guard back when the next session starts,",
+                "and remove the CLI with `uv tool uninstall claudestra`",
+            ]
+        )

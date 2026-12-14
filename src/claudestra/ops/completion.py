@@ -10,6 +10,7 @@ when a session starts.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 from typer._completion_shared import get_completion_script
@@ -65,37 +66,50 @@ def installed(shell: str | None, home: Path) -> str | None:
     return f"in {target}" + (f", sourced by {rc}" if rc else "")
 
 
-def install(shell: str, home: Path, dry: bool) -> list[str]:
+@dataclass(frozen=True)
+class Step:
+    """One thing an install or an uninstall does to a file: the file, the text it is left holding (None: it is
+    removed), and what that is called, as an order: "write …", "remove …"."""
+
+    file: Path
+    text: str | None
+    order: str
+
+
+def plan_install(shell: str, home: Path) -> list[Step]:
+    """What installing completion for `shell` takes: its script written, and the line that loads it added to the
+    shell's startup file; nothing where both are in place."""
     target, rc = files(shell, home)
-    out = []
+    steps = []
     if not target.is_file() or target.read_text() != script(shell):
-        out.append(f"{'would write' if dry else 'write'} {target}")
-        if not dry:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(target, script(shell))
+        steps.append(Step(target, script(shell), f"write {target}"))
     if rc is not None:
         text = rc.read_text() if rc.is_file() else ""
         want = line(shell, target)
         if want not in text:
             kept = [x for x in text.splitlines() if not x.endswith(MARK)]  # an older line of ours goes
-            out.append(f"{'would add' if dry else 'add'} to {rc}: {want}")
-            if not dry:
-                atomic_write_text(rc, "\n".join([*kept, want]) + "\n")
-    return out or [f"completion for {shell} is in place"]
+            steps.append(Step(rc, "\n".join([*kept, want]) + "\n", f"add to {rc}: {want}"))
+    return steps
 
 
-def uninstall(home: Path, dry: bool) -> list[str]:
-    """Remove completion from every shell it was installed in: the script, and the marked startup line."""
-    out = []
+def plan_uninstall(home: Path) -> list[Step]:
+    """What removing completion from every shell it was installed in takes: the script, and the marked startup
+    line."""
+    steps = []
     for shell in SHELLS:
         target, rc = files(shell, home)
         if target.exists():
-            out.append(f"{'would remove' if dry else 'remove'} {target}")
-            if not dry:
-                target.unlink()
+            steps.append(Step(target, None, f"remove {target}"))
         if rc is not None and rc.is_file() and MARK in (text := rc.read_text()):
-            out.append(f"{'would take' if dry else 'take'} claudestra's line out of {rc}")
-            if not dry:
-                kept = [x for x in text.splitlines() if not x.endswith(MARK)]
-                atomic_write_text(rc, "\n".join(kept) + "\n")
-    return out
+            kept = [x for x in text.splitlines() if not x.endswith(MARK)]
+            steps.append(Step(rc, "\n".join(kept) + "\n", f"take claudestra's line out of {rc}"))
+    return steps
+
+
+def carry_out(steps: list[Step]) -> None:
+    for step in steps:
+        if step.text is None:
+            step.file.unlink()
+        else:
+            step.file.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(step.file, step.text)

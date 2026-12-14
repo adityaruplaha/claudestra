@@ -15,3 +15,8 @@ class Unchanged(Refused):
 
 class NeedsDescription(Refused):
     """A hire with nothing that says what the staffer works on, which a caller at a terminal may ask for."""
+
+
+class NoMatch(Refused):
+    """A name or an ID that finds no one session, or no staffer: nothing was asked that could be refused, so it is
+    reported as what was not found."""

@@ -15,15 +15,19 @@ it brings its records up to date.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from ..claude_fs import IDLE
 from ..errors import Refused
 from ..ops import compact as compact_ops
-from ..ops.common import log
-from ..vocabulary import Relation
+from ..ops.common import Logged
+from ..plan import Plan, note
+from ..runners import Exited, Running, Started, Unconfirmed, sentence
+from ..vocabulary import Outcome, Relation
 from .base import SessionAction, Workflow
 from .permissions import Relations
 from .session_start import Start, launch
-from .session_stop import Stop
+from .session_stop import Ended, Stop
 from .session_type import Type
 from .session_wait import Wait
 
@@ -48,19 +52,19 @@ class Ask(SessionAction):
         super().__init__(session)
         self.instructions, self.records, self.force, self.fallback = instructions, records, force, fallback
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
         first = "bring its open items and state file up to date, then " if self.records else ""
         typed = ", or type /compact into it" if self.fallback else ""
-        return [f"ask claudestra's plugin in {self.session.id[:8]} to {first}compact it{typed}"]
+        return Plan.of([f"ask claudestra's plugin in {self.session.id[:8]} to {first}compact it{typed}"])
 
     def _type(self, why: str, say: bool = True) -> str | None:
         if self.fallback is None:
             raise Refused(why)
         self.fallback.check()
-        self.fallback.run()
+        self.fallback.apply(self.fallback.plan())
         return f"{why}; typed /compact into it" if say else None
 
-    def run(self) -> str | None:
+    def apply(self, plan: Plan) -> str | None:
         sid, pid = self.session.id, self.session.running_pid
         if pid is None or not compact_ops.has_plugin(sid, pid):
             return self._type(f"claudestra's plugin is not loaded in {sid}", say=False)
@@ -80,6 +84,15 @@ class Ask(SessionAction):
         if got.get("outcome") != "compacting":
             raise Refused(f"the plugin in {sid} did not compact it: {got.get('reason') or 'no reason given'}")
         return f"the plugin in {sid} is compacting it"
+
+
+@dataclass(frozen=True)
+class Compacted:
+    """What a compaction did, step by step, and how the stop that followed it ended, for a session that was
+    started only to be compacted."""
+
+    lines: tuple[str, ...]
+    stopped: Outcome | None = None
 
 
 class Compact(SessionAction):
@@ -124,19 +137,24 @@ class Compact(SessionAction):
     def _typed(self) -> Type:
         return Type(self.session, f"/compact {self.instructions}".strip())
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the process it runs as, where it runs, and whether its plugin is loaded there."""
         s = self.session
         if self.pid is None:
-            return [
-                STARTUP_WARNING,
-                f"compact {s.id} ({s.name or '-'}): resume it in claudestra's tmux, compact it through its plugin "
-                "or by typing /compact, then stop it",
-            ]
+            return Plan.of(
+                [
+                    note(STARTUP_WARNING),
+                    f"compact {s.id} ({s.name or '-'}): resume it in claudestra's tmux, compact it through its plugin "
+                    "or by typing /compact, then stop it",
+                ],
+                (None, False),
+            )
         if compact_ops.has_plugin(s.id, self.pid):
-            return [
-                f"compact {s.id} ({s.name or '-'}): ask its plugin to bring its records up to date, then compact it"
-            ]
-        return [f"compact {s.id} ({s.name or '-'}): type {self._typed().text} into it"]
+            return Plan.of(
+                [f"compact {s.id} ({s.name or '-'}): ask its plugin to bring its records up to date, then compact it"],
+                (self.pid, True),
+            )
+        return Plan.of([f"compact {s.id} ({s.name or '-'}): type {self._typed().text} into it"], (self.pid, False))
 
     def workflow(self) -> Workflow:
         c, s = self.context, self.session
@@ -177,9 +195,20 @@ class Compact(SessionAction):
         super().authorize()
         self.workflow().authorize()
 
-    def run(self) -> list[str]:
+    def apply(self, plan: Plan) -> Compacted:
         results = self.workflow().run()
-        out = [line for r in results if isinstance(r, str) for line in r.splitlines()]
+        out = [line for r in results for line in said(r)]
         out.insert(1 if self.pid is None else 0, f"compacted {self.session.id}")
-        log(self.subject, "compact", self.session.id, "; ".join(out))
-        return out
+        return Compacted(tuple(out), next((r.stop.kind for r in results if isinstance(r, Ended)), None))
+
+    def logged(self, plan: Plan, result: Compacted) -> Logged:
+        return Logged(self.session.id, "; ".join(result.lines), result.stopped)
+
+
+def said(result: object) -> list[str]:
+    """What a step of the compaction reports, as lines: nothing, for a wait or for text typed."""
+    if isinstance(result, str):
+        return result.splitlines()
+    if isinstance(result, Ended):
+        return result.lines
+    return [sentence(result)] if isinstance(result, Running | Started | Exited | Unconfirmed) else []

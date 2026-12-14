@@ -14,7 +14,8 @@ from pathlib import Path
 from ..errors import Refused, Unchanged
 from ..ops import preferences as prefs
 from ..ops import staff as staff_ops
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan, note
 from ..portable import given_folder
 from ..trust import tilde
 from ..vocabulary import Relation, Scope
@@ -52,24 +53,25 @@ class AssignLocalFolder(SessionAction):
         if st.staff_file.folder == self.folder:
             raise Unchanged(f"{st.staff_name!r} already has {tilde(self.folder, self.context.fs.home)} on {host}")
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the folder it gets on this machine."""
         sf, c = self.staffer.staff_file, self.context
         old = tilde(sf.folder, c.fs.home) if sf.folder else "none"
+        name = self.staffer.staff_name
         warn = (
-            [
-                f"warning: {self.staffer.staff_name!r} is a device scope; it gets a folder on a machine it does not run on"
-            ]
+            [note(f"warning: {name!r} is a device scope; it gets a folder on a machine it does not run on")]
             if self.staffer.scope == Scope.DEVICE
             else []
         )
-        return warn + [
-            f"staff file {sf.file.name}: folder on {c.machine.hostname} {old} -> {tilde(self.folder, c.fs.home)}"
-        ]
+        change = f"staff file {sf.file.name}: folder on {c.machine.hostname} {old} -> {tilde(self.folder, c.fs.home)}"
+        return Plan.of([*warn, change], self.folder)
 
-    def run(self) -> None:
+    def apply(self, plan: Plan) -> None:
         st, c = self.staffer, self.context
-        self.before = staff_ops.set_folder(st.staff_file.file, c.machine.hostname, self.folder, c.fs.home)
-        log(self.subject, "local-folder assign", st.id, tilde(self.folder, c.fs.home))
+        self.before = staff_ops.set_folder(st.staff_file.file, c.machine.hostname, plan.facts, c.fs.home)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        return Logged(self.staffer.id, tilde(plan.facts, self.context.fs.home))
 
     def undo(self) -> None:
         staff_ops.restore(self.staffer.staff_file.file, self.before)

@@ -1,0 +1,124 @@
+$ claudestra machine add elsewhere --home /home/x --machine-id 00000000000000000000000000000000 --dry-run
+[exit 0]
+trust.yaml: elsewhere, home /home/x, machine ID 00000000000000000000000000000000, accepting no connections
+dry run; nothing changed
+
+$ claudestra machine add elsewhere --home /home/x --machine-id 00000000000000000000000000000000 -y
+[exit 0]
+trust.yaml: elsewhere, home /home/x, machine ID 00000000000000000000000000000000, accepting no connections
+
+$ claudestra machine list
+[exit 0]
+machine  home  ssh  autostart
+<HOST> (this one)  <TMP>/home  -  0
+elsewhere  /home/x  -  0
+
+$ claudestra machine remove elsewhere -y
+[exit 0]
+trust.yaml: elsewhere is no longer described
+
+$ claudestra machine remove elsewhere -y
+[exit 1]
+refused: elsewhere is not under machines in trust.yaml
+
+$ claudestra permissions allow session move manager --dry-run
+[exit 0]
+trust.yaml: session move: allow manager, unlike the default
+dry run; nothing changed
+
+$ claudestra permissions allow session move manager -y
+[exit 0]
+trust.yaml: session move: allow manager, unlike the default
+
+$ claudestra permissions allow session move manager -y
+[exit 0]
+nothing to change: session move: manager is allowed it already
+
+$ claudestra permissions deny session send user -y
+[exit 1]
+refused: session send cannot be denied to user; the user is never denied anything
+
+$ claudestra permissions reset session move -y
+[exit 0]
+trust.yaml: session move back to the default
+
+$ claudestra preferences set compact-when every-stop --dry-run
+[exit 0]
+<TMP>/config/preferences.yaml: compact-when = every-stop (at every stop, so that its next start resumes from a small context)
+dry run; nothing changed
+
+$ claudestra preferences set compact-when every-stop -y
+[exit 0]
+<TMP>/config/preferences.yaml: compact-when = every-stop (at every stop, so that its next start resumes from a small context)
+
+$ claudestra preferences set compact-when sometimes -y
+[exit 1]
+refused: a value is one of when-asked, every-stop, not 'sometimes'
+
+$ claudestra config migrate --dry-run
+[exit 0]
+staff.d/aaaaaaaa-1111-4111-8111-111111111111.yaml (one): rewritten in claudestra's layout
+dry run; nothing changed
+
+$ claudestra config migrate -y
+[exit 0]
+staff.d/aaaaaaaa-1111-4111-8111-111111111111.yaml (one): rewritten in claudestra's layout
+
+$ claudestra config migrate -y
+[exit 0]
+nothing to change: every config file is in the layout this claudestra writes
+
+$ claudestra staff scope one folder -y
+[exit 0]
+trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope
+
+$ claudestra open-items add a thing to do --manager one --dry-run
+[exit 0]
+add to the open items of 'one': <ULID:8> a thing to do
+dry run; nothing changed
+
+$ claudestra open-items add a thing to do --manager one -y
+[exit 0]
+add to the open items of 'one': <ULID:8> a thing to do
+added <ULID-1>
+
+$ claudestra open-items update <ULID-1> --state waiting --waiting-on user -y
+[exit 0]
+update open item <ULID:8> of 'one': state waiting, waiting_on user
+
+$ claudestra open-items update <ULID-1> --state waiting --waiting-on user -y
+[exit 0]
+update open item <ULID:8> of 'one': state waiting, waiting_on user
+
+$ claudestra open-items list one
+[exit 0]
+item  manager  title  state  waiting on  held by  where
+<ULID:8>  one  a thing to do  waiting  user  -  -
+
+$ claudestra open-items delete <ULID-1> --dry-run
+[exit 0]
+delete open item <ULID:8> of 'one': a thing to do
+dry run; nothing changed
+
+$ claudestra open-items delete <ULID-1> -y
+[exit 0]
+delete open item <ULID:8> of 'one': a thing to do
+
+$ claudestra open-items delete <ULID-1> -y
+[exit 1]
+refused: no open item's ULID ends <ULID-1>
+
+$ claudestra log
+[exit 0]
+at  action  session  by  detail
+<TIME>  machine  the user, at a terminal  trust.yaml: elsewhere, home /home/x, machine ID 00000000000000000000000000000000, accepting no connections
+<TIME>  machine  the user, at a terminal  trust.yaml: elsewhere is no longer described
+<TIME>  permissions  the user, at a terminal  trust.yaml: session move: allow manager, unlike the default
+<TIME>  permissions  the user, at a terminal  trust.yaml: session move back to the default
+<TIME>  preferences set  the user, at a terminal  compact-when = every-stop
+<TIME>  config migrate  the user, at a terminal  staff.d/aaaaaaaa-1111-4111-8111-111111111111.yaml
+<TIME>  staff scope  one  the user, at a terminal  trust.yaml: aaaaaaaa-1111-4111-8111-111111111111 (one) gets folder scope
+<TIME>  open-items add  one  the user, at a terminal  <ULID-1> 'a thing to do'
+<TIME>  open-items update  one  the user, at a terminal  <ULID-1> state, waiting_on
+<TIME>  open-items update  one  the user, at a terminal  <ULID-1> state, waiting_on
+<TIME>  open-items delete  one  the user, at a terminal  <ULID-1> 'a thing to do'

@@ -87,10 +87,10 @@ def test_the_unit_lives_in_the_user_systemd_folder(monkeypatch: pytest.MonkeyPat
 
 
 def test_install_writes_and_enables_it(on_path, stand_in: Path, no_real_login_unit):
-    dry = unit.install(stand_in, True)
+    plan = unit.plan_install(stand_in)
     assert not stand_in.exists() and no_real_login_unit.ran == []
-    assert dry[-1].startswith("would run: systemctl --user daemon-reload")
-    out = unit.install(stand_in, False)
+    assert plan.describe()[-1].startswith("would run: systemctl --user daemon-reload")
+    out = unit.install(plan)
     assert stand_in.read_text() == unit.expected()
     assert no_real_login_unit.ran == [
         ["systemctl", "--user", "daemon-reload"],
@@ -98,28 +98,47 @@ def test_install_writes_and_enables_it(on_path, stand_in: Path, no_real_login_un
     ]
     assert f"systemctl --user enable {unit.UNIT}: ok" in out
     written = stand_in.stat().st_mtime_ns
-    assert unit.install(stand_in, True) == unit.install(stand_in, False) == ["already installed and current"]
+    again = unit.plan_install(stand_in)
+    assert again.describe() == unit.install(again) == ["already installed and current"]
     assert stand_in.stat().st_mtime_ns == written and len(no_real_login_unit.ran) == 2  # left alone, nothing run
+
+
+def test_install_enables_a_unit_that_is_written_but_disabled(on_path, stand_in: Path, no_real_login_unit):
+    """Installed means written and enabled: a unit that is current but was disabled is enabled, and no more."""
+    unit.install(unit.plan_install(stand_in))
+    written = stand_in.stat().st_mtime_ns
+    no_real_login_unit.run(["systemctl", "--user", "disable", unit.UNIT])
+    no_real_login_unit.ran.clear()
+    plan = unit.plan_install(stand_in)
+    assert plan.enable and not plan.write
+    assert plan.describe() == [
+        f"{stand_in} is current, but the unit is not enabled",
+        f"would run: systemctl --user enable {unit.UNIT}",
+    ]
+    assert f"systemctl --user enable {unit.UNIT}: ok" in unit.install(plan)
+    assert no_real_login_unit.ran == [["systemctl", "--user", "enable", unit.UNIT]]
+    assert stand_in.stat().st_mtime_ns == written and not unit.plan_install(stand_in).needed
 
 
 def test_install_reports_a_failing_systemctl(on_path, stand_in: Path, no_real_login_unit, monkeypatch):
     monkeypatch.setattr(
         no_real_login_unit, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "no user bus\n")
     )
-    out = unit.install(stand_in, False)
+    out = unit.install(unit.plan_install(stand_in))
     assert "systemctl --user daemon-reload: no user bus" in out and stand_in.is_file()
 
 
 def test_uninstall_disables_and_removes_it(on_path, stand_in: Path, no_real_login_unit):
-    assert unit.uninstall(stand_in, False) == [] and no_real_login_unit.ran == []  # nothing installed: nothing to do
-    unit.install(stand_in, False)
+    assert unit.plan_uninstall(stand_in) == unit.uninstall(stand_in) == []  # nothing installed: nothing to do
+    assert no_real_login_unit.ran == []
+    unit.install(unit.plan_install(stand_in))
     no_real_login_unit.ran.clear()
-    assert unit.uninstall(stand_in, True) == [
+    assert unit.plan_uninstall(stand_in) == [
         f"would run: systemctl --user disable {unit.UNIT}",
         f"would remove {stand_in}",
     ]
     assert stand_in.exists() and no_real_login_unit.ran == []
-    out = unit.uninstall(stand_in, False)
+    out = unit.uninstall(stand_in)
     assert not stand_in.exists() and out[-1] == f"removed {stand_in}"
     assert no_real_login_unit.ran == [
         ["systemctl", "--user", "disable", unit.UNIT],
@@ -136,7 +155,7 @@ def test_install_login_unit_is_the_users_alone(home: Home, on_path, stand_in: Pa
 
 def test_install_login_unit_action_prints_what_systemctl_did(home: Home, on_path, stand_in: Path):
     home.acting(HUMAN)
-    out = InstallUnit().perform()
+    out = InstallUnit().perform().lines
     assert stand_in.read_text() == unit.expected()
     assert out[0] == "systemctl --user daemon-reload: ok" and out[-1].startswith("it runs at the next login")
 
@@ -164,7 +183,7 @@ def test_doctor_login_unit(home: Home, on_path, stand_in: Path, monkeypatch: pyt
     assert login_unit(home, autostart=False).status == checks.NA
     r = login_unit(home)
     assert r.status == checks.FAIL and "is not installed" in r.detail and "install login-unit" in r.detail
-    unit.install(stand_in, False)
+    unit.install(unit.plan_install(stand_in))
     assert login_unit(home).status == checks.PASS
     stand_in.write_text(stand_in.read_text().replace(CLAUDE, "/old/claude"))  # claude has moved since
     r = login_unit(home)
@@ -180,6 +199,6 @@ def test_doctor_login_unit_from_the_command_line(home: Home, as_him, on_path, st
     home.staff_file(A, "one", {HERE: "~/w"})
     r = run(app, ["doctor", "login-unit"])
     assert r.exit_code != 0 and "is not installed" in r.output
-    unit.install(stand_in, False)
+    unit.install(unit.plan_install(stand_in))
     r = run(app, ["doctor", "login-unit"])
     assert r.exit_code == 0 and "installed and current" in r.output

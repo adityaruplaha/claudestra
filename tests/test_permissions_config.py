@@ -14,6 +14,7 @@ from claudestra.actions.permissions_change import ChangePermissions
 from claudestra.actions.staff_autostart import StaffAutostart
 from claudestra.actions.staff_scope import StaffScope
 from claudestra.actions.tags import Tags
+from claudestra.actions.trash_add import Trash
 from claudestra.actions.trash_purge import Purge
 from claudestra.actions.trash_restore import Restore
 from claudestra.caller import Caller
@@ -156,14 +157,14 @@ def test_purging_moved_copies_and_restoring_specialists_can_be_delegated(home: H
     home.acting(HUMAN)
     home.transcript(D, home.folder("w/x"))
     Context.current().refresh()
-    Session(D).trash(0).perform()
+    Trash(Session(D), recent_minutes=0).perform()
     home.acting(Caller("folder", B, "mgr", 1, folder=w))
     with pytest.raises(Refused, match="restore is for"):
         Restore(D[:8]).perform()
     home.acting(HUMAN)
     ChangePermissions("allow", "restore a specialist", "manager").perform()
     home.acting(Caller("folder", B, "mgr", 1, folder=w))
-    assert Restore(D[:8]).perform()
+    assert Restore(D[:8]).perform().lines
 
 
 def test_check_reports_entries_it_cannot_apply():

@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from ..errors import Refused
 from ..ops import staff as staff_ops
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan
 from ..vocabulary import Relation
 from .base import SessionAction
 from .permissions import Relations
@@ -37,7 +38,8 @@ class Dismiss(SessionAction):
         if (w := st.window) and not w.dead:
             raise Refused(f"{st.staff_name!r} is running in claudestra's tmux; stop it first")
 
-    def describe(self) -> list[str]:
+    def plan(self) -> Plan:
+        """The facts are the name it is dismissed under."""
         st = self.staffer
         scope = f"; its {st.scope} scope stays in trust.yaml for a rehire" if st.scope else ""
         older = (
@@ -45,13 +47,16 @@ class Dismiss(SessionAction):
             if staff_ops.dismissed_path(self.context.trust.config, st.id).exists()
             else ""
         )
-        return [f"dismiss {st.staff_name!r} ({st.id}): {st.staff_file.file.name} to staff-dismissed.d/{older}{scope}"]
+        return Plan.of(
+            [f"dismiss {st.staff_name!r} ({st.id}): {st.staff_file.file.name} to staff-dismissed.d/{older}{scope}"],
+            st.staff_name,
+        )
 
-    def run(self) -> None:
-        st = self.staffer
-        name = st.staff_name
-        self.older = staff_ops.dismiss(self.context.trust.config, st.id)
-        log(self.subject, "dismiss", st.id, f"{name!r}")
+    def apply(self, plan: Plan) -> None:
+        self.older = staff_ops.dismiss(self.context.trust.config, self.staffer.id)
+
+    def logged(self, plan: Plan, result: None) -> Logged:
+        return Logged(self.staffer.id, f"{plan.facts!r}")
 
     def undo(self) -> None:
         staff_ops.undismiss(self.context.trust.config, self.staffer.id, getattr(self, "older", None))

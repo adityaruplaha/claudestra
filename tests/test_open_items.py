@@ -14,6 +14,7 @@ from claudestra.actions.open_items_list import OpenItemsList
 from claudestra.actions.open_items_reassign import OpenItemReassign
 from claudestra.actions.open_items_search import OpenItemsSearch
 from claudestra.actions.open_items_update import OpenItemUpdate
+from claudestra.actions.staff_history_add import StaffHistoryAdd
 from claudestra.actions.staff_history_list import StaffHistoryList
 from claudestra.caller import Caller
 from claudestra.context import Context
@@ -208,13 +209,15 @@ def test_staff_history_add_records_a_rotation_done_by_hand(home: Home):
     c = home.acting(mgr)
     st = Context.current().staffer(B)
     with pytest.raises(Refused, match="UTC offset"):
-        st.add_history(old, "2026-11-21T14:05:00", "gone").perform()
+        StaffHistoryAdd(st, session_id=old, at="2026-11-21T14:05:00", reason="gone").perform()
     with pytest.raises(Refused, match="--reason"):
-        st.add_history(old, None, "").perform()
+        StaffHistoryAdd(st, session_id=old, at=None, reason="").perform()
     with pytest.raises(Refused, match="a session of 'mgr' already"):
-        st.add_history(A, None, "x").perform()
-    st.add_history(old, "2026-11-21T14:05:00+08:00", "conversation gone").perform()
+        StaffHistoryAdd(st, session_id=A, at=None, reason="x").perform()
+    StaffHistoryAdd(st, session_id=old, at="2026-11-21T14:05:00+08:00", reason="conversation gone").perform()
     assert c.trust.staffer_now(old).session == B
     c = home.acting(Caller("folder", C, "sub", 1, folder=home.home / "top/c"))
     with pytest.raises(Refused, match="may not"):  # not its specialist
-        Context.current().staffer(B).add_history("77777777-7777-4777-8777-777777777777", None, "x").perform()
+        StaffHistoryAdd(
+            Context.current().staffer(B), session_id="77777777-7777-4777-8777-777777777777", at=None, reason="x"
+        ).perform()

@@ -3,7 +3,8 @@ as text at a terminal or as JSON with --json, the same from every command.
 
 A reading command returns a `Shown`: its record and how it reads at a terminal. A changing command returns its
 `Changes`, one `Change` for each thing it acts on: its plan, whether it ran, what it reported, or why it was
-refused. At a terminal a change is printed as it happens, since it may take a while and asks before it runs; with
+refused. An action gives its plan and what it did as data (plan.py, and the result types of runners/ and
+actions/); `told` is the one place either becomes lines for a terminal and a record for --json. At a terminal a change is printed as it happens, since it may take a while and asks before it runs; with
 --json nothing is printed until the end, when the record is. Errors that end a command before it has a result go
 through `ui.fail`, on standard error, as JSON with --json."""
 
@@ -12,7 +13,8 @@ from __future__ import annotations
 import json
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
+from pathlib import Path
 from typing import Any
 
 import questionary
@@ -20,10 +22,17 @@ import typer
 from rich.console import RenderableType
 from rich.text import Text
 
-from ..actions.base import PLAN_CHANGED
+from ..actions.base import PLAN_CHANGED, Action
+from ..actions.session_compact import Compacted
+from ..actions.session_spawn import Spawned, spawned_line
+from ..actions.session_stop import Ended
+from ..actions.staff_rotate import Pending, Rotated
 from ..errors import Refused, Unchanged
+from ..plan import Did, Plan
+from ..runners import Cleared, Exited, NotHere, Running, Started, Stopped, Unconfirmed, sentence
+from ..vocabulary import Outcome
 from . import ui
-from .ui import OPTIONS, err, fail, out, outcome
+from .ui import OPTIONS, err, fail, out, plan_line
 
 
 class Result(ABC):
@@ -73,15 +82,70 @@ class Shown(Result):
         return self.text
 
 
-def lines_of(result: Any) -> list[str]:
-    """The lines an action's run reported: a line, several, a list of them, or none."""
-    if result is None:
-        return []
-    if isinstance(result, str):
-        return result.splitlines()
-    if isinstance(result, list | tuple):
-        return [str(x) for x in result]
-    return []
+# How a start or a stop reads at a terminal, by how it ended.
+OUTCOMES = {
+    Outcome.STARTED: "green",
+    Outcome.STOPPED: "green",
+    Outcome.RUNNING: "cyan",
+    Outcome.CLEARED: "yellow",
+    Outcome.EXITED: "yellow",
+    Outcome.UNCONFIRMED: "",
+    Outcome.NOT_HERE: "dim",
+}
+
+
+@dataclass
+class Told:
+    """What an action did, as it is told: the lines a terminal shows, each with its style, and the record --json
+    gives as the change's `result`."""
+
+    lines: list[Text]
+    record: Any
+
+    @classmethod
+    def plainly(cls, lines: Iterable[str], record: Any) -> Told:
+        return cls([Text(line) for line in lines], record)
+
+
+def told(result: Any) -> Told:
+    """What an action's `apply` returned, as it is told. The one place a result becomes text or JSON."""
+    match result:
+        case None:
+            return Told([], None)
+        case Running() | Started() | Exited() | Unconfirmed() | NotHere() | Cleared() | Stopped():
+            line = sentence(result)
+            return Told([Text(line, style=OUTCOMES[result.kind])], line)
+        case Ended():
+            stop = told(result.stop)
+            return Told([*(Text(line) for line in result.before), *stop.lines], "\n".join(result.lines))
+        case Spawned():
+            lines = [spawned_line(result), f"session {result.session}"]
+            return Told(
+                [Text(lines[0], style=OUTCOMES[result.start.kind]), Text(lines[1], style="bold")], "\n".join(lines)
+            )
+        case Rotated(undone=True):
+            line = f"{sentence(result.start)}; the rotation is undone and still pending"
+            return Told([Text(line, style=OUTCOMES[result.start.kind])], line)
+        case Rotated():
+            lines = [sentence(result.start), f"session {result.session}"]
+            return Told(
+                [Text(lines[0], style=OUTCOMES[result.start.kind]), Text(lines[1], style="bold")], "\n".join(lines)
+            )
+        case Pending(pending=True):
+            return Told.plainly(
+                line := [f"a rotation is pending for {result.name!r}; its next start carries it out"], line[0]
+            )
+        case Pending():
+            return Told.plainly(line := [f"no rotation is pending for {result.name!r} now"], line[0])
+        case Compacted() | Did():
+            return Told.plainly(result.lines, list(result.lines))
+        case str():
+            return Told.plainly(result.splitlines(), result)
+        case Path():
+            return Told([], str(result))
+        case _ if is_dataclass(result):
+            return Told([], asdict(result))
+    raise TypeError(f"no way to tell a {type(result).__name__}")
 
 
 @dataclass
@@ -92,7 +156,7 @@ class Change:
     plan: list[str] = field(default_factory=list)
     done: bool = False
     report: list[str] = field(default_factory=list)
-    result: Any = None
+    result: Any = None  # what it did, as `told` records it
     refused: str | None = None
     unchanged: str | None = None  # what was asked for holds already, so nothing was done
 
@@ -144,36 +208,41 @@ class Changes(Result):
             raise fail("nothing changed")
         return True
 
-    def _done(self, ch: Change, result: Any, said: Said, show: Callable[[str], RenderableType]) -> None:
-        ch.done, ch.result = True, result
-        reported = lines_of(result)
-        ch.report += reported
+    def _shown(self, ch: Change, plan: Plan, style: str | None) -> None:
+        ch.plan += plan.lines
+        for item in plan.items:
+            self.say(plan_line(item, style))
+
+    def _done(self, ch: Change, result: Any, said: Said, style: str | None) -> None:
+        tell = told(result)
+        ch.done, ch.result = True, tell.record
+        ch.report += [line.plain for line in tell.lines]
         if said is not None:
             self.say(Text(said(result) if callable(said) else said, style="green"))
         else:
-            for line in reported:
-                self.say(show(line))
+            for line in tell.lines:
+                self.say(line if style is None else Text(line.plain, style=style))
 
     def one(
         self,
         target: str,
-        action,
+        action: Action,
         prompt: str = "Go ahead?",
         said: Said = None,
-        show: Callable[[str], RenderableType] = outcome,
+        style: str | None = None,
         confirm: Callable[[], bool] | None = None,
     ) -> Any:
         """One action on one thing: its plan shown, confirmed, and run, checked again inside the lock against the
-        plan shown; what its run returned, or None. `said` is what a terminal is told once it has run, in place
-        of the lines it reported; `confirm` asks in place of the usual question."""
+        plan shown; what it did, or None. `said` is what a terminal is told once it has run, in place of the
+        lines it reported; `style` is how every line of it is printed, in place of each line's own; `confirm`
+        asks in place of the usual question."""
         ch = self.entry(target)
         going = False
 
-        def decide(plan: list[str]) -> bool:
+        def decide(plan: Plan) -> bool:
             nonlocal going
-            ch.plan = list(plan)
-            for line in plan:
-                self.say(show(line))
+            ch.plan = []
+            self._shown(ch, plan, style)
             going = confirm() if confirm else self.confirm(prompt)
             return going
 
@@ -187,24 +256,22 @@ class Changes(Result):
             self.say(Text(f"refused: {e}", style="bold red"), error=True)
             return None
         if going:
-            self._done(ch, result, said, show)
+            self._done(ch, result, said, style)
         return result
 
-    def plan(self, target: str, action, show: Callable[[str], RenderableType] = outcome) -> list[str] | None:
+    def plan(self, target: str, action: Action, style: str | None = None) -> Plan | None:
         """Show what an action would do, and do nothing: the plan shown, or None where it may not go ahead."""
         ch = self.entry(target)
-        plan: list[str] = []
+        plans: list[Plan] = []
 
-        def shown(lines: list[str]) -> bool:
-            plan.extend(lines)
-            ch.plan += lines
-            for line in lines:
-                self.say(show(line))
+        def shown(plan: Plan) -> bool:
+            plans.append(plan)
+            self._shown(ch, plan, style)
             return False
 
         try:
             action.perform(shown)
-            return plan
+            return plans[0]
         except Unchanged as e:
             self.unchanged(ch, e)
             return None
@@ -212,38 +279,26 @@ class Changes(Result):
             self.refuse(ch, e)
             return None
 
-    def run(
-        self,
-        target: str,
-        action,
-        shown: list[str],
-        said: Said = None,
-        show: Callable[[str], RenderableType] = outcome,
-    ) -> bool:
+    def run(self, target: str, action: Action, shown: Plan, said: Said = None, style: str | None = None) -> bool:
         """Run an action whose plan was shown and confirmed; whether it ran. `shown` is the plan `plan` gave for
         the same thing: the action is a fresh one, so it is refused where what it would do is no longer that, and
         checked against it again inside the lock. A refusal is reported, and the command goes on to the next
         thing."""
 
-        def as_shown(plan: list[str]) -> bool:
+        def as_shown(plan: Plan) -> bool:
             if plan != shown:
                 raise Refused(PLAN_CHANGED)
             return True
 
-        return self._run(target, action, as_shown, said, show)
+        return self._run(target, action, as_shown, said, style)
 
-    def then(self, target: str, action, said: Said = None, show: Callable[[str], RenderableType] = outcome) -> bool:
+    def then(self, target: str, action: Action, said: Said = None, style: str | None = None) -> bool:
         """Run an action that follows one that has just run on the same thing, on its own plan, which could not be
         shown before the first had run (a restart's start); whether it ran."""
-        return self._run(target, action, lambda plan: True, said, show)
+        return self._run(target, action, lambda plan: True, said, style)
 
     def _run(
-        self,
-        target: str,
-        action,
-        go_ahead: Callable[[list[str]], bool],
-        said: Said,
-        show: Callable[[str], RenderableType],
+        self, target: str, action: Action, go_ahead: Callable[[Plan], bool], said: Said, style: str | None
     ) -> bool:
         ch = self.entry(target)
         try:
@@ -254,7 +309,7 @@ class Changes(Result):
         except Refused as e:
             self.refuse(ch, e)
             return False
-        self._done(ch, result, said, show)
+        self._done(ch, result, said, style)
         return True
 
     def unchanged(self, ch: Change, e: Unchanged) -> None:
@@ -270,7 +325,7 @@ class Changes(Result):
         self.entry(target).report.append(str(line))
         self.say(line)
 
-    def each(self, actions: list[tuple[str, Callable[[], Any]]], prompt: str, done: str) -> Changes:
+    def each(self, actions: list[tuple[str, Callable[[], Action]]], prompt: str, done: str) -> Changes:
         """The same action on several things, each an action of its own: every plan first, with the refusals; one
         question for the rest; then each runs, and each that ran is reported as `done`. `actions` are (what it
         acts on, a factory for its action): a fresh one to plan and another to run, which is refused where its

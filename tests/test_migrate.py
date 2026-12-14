@@ -73,8 +73,8 @@ def test_an_older_preferences_file_is_read_through_its_steps_and_changes_only_af
     assert any("preferences.yaml is version 1" in w and "config migrate" in w for w in _warnings())
     m = ConfigMigrate()
     m.check()
-    assert m.describe()[0] == f"preferences.yaml: version 1 becomes version {layouts.PREFERENCES.version}"
-    assert any(retired in line for line in m.describe())
+    assert m.plan().lines[0] == f"preferences.yaml: version 1 becomes version {layouts.PREFERENCES.version}"
+    assert any(retired in line for line in m.plan().lines)
     before = p.read_text()
     m.perform()
     raw = yaml.safe_load(p.read_text())

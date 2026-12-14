@@ -1,0 +1,217 @@
+$ claudestra session send aaaaaaaa-1111-4111-8111-111111111111 nowhere -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "a",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "nowhere is not under machines in trust.yaml",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session send aaaaaaaa-1111-4111-8111-111111111111 <HOST> --to <TMP>/far/dest --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "a",
+      "plan": [
+        "send aaaaaaaa-1111-4111-8111-111111111111 (-): <TMP>/home/work -> <HOST>:<TMP>/far/dest",
+        "  1 files",
+        "  cwd  1 x <TMP>/home/work"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session send aaaaaaaa-1111-4111-8111-111111111111 <HOST> --to <TMP>/far/dest -y
+[exit 1]
+This moves aaaaaaaa-1111-4111-8111-111111111111 off <HOST>.
+{"error": "refused: the user did not confirm sending this session off this machine"}
+
+$ claudestra session send aaaaaaaa-1111-4111-8111-111111111111 <HOST> --to <TMP>/far/dest -y
+[exit 0]
+This moves aaaaaaaa-1111-4111-8111-111111111111 off <HOST>.
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "a",
+      "plan": [
+        "send aaaaaaaa-1111-4111-8111-111111111111 (-): <TMP>/home/work -> <HOST>:<TMP>/far/dest",
+        "  1 files",
+        "  cwd  1 x <TMP>/home/work"
+      ],
+      "done": true,
+      "report": [],
+      "result": {
+        "direction": "send",
+        "session_id": "aaaaaaaa-1111-4111-8111-111111111111",
+        "name": null,
+        "src_folder": "<TMP>/home/work",
+        "dest_folder": "<TMP>/far/dest",
+        "remote": "<HOST>",
+        "files": {
+          "projects/<TMP>-home-work/aaaaaaaa-1111-4111-8111-111111111111.jsonl": "projects/<TMP>-far-dest/aaaaaaaa-1111-4111-8111-111111111111.jsonl"
+        },
+        "cwd_changes": {
+          "<TMP>/home/work": 1
+        },
+        "memory": {}
+      },
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session fetch aaaaaaaa-1111-4111-8111-111111111111 <HOST> --from <TMP>/far/dest --to <TMP>/home/work --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "a",
+      "plan": [
+        "fetch aaaaaaaa-1111-4111-8111-111111111111 (-): <HOST>:<TMP>/far/dest -> <TMP>/home/work",
+        "  1 files"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session fetch aaaaaaaa-1111-4111-8111-111111111111 <HOST> --from <TMP>/far/dest --to <TMP>/home/work -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "a",
+      "plan": [
+        "fetch aaaaaaaa-1111-4111-8111-111111111111 (-): <HOST>:<TMP>/far/dest -> <TMP>/home/work",
+        "  1 files"
+      ],
+      "done": true,
+      "report": [],
+      "result": {
+        "direction": "fetch",
+        "session_id": "aaaaaaaa-1111-4111-8111-111111111111",
+        "name": null,
+        "src_folder": "<TMP>/far/dest",
+        "dest_folder": "<TMP>/home/work",
+        "remote": "<HOST>",
+        "files": {
+          "projects/<TMP>-far-dest/aaaaaaaa-1111-4111-8111-111111111111.jsonl": "projects/<TMP>-home-work/aaaaaaaa-1111-4111-8111-111111111111.jsonl"
+        },
+        "cwd_changes": {
+          "<TMP>/far/dest": 1
+        },
+        "memory": {}
+      },
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session fetch aaaaaaaa-1111-4111-8111-111111111111 <HOST> --from <TMP>/far/dest --to <TMP>/home/work -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "a",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "aaaaaaaa-1111-4111-8111-111111111111 already has files on <HOST>; a second copy would be a fork",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash purge --moved --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "the trash",
+      "plan": [
+        "delete <STAMP>-aaaaaaaa-1111-4111-8111-111111111111  -  (moved to <HOST> by send)"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash purge --moved -y
+[exit 0]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "the trash",
+      "plan": [
+        "delete <STAMP>-aaaaaaaa-1111-4111-8111-111111111111  -  (moved to <HOST> by send)"
+      ],
+      "done": true,
+      "report": [
+        "deleted <STAMP>-aaaaaaaa-1111-4111-8111-111111111111 (<SIZE>)"
+      ],
+      "result": [
+        "deleted <STAMP>-aaaaaaaa-1111-4111-8111-111111111111 (<SIZE>)"
+      ],
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra log
+[exit 0]
+[
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session send",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "{\"action\": \"send\", \"session\": \"aaaaaaaa-1111-4111-8111-111111111111\", \"from\": \"<HOST>:<TMP>/home/work\", \"to\": \"<HOST>:<TMP>/far/dest\", \"files\": 1}"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "session fetch",
+    "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+    "detail": "{\"action\": \"fetch\", \"session\": \"aaaaaaaa-1111-4111-8111-111111111111\", \"from\": \"<HOST>:<TMP>/far/dest\", \"to\": \"<HOST>:<TMP>/home/work\", \"files\": 1}"
+  },
+  {
+    "at": "<TIME>",
+    "caller": "the user, at a terminal",
+    "action": "trash purge",
+    "subject": "",
+    "detail": "<STAMP>-aaaaaaaa-1111-4111-8111-111111111111"
+  }
+]

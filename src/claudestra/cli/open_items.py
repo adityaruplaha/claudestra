@@ -16,12 +16,13 @@ from ..actions.open_items_list import OpenItemsList
 from ..actions.open_items_reassign import OpenItemReassign
 from ..actions.open_items_search import OpenItemsSearch
 from ..actions.open_items_update import OpenItemUpdate
+from ..context import Context
 from ..ops import open_items as items_ops
 from ..schema import OpenItem
 from ..session import Session
 from ..vocabulary import Awaited, Kind
 from . import listing, select
-from .base import Ctx, open_items_app, refusing
+from .base import open_items_app
 from .output import Changes, Shown
 
 ITEM = select.OpenItems()
@@ -60,7 +61,7 @@ def _wait(c, value: str | None) -> Text:
     return Text(value, style="magenta") if value in Awaited else listing.staffer_name(c, value)
 
 
-def _whose(c: Ctx, session: str | None, everything: bool) -> tuple[str | None, bool]:
+def _whose(c: Context, session: str | None, everything: bool) -> tuple[str | None, bool]:
     """The staffer given, or the caller's own project; the user, giving none at a terminal, picks one or all."""
     if everything or session is not None:
         return (None if everything else PROJECT.get(session)), everything or session == "all"
@@ -78,9 +79,9 @@ def list_(
     waiting_on: WaitingOn = None,
 ) -> Shown:
     """The open items of a project: a manager's own, or those a specialist holds; with none, the caller's; --all for every manager's."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     sid, everything = _whose(c, session, everything)
-    found = refusing(lambda: OpenItemsList(sid, everything, waiting_on).perform())
+    found = OpenItemsList(sid, everything, waiting_on).perform()
     return _rows(c, found, owners=everything or c.subject.kind == Kind.HUMAN, empty="no open items")
 
 
@@ -92,17 +93,17 @@ def search(
     everything: All = False,
 ) -> Shown:
     """The open items in a project whose title, description or where holds the text; --all for every manager's."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     sid, everything = _whose(c, session, everything)
-    found = refusing(lambda: OpenItemsSearch(text, sid, everything).perform())
+    found = OpenItemsSearch(text, sid, everything).perform()
     return _rows(c, found, owners=True, empty=f"no open item holds {text!r}")
 
 
 @open_items_app.command()
 def get(ctx: typer.Context, item: ITEM.arg = None) -> Shown:
     """One open item in full: its manager, when it was made, and every field."""
-    c: Ctx = ctx.obj
-    owner, i = refusing(lambda: OpenItemGet(ITEM.get(item)).perform())
+    c: Context = ctx.obj
+    owner, i = OpenItemGet(ITEM.get(item)).perform()
     made = _dt.datetime.fromtimestamp(items_ops.made_at(i.id)).astimezone().isoformat(timespec="seconds")
     rows = [
         ("item", i.id),
@@ -135,7 +136,7 @@ def add(
     where: Where = None,
 ) -> Changes:
     """Add an open item to a manager's project (the manager's own, or the user's)."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     owner = MANAGER.get(manager) if manager or c.subject.session is None else c.subject.session
     fields = {
         "title": TITLE.get(title),
@@ -146,7 +147,7 @@ def add(
         "where": where,
     }
     changes = Changes()
-    changes.one(fields["title"], OpenItemAdd(Session(owner), fields), said=lambda ulid: f"added {ulid}")
+    changes.one(fields["title"], OpenItemAdd(Session(owner), fields=fields), said=lambda ulid: f"added {ulid}")
     return changes
 
 
@@ -164,7 +165,7 @@ def update(
     changes = {"title": title, "description": description, "state": state, "waiting_on": waiting_on, "where": where}
     ulid = ITEM.get(item)
     done = Changes()
-    done.one(ulid, OpenItemUpdate(ulid, changes))
+    done.one(ulid, OpenItemUpdate(ulid, fields=changes))
     return done
 
 
@@ -182,5 +183,5 @@ def reassign(ctx: typer.Context, item: ITEM.arg = None, to: TARGET.arg = None) -
     """Give an open item to a manager on this machine, or to a specialist, held by it in its manager's project (its manager's, or the user's)."""
     ulid = ITEM.get(item)
     changes = Changes()
-    changes.one(ulid, OpenItemReassign(ulid, TARGET.get(to)))
+    changes.one(ulid, OpenItemReassign(ulid, target=TARGET.get(to)))
     return changes

@@ -8,7 +8,11 @@ the caller may take run together as a transaction, and the rest are reported as 
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..errors import Refused
+from ..ops.common import Logged
+from ..plan import Did, Plan, note
 from .base import Action, Transaction
 from .permissions import Anyone
 
@@ -23,6 +27,7 @@ class FixAudit(Action):
         self.reports = reports
         self.fixes: list[Action] = []
         self.skipped: list[str] = []
+        self.results: list[Any] = []  # what each fix did, once they have run
 
     def check(self) -> None:
         from .audit import Audit
@@ -40,11 +45,17 @@ class FixAudit(Action):
                     continue
                 self.fixes.append(fix)
 
-    def describe(self) -> list[str]:
-        return [line for f in self.fixes for line in f.describe()] + self.skipped
+    def plan(self) -> Plan:
+        """The facts are the plan of its fixes, taken together as one transaction; none where nothing is fixed."""
+        fixes = Transaction(self.fixes).plan() if self.fixes else None
+        return Plan((*(fixes.items if fixes else ()), *(note(line) for line in self.skipped)), fixes)
 
-    def run(self) -> list[str]:
-        done = [line for f in self.fixes for line in f.describe()]
-        if self.fixes:
-            Transaction(self.fixes).run()
-        return done
+    def apply(self, plan: Plan) -> Did:
+        if plan.facts is None:
+            return Did()
+        self.results = Transaction(self.fixes).apply(plan.facts)
+        return Did.of(plan.facts.lines)
+
+    def logged(self, plan: Plan, result: Did) -> list[Logged]:
+        """Each fix's own entry, under its own verb."""
+        return Transaction(self.fixes).logged(plan.facts, self.results) if plan.facts else []

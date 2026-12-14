@@ -49,6 +49,7 @@ const FOLDER = { type: 'string', description: 'A folder, absolute or starting wi
 const TIMEOUT = { type: 'number', description: `Seconds to wait, at most ${LONG_S}.` }
 const ITEM = { type: 'string', description: "An open item's ULID, or its last 6 or more characters." }
 const STATE = { type: 'string', enum: ['open', 'waiting', 'blocked'] }
+const EFFORT = { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] }
 const WAITING_ON = { type: 'string', description: "user, upstream, a staffer's name, or none." }
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({
   type: 'object',
@@ -241,8 +242,11 @@ export const TOOLS: Tool[] = [
     description:
       "Start (resume) stopped sessions in claudestra's tmux, from the folders they are filed under. A staffer " +
       'with a rotation pending is not resumed: its start carries the rotation out.',
-    inputSchema: object({ sessions: SESSIONS }, ['sessions']),
-    argv: i => ['session', 'start', '--yes', ...positionals(i.sessions)],
+    inputSchema: object(
+      { sessions: SESSIONS, effort: { ...EFFORT, description: 'How hard they think from this start on; default: as before.' } },
+      ['sessions'],
+    ),
+    argv: i => ['session', 'start', '--yes', ...opt('--effort', i.effort), ...positionals(i.sessions)],
   },
   {
     name: 'session_stop',
@@ -271,10 +275,12 @@ export const TOOLS: Tool[] = [
       force: { type: 'boolean' },
       outdated: { type: 'boolean' },
       recent_minutes: { type: 'number' },
+      effort: { ...EFFORT, description: 'How hard they think from this start on; default: as before.' },
     }),
     argv: i => [
       'session', 'restart', '--yes', ...waitFor(undefined), ...flag('--compact', i.compact), ...flag('--force', i.force),
-      ...flag('--outdated', i.outdated), ...numOpt('--recent-minutes', i.recent_minutes), ...positionals(i.sessions),
+      ...flag('--outdated', i.outdated), ...numOpt('--recent-minutes', i.recent_minutes), ...opt('--effort', i.effort),
+      ...positionals(i.sessions),
     ],
     timeoutMs: LONG_MS,
   },
@@ -331,6 +337,7 @@ export const TOOLS: Tool[] = [
         description: { type: 'string', description: 'What it works on.' },
         prompt: { type: 'string', description: 'Its first prompt: the brief.' },
         model: { type: 'string', description: "The model it runs on, as claude --model takes it; default: claude's." },
+        effort: { ...EFFORT, description: "How hard it thinks, as claude --effort takes it; default: claude's." },
       },
       ['folder', 'name', 'description', 'prompt'],
     ),
@@ -343,6 +350,7 @@ export const TOOLS: Tool[] = [
       ...opt('--description', i.description),
       ...opt('--prompt', i.prompt),
       ...opt('--model', i.model),
+      ...opt('--effort', i.effort),
       ...positional(i.folder),
     ],
   },
@@ -412,6 +420,7 @@ export const TOOLS: Tool[] = [
         reason: { type: 'string' },
         cancel: { type: 'boolean' },
         model: { type: 'string', description: "The model its new session runs on; default: claude's." },
+        effort: { ...EFFORT, description: "How hard its new session thinks; default: claude's." },
       },
       ['staffer'],
     ),
@@ -422,6 +431,7 @@ export const TOOLS: Tool[] = [
       ...opt('--prompt', i.prompt),
       ...opt('--reason', i.reason),
       ...opt('--model', i.model),
+      ...opt('--effort', i.effort),
       ...flag('--cancel', i.cancel),
       ...positional(i.staffer),
     ],

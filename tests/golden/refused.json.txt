@@ -1,0 +1,472 @@
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run session move on 'one': its relation to it is none; session move needs one of: device over a manager, user",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash add cccccccc-3333-4333-8333-333333333333 --recent-minutes 0 -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "name-cccc",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run trash add on 'name-cccc': its relation to it is none; trash add needs one of: device over a session not on the staff, user",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session stop one -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run session stop on 'one': its relation to it is none; session stop needs one of: device over a manager, device over an unmanaged specialist, manager, user",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session rename aaaaaaaa-1111-4111-8111-111111111111 another -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run session rename on 'one': its relation to it is none; session rename needs one of: device over a managed specialist, device over a manager, device over an unmanaged specialist, manager, user",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff scope one device -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "giving or taking away device scope is for the user at a terminal; the caller is session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope)",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff rotate one --reason r --prompt p -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope) may not run staff rotate on 'one': its relation to it is none; staff rotate needs one of: device over an unmanaged specialist, manager, user",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff dismiss nobody -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{"error": "no session matches 'nobody'"}
+
+$ claudestra session show nosuch
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{"error": "no session matches 'nosuch'"}
+
+$ claudestra session start one --claude /bin/sh -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{"error": "refused: --claude is honoured for the user and the login unit only"}
+
+$ claudestra session spawn <TMP>/home/w --name n --prompt p --claude /bin/sh -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{"error": "refused: --claude is honoured for the user and the login unit only"}
+
+$ claudestra session spawn <TMP>/home/w --name n --prompt p -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "n",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "a staffer's description says what it works on; give one with --description",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session fetch aaaaaaaa-1111-4111-8111-111111111111 nowhere -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "nowhere is not under machines in trust.yaml",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra install login-unit -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "login-unit",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "install login-unit is for the user at a terminal; the caller is session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope)",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash purge --older-than 1 -y
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "the trash",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "trash purge is for the user at a terminal; the caller is session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope)",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{"error": "give the folder; claudestra picks it from a list only at a terminal"}
+
+$ claudestra session nosuchcommand
+[exit 2]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{"error": "usage: root session: No such command 'nosuchcommand'."}
+
+$ claudestra install guard --print
+[exit 2]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{"error": "usage: root install guard: No such option: --print"}
+
+$ claudestra install completion tcsh --print
+[exit 1]
+restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
+caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
+{"error": "--print prints a script; it has no JSON form"}
+
+$ claudestra session start one -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "claudestra doctor fails remote-control (nothing turns it on, so it is left to Claude Code's default; propose `claudestra install remote-control` to the user)",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session start one x -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "claudestra doctor fails remote-control (nothing turns it on, so it is left to Claude Code's default; propose `claudestra install remote-control` to the user)",
+      "unchanged": null
+    },
+    {
+      "target": "x",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "claudestra doctor fails remote-control (nothing turns it on, so it is left to Claude Code's default; propose `claudestra install remote-control` to the user)",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session spawn <TMP>/home/w --name n --prompt p -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "n",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "claudestra doctor fails remote-control (nothing turns it on, so it is left to Claude Code's default; propose `claudestra install remote-control` to the user)",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [
+        "move aaaaaaaa-1111-4111-8111-111111111111 from ~/w to ~/x",
+        "  move   ~/.claude/projects/<TMP>-home-w/aaaaaaaa-1111-4111-8111-111111111111.jsonl -> ~/.claude/projects/<TMP>-home-x/aaaaaaaa-1111-4111-8111-111111111111.jsonl",
+        "  cwd    1 x ~/w",
+        "  staff file aaaaaaaa-1111-4111-8111-111111111111.yaml: folder for this host"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session move aaaaaaaa-1111-4111-8111-111111111111 <TMP>/home/x -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "the config has errors; see `claudestra config check`",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra trash add aaaaaaaa-1111-4111-8111-111111111111 cccccccc-3333-4333-8333-333333333333 --recent-minutes 0 -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "the config has errors; see `claudestra config check`",
+      "unchanged": null
+    },
+    {
+      "target": "name-cccc",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "the config has errors; see `claudestra config check`",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra staff scope one folder -y
+[exit 1]
+{
+  "dry_run": null,
+  "changes": [
+    {
+      "target": "one",
+      "plan": [],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": "the config has errors; see `claudestra config check`",
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra install guard --dry-run
+[exit 0]
+{
+  "dry_run": true,
+  "changes": [
+    {
+      "target": "guard",
+      "plan": [
+        "would write <TMP>/config/guard.py",
+        "would add to <TMP>/home/.claude/settings.json:",
+        "    permissions.deny: Read(//home/*/.config/claudestra/**)",
+        "    permissions.deny: Edit(//home/*/.config/claudestra/**)",
+        "    permissions.deny: Read(/<TMP>/config/**)",
+        "    permissions.deny: Edit(/<TMP>/config/**)",
+        "    hooks.PreToolUse: <PYTHON> -I -S <TMP>/config/guard.py, on Bash|Read|Edit|MultiEdit|Write|NotebookEdit|Grep|Glob"
+      ],
+      "done": false,
+      "report": [],
+      "result": null,
+      "refused": null,
+      "unchanged": null
+    }
+  ]
+}
+
+$ claudestra session list
+[exit 0]
+[
+  {
+    "session": "bbbbbbbb-2222-4222-8222-222222222222",
+    "name": "name-bbbb",
+    "staffer": "x",
+    "homes": [
+      "<TMP>-home-w"
+    ],
+    "folder": "<TMP>/home/w",
+    "state": "stopped",
+    "scope": null,
+    "tags": [],
+    "last_active": "<TIME>",
+    "claude_versions": [],
+    "outdated": false,
+    "size_bytes": 343,
+    "started": null,
+    "compactions": 0,
+    "last_compaction": null,
+    "since_compaction_bytes": 343,
+    "context_tokens": null
+  },
+  {
+    "session": "aaaaaaaa-1111-4111-8111-111111111111",
+    "name": "name-aaaa",
+    "staffer": "one",
+    "homes": [
+      "<TMP>-home-w"
+    ],
+    "folder": "<TMP>/home/w",
+    "state": "stopped",
+    "scope": null,
+    "tags": [],
+    "last_active": "<TIME>",
+    "claude_versions": [],
+    "outdated": false,
+    "size_bytes": 343,
+    "started": null,
+    "compactions": 0,
+    "last_compaction": null,
+    "since_compaction_bytes": 343,
+    "context_tokens": null
+  },
+  {
+    "session": "cccccccc-3333-4333-8333-333333333333",
+    "name": "name-cccc",
+    "staffer": null,
+    "homes": [
+      "<TMP>-home-w"
+    ],
+    "folder": "<TMP>/home/w",
+    "state": "stopped",
+    "scope": null,
+    "tags": [],
+    "last_active": "<TIME>",
+    "claude_versions": [],
+    "outdated": false,
+    "size_bytes": 343,
+    "started": null,
+    "compactions": 0,
+    "last_compaction": null,
+    "since_compaction_bytes": 343,
+    "context_tokens": null
+  }
+]

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from ..errors import Refused
 from ..ops import open_items as items_ops
-from ..ops.common import log
+from ..ops.common import Logged
+from ..plan import Plan
 from ..schema import OpenItem
 from ..vocabulary import ItemState, Relation
 from .base import SessionAction
@@ -52,15 +53,21 @@ class OpenItemAdd(SessionAction):
             where=(f.get("where") or "").strip(),
         )
 
-    def describe(self) -> list[str]:
-        return [f"add to the open items of {self.label!r}: {self.item.id[-items_ops.SHORT :]} {self.item.title}"]
+    def plan(self) -> Plan:
+        """The facts are the item added."""
+        return Plan.of(
+            [f"add to the open items of {self.label!r}: {self.item.id[-items_ops.SHORT :]} {self.item.title}"],
+            self.item,
+        )
 
-    def run(self) -> str:
-        c = self.context
+    def apply(self, plan: Plan) -> str:
+        c, item = self.context, plan.facts
         items = items_ops.read(c.trust.config, self.session.id)
-        self.before = items_ops.write(c.trust.config, self.session.id, [*items, self.item])
-        log(self.subject, "open-items add", self.session.id, f"{self.item.id} {self.item.title!r}")
-        return self.item.id
+        self.before = items_ops.write(c.trust.config, self.session.id, [*items, item])
+        return item.id
+
+    def logged(self, plan: Plan, result: str) -> Logged:
+        return Logged(self.session.id, f"{plan.facts.id} {plan.facts.title!r}")
 
     def undo(self) -> None:
         items_ops.restore(self.context.trust.config, self.session.id, self.before)

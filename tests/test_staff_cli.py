@@ -10,6 +10,7 @@ import pytest
 import typer
 
 from claudestra.cli import app, session, ui
+from claudestra.errors import Refused
 from claudestra.ops import summary
 from claudestra.vocabulary import Kind
 
@@ -22,7 +23,7 @@ def test_which_claude_runs(home: Home):
     c = home.context()
     assert ui.claude_to_run(Kind.HUMAN, "/x/claude") == c.claude == "/x/claude"
     assert ui.claude_to_run(Kind.LOGIN, "/y/claude") == c.claude == "/y/claude"
-    with pytest.raises(typer.Exit):  # --claude is not a session's to give
+    with pytest.raises(Refused):  # --claude is not a session's to give
         ui.claude_to_run(Kind.FOLDER, "/z/claude")
     assert ui.claude_to_run(Kind.FOLDER, None) == "/y/claude"
     home.claude = None  # PATH has none

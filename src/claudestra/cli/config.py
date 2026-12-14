@@ -9,7 +9,7 @@ from rich.text import Text
 from ..actions.config_check import ConfigCheck
 from ..actions.config_migrate import ConfigMigrate
 from ..actions.config_show import ConfigShow
-from .base import config_app, refusing
+from .base import config_app
 from .output import Changes, Shown
 from .ui import text_only
 
@@ -17,7 +17,7 @@ from .ui import text_only
 @config_app.command()
 def check(ctx: typer.Context) -> Shown:
     """trust.yaml and staff.d/ against this machine."""
-    problems, warnings = refusing(ConfigCheck().perform)
+    problems, warnings = ConfigCheck().perform()
     text = [Text("error    ", style="bold red") + Text(p) for p in problems]
     text += [Text("warning  ", style="yellow") + Text(w) for w in warnings]
     return Shown(
@@ -31,7 +31,7 @@ def check(ctx: typer.Context) -> Shown:
 @text_only
 def show() -> None:
     """trust.yaml as claudestra reads it, with each session's current name."""
-    print(refusing(ConfigShow().perform), end="")
+    print(ConfigShow().perform(), end="")
 
 
 @config_app.command()

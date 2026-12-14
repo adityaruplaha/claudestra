@@ -58,17 +58,18 @@ def problems(fs: ClaudeFS, folders: list[Path]) -> list[str]:
     return out
 
 
-def enable(fs: ClaudeFS, dry: bool) -> list[str]:
-    """Turn it on in the user's settings, keeping the rest; what it did, or would do."""
+def plan_enable(fs: ClaudeFS) -> tuple[Path, dict | None]:
+    """The user's settings file, and what it holds once Remote Control is on in it, the rest kept; None where it
+    is on there already. Refused where managed settings turn it off."""
     path = guard.settings_path(fs)
     for p in guard.managed_files():
         if _value(p) is False:
             raise Refused(f"managed settings turn Remote Control off ({p}); only whoever manages them can change that")
     data = guard.read_settings(path)
-    if data.get(KEY) is True:
-        return [f"Remote Control is on for every session in {path}"]
-    out = [f"{'would set' if dry else 'set'} {KEY}: true in {path}"]
-    if not dry:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(path, json.dumps({**data, KEY: True}, indent=2) + "\n")
-    return out
+    return path, None if data.get(KEY) is True else {**data, KEY: True}
+
+
+def enable(path: Path, settings: dict) -> None:
+    """Write the user's settings with Remote Control on."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(settings, indent=2) + "\n")

@@ -27,7 +27,7 @@ from pydantic import (
 )
 
 from .claude_fs import UUID
-from .vocabulary import ItemState, Scope, Tag
+from .vocabulary import Effort, ItemState, Scope, Tag
 
 SessionId = Annotated[str, StringConstraints(pattern=UUID.pattern)]
 Tags = Annotated[list[Tag], Field(min_length=1)]
@@ -135,6 +135,7 @@ class LaunchSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True)
     model: Setting = None  # the model it runs on
+    effort: Annotated[Effort | None, BeforeValidator(_given)] = None  # how hard it thinks
 
     def options(self) -> list[str]:
         """The options `claude` is given for them."""

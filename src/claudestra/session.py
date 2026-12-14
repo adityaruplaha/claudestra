@@ -2,7 +2,7 @@
 
 The ID is all either holds, since it is the only thing about a session that never changes. Everything
 else is read from the context's model when asked, so a session read before the lock is read afresh
-after `Context.refresh()`. Its methods are the actions on it, as factories that do nothing yet.
+after `Context.refresh()`. The actions on it are the classes of `actions/`, which take it as their object.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from .errors import Refused
 from .model import Job, Run, SessionRecord, Stores, stores
 from .runners import Launch
 from .runners.tmux import Window
-from .schema import CLAUDE_DEFAULTS, LaunchSettings
 from .trust import StaffFile
 from .vocabulary import Scope, Tag
 
@@ -129,74 +128,6 @@ class Session:
             )
         return Launch(self.id, self.name or self.id[:8], self.folder)
 
-    # --- the actions on it ------------------------------------------------------------------
-
-    def show(self):
-        from .actions.session_show import Show
-
-        return Show(self)
-
-    def summary(self, reply_chars: int = 1500):
-        from .actions.session_summary import Summary
-
-        return Summary(self, reply_chars)
-
-    def rename(self, name: str):
-        from .actions.session_rename import Rename
-
-        return Rename(self, name)
-
-    def type(self, text: str):
-        from .actions.session_type import Type
-
-        return Type(self, text)
-
-    def start(self):
-        from .actions.session_start import Start
-
-        return Start(self)
-
-    def stop(
-        self,
-        force: bool = False,
-        compact: bool | None = None,
-        timeout: float = 600.0,
-        recent_minutes: float | None = None,
-    ):
-        from .actions.session_stop import Stop
-
-        return Stop(self, force, compact, timeout, recent_minutes)
-
-    def move(self, dest: Path, src: Path | None = None, exact: bool = False, copy_memory: bool = False):
-        from .actions.session_move import Move
-
-        return Move(self, dest, src, exact, copy_memory)
-
-    def trash(self, recent_minutes: float = 10.0):
-        from .actions.trash_add import Trash
-
-        return Trash(self, recent_minutes)
-
-    def send(self, host: str, dest: str | None = None, src: Path | None = None, copy_memory: bool = False):
-        from .actions.session_send import Send
-
-        return Send(self, host, dest, src, copy_memory)
-
-    def compact(
-        self,
-        instructions: str = "",
-        timeout: float = 600.0,
-        force: bool = False,
-    ):
-        from .actions.session_compact import Compact
-
-        return Compact(self, instructions, timeout, force)
-
-    def hire(self, name: str | None = None, folder: Path | None = None, description: str | None = None):
-        from .actions.staff_hire import Hire
-
-        return Hire(self, name, folder, description)
-
 
 class Staffer(Session):
     """A session on the staff: one a staff file, staff.d/<session ID>.yaml, names, giving it a name, a
@@ -254,47 +185,3 @@ class Staffer(Session):
         if sf.folder is None:
             raise Refused(f"{sf.file.name} gives no folder for {Context.current().machine.hostname}")
         return Launch(self.id, sf.name, sf.folder)
-
-    # --- the actions only a staffer has --------------------------------------------------------
-
-    def fix_name(self):
-        from .actions.set_staff_name import SetStaffName
-
-        return SetStaffName(self)
-
-    def dismiss(self):
-        from .actions.staff_dismiss import Dismiss
-
-        return Dismiss(self)
-
-    def rotate(
-        self,
-        prompt: str | None = None,
-        reason: str | None = None,
-        recent_minutes: float = 10.0,
-        cancel: bool = False,
-        settings: LaunchSettings = CLAUDE_DEFAULTS,
-    ):
-        from .actions.staff_rotate import Rotate
-
-        return Rotate(self, prompt, reason, recent_minutes, cancel, settings)
-
-    def add_history(self, session_id: str, at: str | None = None, reason: str | None = None):
-        from .actions.staff_history_add import StaffHistoryAdd
-
-        return StaffHistoryAdd(self, session_id, at, reason)
-
-    def set_description(self, description: str):
-        from .actions.staff_describe import Describe
-
-        return Describe(self, description)
-
-    def assign_local_folder(self, folder: Path):
-        from .actions.staff_local_folder_assign import AssignLocalFolder
-
-        return AssignLocalFolder(self, folder)
-
-    def remove_local_folder(self):
-        from .actions.staff_local_folder_remove import RemoveLocalFolder
-
-        return RemoveLocalFolder(self)

@@ -1,4 +1,4 @@
-"""The Typer app: the global options, the command groups, the context every command gets, and bare
+"""The Typer app: the global options, the command groups, the context every command gets (`ctx.obj`), and bare
 `claudestra`'s menu. The commands are in a module per group (session.py, staff.py, tags.py, …) and top.py for
 those about claudestra itself, each registering itself on `app` or its group here."""
 
@@ -16,11 +16,8 @@ from typer._click.exceptions import UsageError  # typer bundles its own click, w
 from typer._completion_classes import completion_init
 from typer.core import TyperGroup
 
-from ..actions.base import FS_CHECKS, preamble  # noqa: F401 - the commands import FS_CHECKS from here
-from ..caller import Caller
 from ..context import Context
-from ..errors import Refused
-from ..model import Model
+from ..errors import NoMatch, Refused
 from . import output, ui
 from .ui import fail, out
 
@@ -42,8 +39,10 @@ def _usage(e: UsageError, args: list[str] | None = None) -> Exception:
 
 class Group(TyperGroup):
     """A command group whose commands each take the global options after their names too, which refuses
-    --json for a command with no JSON form, rather than ignoring it, and which gives a usage error as JSON
-    under --json."""
+    --json for a command with no JSON form, rather than ignoring it, which gives a usage error as JSON
+    under --json, and which is the one place a refusal that ends a command becomes its exit: the reason on
+    standard error, as JSON under --json, and status 1. A refusal of one thing among several a command acts on
+    is that thing's, in the command's `Changes`, and does not end it."""
 
     def make_context(self, info_name, args, parent=None, **extra):
         try:
@@ -56,6 +55,10 @@ class Group(TyperGroup):
             return super().invoke(ctx)
         except UsageError as e:
             raise _usage(e) from None
+        except NoMatch as e:
+            raise fail(str(e)) from None
+        except Refused as e:
+            raise fail(f"refused: {e}") from None
 
     def get_command(self, ctx: typer.Context, name: str):
         cmd = super().get_command(ctx, name)
@@ -118,49 +121,6 @@ install_app = _group(
 )
 
 
-class Ctx:
-    """The command line's view of the context (claudestra.context): its attributes, with a refusal
-    turned into an exit with the reason."""
-
-    def __getattr__(self, name: str):
-        return getattr(Context.current(), name)
-
-    @property
-    def machines(self):
-        return Context.current().trust.machines
-
-    def fresh(self) -> Model:
-        return Context.current().refresh()
-
-    def act(self, needs: list[str]) -> Caller:
-        try:
-            return preamble(Context.current(), needs)
-        except Refused as e:
-            raise fail(f"refused: {e}") from None
-
-    def session(self, ref: str):
-        """Context.session, with a refusal turned into an exit with the reason."""
-        try:
-            return Context.current().session(ref)
-        except Refused as e:
-            raise fail(str(e)) from None
-
-    def staffer(self, ref: str):
-        """Context.staffer, with a refusal turned into an exit with the reason."""
-        try:
-            return Context.current().staffer(ref)
-        except Refused as e:
-            raise fail(str(e)) from None
-
-
-def refusing(fn):
-    """Run fn, turning a refusal into an exit with the reason."""
-    try:
-        return fn()
-    except Refused as e:
-        raise fail(f"refused: {e}") from None
-
-
 def _version(value: bool) -> None:
     """`--version`: what claudestra's plugin compares with the version it pins."""
     if value:
@@ -196,7 +156,7 @@ def main(
     # gets the real one. No option and no variable chooses it.
     c = ctx.obj if isinstance(ctx.obj, Context) else Context.production(home, config)
     ctx.with_resource(c.active())
-    ctx.obj = Ctx()
+    ctx.obj = c
     _keep_record(c)
     if c.restricted and not _asks_for_help():
         # First, before any output, and on stderr so a command's --json stays clean.

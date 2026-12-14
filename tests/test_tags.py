@@ -8,8 +8,11 @@ import yaml
 
 from claudestra import config, portable
 from claudestra.actions.config_migrate import ConfigMigrate
+from claudestra.actions.session_summary import Summary
+from claudestra.actions.staff_rotate import Rotate
 from claudestra.actions.staff_scope import StaffScope
 from claudestra.actions.tags import Tags
+from claudestra.actions.trash_add import Trash
 from claudestra.actions.trash_purge import Purge
 from claudestra.caller import Caller
 from claudestra.context import Context
@@ -55,9 +58,9 @@ def test_no_trash_leaves_trashing_to_the_user(home: Home):
     Tags(home.folder("w/lab"), add=["no-trash"]).perform()
     home.acting(Caller("device", A, "dev", 1))
     with pytest.raises(Refused, match="trashing of a session tagged no-trash is for the user"):
-        Session(C).trash(0).perform()
+        Trash(Session(C), recent_minutes=0).perform()
     home.acting(HUMAN)
-    assert Session(C).trash(0).perform()  # the user may; a tagged folder is no longer refused outright
+    assert Trash(Session(C), recent_minutes=0).perform()  # the user may; a tagged folder is no longer refused outright
 
 
 def test_rotating_in_a_tagged_folder_needs_no_trash_to_be_absent(home: Home):
@@ -66,18 +69,18 @@ def test_rotating_in_a_tagged_folder_needs_no_trash_to_be_absent(home: Home):
     Context.current().refresh()
     Tags(home.folder("w"), add=["folder-bound"]).perform()
     home.acting(Caller("folder", B, "mgr", 1, folder=w))
-    Context.current().staffer(C).rotate("brief", "r").authorize()  # folder-bound alone: fine
+    Rotate(Context.current().staffer(C), prompt="brief", reason="r").authorize()  # folder-bound alone: fine
     home.acting(HUMAN)
     Tags(home.folder("w"), add=["no-trash"]).perform()
     home.acting(Caller("folder", B, "mgr", 1, folder=w))
     with pytest.raises(Refused, match="tagged no-trash is for the user"):
-        Context.current().staffer(C).rotate("brief", "r").authorize()
+        Rotate(Context.current().staffer(C), prompt="brief", reason="r").authorize()
 
 
 def test_no_purge_keeps_an_entry_from_bulk_purges(home: Home):
     c, _ = _setup(home)
     Tags(C, add=["no-purge"]).perform()
-    entry = Session(C).trash(0).perform()
+    entry = Trash(Session(C), recent_minutes=0).perform()
     assert trash_ops.manifest(entry).tags == ["no-purge"]
     assert entry not in trash_ops.purgeable(c.fs, trash_ops.Choice(older_than_days=1))
     assert trash_ops.purgeable(c.fs, trash_ops.Choice(names=(entry.name,))) == [entry]
@@ -103,13 +106,13 @@ def test_a_conversation_is_read_by_those_above_it_and_its_peers(home: Home):
     }
     for who in readers.values():
         home.acting(who)
-        Session(C).summary().perform()
+        Summary(Session(C)).perform()
     home.acting(Caller("folder", e, "mgr2", 1, folder=v))  # managers are each other's peers
-    Session(B).summary().perform()
+    Summary(Session(B)).perform()
     for who in (Caller("unscoped", C, "c", 1), Caller("unscoped", f, "f", 1)):  # below it; under another manager
         home.acting(who)
         with pytest.raises(Refused, match="whoever is above it in the chain of command, and its peers"):
-            Session(B if who.session == C else C).summary().perform()
+            Summary(Session(B if who.session == C else C)).perform()
 
 
 def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: Home):
@@ -131,7 +134,7 @@ def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: 
         StaffScope(A, Scope.FOLDER).perform()
     m = ConfigMigrate()
     m.check()
-    assert any("protected becomes tags folder-bound, no-trash" in line for line in m.describe())
+    assert any("protected becomes tags folder-bound, no-trash" in line for line in m.plan().lines)
     m.perform()
     raw = yaml.safe_load((home.config / "trust.yaml").read_text())
     assert raw["version"] == 2
@@ -160,7 +163,7 @@ def test_migrate_rewrites_the_staff_files_claudestra_did_not_write(home: Home):
     assert warned() and "config migrate" in warned()[0]
     m = ConfigMigrate()
     m.check()
-    assert m.describe() == [f"staff.d/{A}.yaml (one): rewritten in claudestra's layout; its comments go"]
+    assert m.plan().lines == [f"staff.d/{A}.yaml (one): rewritten in claudestra's layout; its comments go"]
     m.perform()
     assert f.read_text().startswith(config.STAFF.header) and "my notes" not in f.read_text()
     raw = yaml.safe_load(f.read_text())

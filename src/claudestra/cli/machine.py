@@ -10,8 +10,10 @@ import typer
 from rich.text import Text
 
 from ..actions.machine import ChangeMachine
+from ..actions.machine_list import MachineList
+from ..context import Context
 from . import listing, select
-from .base import Ctx, machine_app
+from .base import machine_app
 from .output import Changes, Shown
 
 OTHER_OR_THIS = select.Machines(other=False, help="The machine, as trust.yaml names it; picked at a terminal.")
@@ -20,7 +22,7 @@ OTHER_OR_THIS = select.Machines(other=False, help="The machine, as trust.yaml na
 @machine_app.command("list")
 def machine_list(ctx: typer.Context) -> Shown:
     """The machines trust.yaml describes: home, ssh address, and how many staffers start at login."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     here = c.machine.hostname
     return listing.Listing(
         [
@@ -42,7 +44,7 @@ def machine_list(ctx: typer.Context) -> Shown:
             "ssh": m.ssh,
             "autostart": m.autostart,
         },
-    ).of(c.machines.values())
+    ).of(MachineList().perform())
 
 
 Host = Annotated[str | None, typer.Argument(help="The machine's hostname; default: this one.", show_default=False)]
@@ -60,7 +62,7 @@ def add(
     """Describe a machine in trust.yaml. This machine's home and derived ID are worked out here; another's are
     given, as `machine add` run there prints them."""
     changes = Changes()
-    changes.one(host or "this machine", ChangeMachine(True, host, home, machine_id, ssh))
+    changes.one(host or "this machine", ChangeMachine(add=True, host=host, home=home, machine_id=machine_id, ssh=ssh))
     return changes
 
 
@@ -69,5 +71,5 @@ def remove(host: Host = None) -> Changes:
     """Take a machine out of trust.yaml."""
     host = OTHER_OR_THIS.get(host)
     changes = Changes()
-    changes.one(host, ChangeMachine(False, host))
+    changes.one(host, ChangeMachine(add=False, host=host))
     return changes

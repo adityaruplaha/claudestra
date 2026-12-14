@@ -13,16 +13,29 @@ import typer
 from rich.table import Table
 from rich.text import Text
 
+from ..actions.session_attach import Attach
+from ..actions.session_compact import Compact
+from ..actions.session_fetch import Fetch
 from ..actions.session_list import List
+from ..actions.session_move import Move
+from ..actions.session_rename import Rename
+from ..actions.session_send import Send
+from ..actions.session_show import Show
+from ..actions.session_spawn import Spawn
+from ..actions.session_start import Start
+from ..actions.session_stop import Stop
+from ..actions.session_summary import Summary
+from ..actions.session_type import Type
+from ..context import Context
 from ..errors import Refused
 from ..ops import claude_version
 from ..portable import given_folder
 from ..schema import LaunchSettings
 from ..session import Session
 from ..trust import tilde
-from ..vocabulary import Kind
+from ..vocabulary import Effort, Kind
 from . import listing, select, ui
-from .base import FS_CHECKS, Ctx, refusing, session_app
+from .base import session_app
 from .output import Changes, Shown
 from .ui import (
     OPTIONS,
@@ -34,8 +47,6 @@ from .ui import (
     claude_to_run,
     fail,
     label,
-    outcome,
-    refused,
     state_text,
     when,
     where,
@@ -50,8 +61,8 @@ ANY_MANY = select.Sessions(many=True, help="Sessions, as for one; picked at a te
 @session_app.command("list")
 def ls_cmd(ctx: typer.Context) -> Shown:
     """Every session on this machine, staffers first, then running ones."""
-    c: Ctx = ctx.obj
-    found = refusing(List().perform)
+    c: Context = ctx.obj
+    found = List().perform()
     home = c.fs.home
     newest = claude_version.current()
 
@@ -125,7 +136,7 @@ def compacted(m) -> Text:
 def show(ctx: typer.Context, session: ANY.arg = None) -> Shown:
     """One session in full."""
     session = ANY.get(session)
-    info = refusing(session.show().perform)
+    info = Show(session).perform()
     s = session.record
     newest = claude_version.current()
     if s.runs:
@@ -161,10 +172,10 @@ def summary(
     reply_chars: Annotated[int, typer.Option(help="How much of the last reply to show.")] = 1500,
 ) -> Shown:
     """Is a session finished? Its typed prompts, what was relayed, and its last reply."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     rows, text = [], []
     for session in ANY_MANY.get(sessions):
-        sm = refusing(session.summary(reply_chars).perform)
+        sm = Summary(session, reply_chars=reply_chars).perform()
         s = session.record
         rows.append(
             {
@@ -195,6 +206,14 @@ STARTABLE = select.Sessions(
 )
 
 
+ResumedEffort = Annotated[
+    Effort | None,
+    typer.Option(
+        "--effort", help="How hard it thinks from this start on, as claude --effort takes it; default: as it was."
+    ),
+]
+
+
 STOPPABLE = select.Sessions(running=True, many=True, help="Running sessions, by name or ID; picked at a terminal.")
 
 
@@ -216,7 +235,7 @@ SPAWN_IN = select.Folder(message="Spawn it in which folder?", help="The folder i
 LINE = select.Text("Text:", "the line to type")
 
 
-def _sessions(c: Ctx, refs: list[str], autostart: bool, chooser: select.Sessions | None = None) -> list[Session]:
+def _sessions(c: Context, refs: list[str], autostart: bool, chooser: select.Sessions | None = None) -> list[Session]:
     """The sessions named, or this machine's autostart staffers, or those picked at a terminal."""
     if autostart:
         if refs:
@@ -230,19 +249,19 @@ def _sessions(c: Ctx, refs: list[str], autostart: bool, chooser: select.Sessions
 
 def _may_restart(s: Session) -> bool:
     try:
-        s.stop().authorize()
-        s.start().authorize()
+        Stop(s).authorize()
+        Start(s).authorize()
     except Refused:
         return False
     return True
 
 
-def _outdated(c: Ctx, names: list[str], exe: str) -> tuple[list[Session], set[str]]:
+def _outdated(c: Context, names: list[str], exe: str) -> tuple[list[Session], set[str]]:
     """The sessions named, and every running staffer on a Claude Code older than `exe`'s that the caller may
     restart; the IDs of the latter. Another's staffer is not found, rather than found and refused."""
     newest = claude_version.of(exe)
     if newest is None:
-        raise fail(f"refused: {exe} --version gives no version, so which sessions are outdated is not known")
+        raise Refused(f"{exe} --version gives no version, so which sessions are outdated is not known")
     named = RESTARTABLE.get(names) if names else []
     seen = {s.id for s in named}
     found = [
@@ -255,7 +274,7 @@ def _outdated(c: Ctx, names: list[str], exe: str) -> tuple[list[Session], set[st
 
 
 def lifecycle(
-    c: Ctx,
+    c: Context,
     names: list[str],
     force: bool,
     do_stop: bool,
@@ -266,12 +285,14 @@ def lifecycle(
     timeout: float = 600.0,
     outdated: bool = False,
     recent_minutes: float = 10.0,
+    effort: Effort | None = None,
 ) -> Changes:
-    caller = c.act(["pid-files", "proc-start", "slug-rule"])
+    caller = c.subject
     if caller.kind == Kind.LOGIN and not (autostart and do_start and not do_stop):
-        raise fail("refused: the login unit only runs `claudestra autostart`")
+        raise Refused("the login unit only runs `claudestra autostart`")
     chooser = RESTARTABLE if do_stop and do_start else STOPPABLE if do_stop else STARTABLE
     exe = claude_to_run(caller.kind, claude) if do_start else ""
+    settings = LaunchSettings(effort=effort)
     guarded: set[str] = set()  # found by --outdated rather than named, so left alone if written recently
     if outdated:
         sessions, guarded = _outdated(c, names, exe)
@@ -287,7 +308,8 @@ def lifecycle(
 
     def steps(s: Session) -> list:
         recent = recent_minutes if s.id in guarded else None
-        return ([s.stop(force, compact, timeout, recent)] if do_stop else []) + ([s.start()] if do_start else [])
+        stopping = Stop(s, force=force, compact=compact, timeout=timeout, recent_minutes=recent)
+        return ([stopping] if do_stop else []) + ([Start(s, settings=settings)] if do_start else [])
 
     def name(s: Session) -> str:
         return c.name_of(s.id) or s.id
@@ -311,9 +333,10 @@ def start(
     ctx: typer.Context,
     sessions: STARTABLE.arg = None,
     claude: ClaudePath = None,
+    effort: ResumedEffort = None,
 ) -> Changes:
     """Start sessions in claudestra's tmux session: staffers by name, any other session (the user only) by ID."""
-    return lifecycle(ctx.obj, sessions or [], False, False, True, claude=claude)
+    return lifecycle(ctx.obj, sessions or [], False, False, True, claude=claude, effort=effort)
 
 
 @session_app.command()
@@ -352,6 +375,7 @@ def restart(
             help="With --outdated, leave alone a staffer it found whose session was written this recently.",
         ),
     ] = 10.0,
+    effort: ResumedEffort = None,
 ) -> Changes:
     """Stop, then start; the stop is `session stop`'s, records turn included. With --outdated, every running staffer
     on an older Claude Code than the one a start would run is restarted too, except one written within
@@ -367,6 +391,7 @@ def restart(
         timeout=timeout,
         outdated=outdated,
         recent_minutes=recent_minutes,
+        effort=effort,
     )
 
 
@@ -379,11 +404,11 @@ def type_(
     ] = None,
 ) -> Changes:
     """Type a line into a session running in claudestra's tmux and press Enter (the user's, a device scope's, or its manager's)."""
-    c: Ctx = ctx.obj
+    c: Context = ctx.obj
     s = RUNNING.get(session)
     text = LINE.get(text)
     changes = Changes()
-    changes.one(c.name_of(s.id) or s.id, s.type(text), said="typed")
+    changes.one(c.name_of(s.id) or s.id, Type(s, text=text), said="typed")
     return changes
 
 
@@ -397,7 +422,7 @@ def peek(
     from ..actions.session_peek import Peek
 
     s = RUNNING.get(session)
-    screen = refusing(Peek(s, lines).perform)
+    screen = Peek(s, lines).perform()
     return Shown(screen, [Text(line) for line in screen])
 
 
@@ -411,8 +436,8 @@ def wait_(
     from ..actions.session_wait_idle import WaitIdle
 
     picked = BUSY.get(sessions)
-    c: Ctx = ctx.obj
-    done = refusing(WaitIdle(picked, timeout).perform)
+    c: Context = ctx.obj
+    done = WaitIdle(picked, timeout).perform()
     return Shown(
         [{"session": sid, "name": c.name_of(sid), "state": how} for sid, how in done.items()],
         [Text(f"{how:<9} {c.name_of(sid) or sid}", style="green") for sid, how in done.items()],
@@ -426,10 +451,10 @@ def attach(
     session: select.Windows().arg = None,
 ) -> None:
     """Attach to claudestra's tmux session, at one session's window (the user only). Ctrl-b d detaches."""
-    c: Ctx = ctx.obj
-    refusing(lambda: c.attach().authorize())  # before any question: it is the user's alone
+    c: Context = ctx.obj
+    Attach().authorize()  # before any question: it is the user's alone
     sid = select.Windows().get(session)
-    refusing(lambda: c.attach(sid, c.name_of(sid) if sid else None).perform())
+    Attach(session_id=sid, name=c.name_of(sid) if sid else None).perform()
 
 
 @session_app.command()
@@ -448,13 +473,12 @@ def compact(
     """Compact a session. A running one is asked through claudestra's plugin, which has it bring its records up
     to date first, or has /compact typed into it; a stopped one is resumed in claudestra's tmux to compact and
     stopped again, which the plan warns against."""
-    c: Ctx = ctx.obj
-    caller = c.act(["pid-files", "proc-start", "slug-rule"])
+    c: Context = ctx.obj
     s = COMPACTABLE.get(session)
     if s.running_pid is None:
-        claude_to_run(caller.kind, claude)
+        claude_to_run(c.subject.kind, claude)
     changes = Changes()
-    changes.one(c.name_of(s.id) or s.id, s.compact(instructions, timeout, force))
+    changes.one(c.name_of(s.id) or s.id, Compact(s, instructions=instructions, timeout=timeout, force=force))
     return changes
 
 
@@ -469,22 +493,27 @@ def spawn(
     model: Annotated[
         str | None, typer.Option("--model", help="The model it runs on, as claude --model takes it; default: claude's.")
     ] = None,
+    effort: Annotated[
+        Effort | None,
+        typer.Option("--effort", help="How hard it thinks, as claude --effort takes it; default: claude's."),
+    ] = None,
     claude: ClaudePath = None,
 ) -> Changes:
     """Begin a new session in a folder, in claudestra's tmux (the user's, anywhere; a device scope's, anywhere on its machine; a manager's, inside its folder)."""
-    c: Ctx = ctx.obj
-    caller = c.act(["pid-files", "proc-start", "remote-control"])
+    c: Context = ctx.obj
     folder = SPAWN_IN.get(folder)
-    claude_to_run(caller.kind, claude)
-    action = c.spawn(folder, prompt, name, staff, description, LaunchSettings(model=model))
+    claude_to_run(c.subject.kind, claude)
+    action = Spawn(
+        folder=folder,
+        prompt=prompt,
+        name=name,
+        staff=staff,
+        description=description,
+        settings=LaunchSettings(model=model, effort=effort),
+    )
     changes = Changes()
-    changes.one(name or str(folder), action, show=new_session_line)
+    changes.one(name or str(folder), action)
     return changes
-
-
-def new_session_line(line: str) -> Text:
-    """A line of a spawn's or a rotation's plan or report: the new session's own line stands out."""
-    return Text(line, style="bold") if line.startswith("session ") else outcome(line)
 
 
 STOPPED = select.Sessions(running=False, here=True)
@@ -517,13 +546,13 @@ def move(
     copy_memory: CopyMemory = False,
 ) -> Changes:
     """Refile a stopped session under FOLDER on this machine, as if it had always run there."""
-    c: Ctx = ctx.obj
-    c.act(FS_CHECKS)
+    c: Context = ctx.obj
     s = STOPPED.get(session)
     dest = MOVE_TO.get(folder)
     frm = given_folder(src) if src else None
     changes = Changes()
-    changes.one(c.name_of(s.id) or s.id, s.move(dest, frm, exact, copy_memory), said="moved")
+    action = Move(s, dest=dest, src=frm, exact=exact, copy_memory=copy_memory)
+    changes.one(c.name_of(s.id) or s.id, action, said="moved")
     return changes
 
 
@@ -534,13 +563,12 @@ def rename(
     name: Annotated[str | None, typer.Argument(help="The new name.", show_default=False)] = None,
 ) -> Changes:
     """Rename a session as /rename does inside one; one running in claudestra's tmux has /rename typed into it. A staffer's staff file follows."""
-    c: Ctx = ctx.obj
-    c.act(FS_CHECKS)
+    c: Context = ctx.obj
     s = HERE.get(session)
     old = c.name_of(s.id) or s.id
     name = NEW_NAME.get(name, s.name or "")
     changes = Changes()
-    changes.one(old, s.rename(name), said="renamed")
+    changes.one(old, Rename(s, name=name), said="renamed")
     return changes
 
 
@@ -565,8 +593,7 @@ def send(
     copy_memory: CopyMemory = False,
 ) -> Changes:
     """Move a stopped session from this machine to HOST. The user confirms by typing its ID (docs/architecture.md §6.3)."""
-    c: Ctx = ctx.obj
-    c.act(FS_CHECKS)
+    c: Context = ctx.obj
     s = SENDABLE.get(session)
     host = OTHER.get(host)
 
@@ -578,14 +605,14 @@ def send(
         ui.err.print(Text(f"This moves {s.id} off {c.machine.hostname}.", style="bold yellow"))
         typed = ui.interactive() and (questionary.text("Type the session's full ID to confirm:").ask() or "").strip()
         if typed != s.id:
-            raise refused(Refused("the user did not confirm sending this session off this machine"))
+            raise fail("refused: the user did not confirm sending this session off this machine")
         return True
 
     changes.one(
         c.name_of(s.id) or s.id,
-        s.send(host, dest, src, copy_memory),
+        Send(s, host=host, dest=dest, src=src, copy_memory=copy_memory),
         said="sent; the copy here is in the trash",
-        show=Text,
+        style="",
         confirm=typed_id,
     )
     return changes
@@ -608,11 +635,10 @@ def fetch(
     copy_memory: CopyMemory = False,
 ) -> Changes:
     """Move a stopped session from HOST to this machine: its full ID, or a staffer that works there (the user only)."""
-    c: Ctx = ctx.obj
-    c.act(FS_CHECKS)
+    c: Context = ctx.obj
     host = OTHER.get(host)
     session = FETCHABLE.where(on=host, message=f"Which staffer on {host}?").get(session.strip() if session else None)
-    action = c.fetch(session, host, src, given_folder(dest) if dest else None, copy_memory)
+    action = Fetch(session, host=host, src=src, dest=given_folder(dest) if dest else None, copy_memory=copy_memory)
     changes = Changes()
     changes.one(c.name_of(session) or session, action, said="fetched; the copy there is in its trash")
     return changes
