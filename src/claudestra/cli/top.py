@@ -21,12 +21,11 @@ from ..ops import remote_control
 from ..ops.audit import REPORTS
 from ..ops.common import LogEntry
 from ..vocabulary import Kind
-from . import listing, prompt
+from . import listing
 from .base import app
-from .output import Changes, Shown, offered
+from .output import Changes, Shown, asking
 from .session import ANY, lifecycle
-from .state import Cli
-from .ui import ClaudePath, lines, out
+from .ui import ClaudePath
 
 
 @app.command()
@@ -112,10 +111,7 @@ def audit(
     }
     if not fix:
         return Shown(record, text, 1 if found else 0)
-    if not Cli.current().options.json:
-        for line in text:
-            out.print(line)
-    changes = Changes()
+    changes = Changes(Shown(record, text), key="findings")
     changes.one("audit", FixAudit(reports), said=lambda fixed: f"fixed {len(fixed.lines)}")
     return changes
 
@@ -134,19 +130,25 @@ def doctor(
     deep: Annotated[
         bool, typer.Option("--deep", help="Read every record of every transcript, not only heads and tails.")
     ] = False,
-) -> Shown:
+) -> Shown | Changes:
     """Check on this machine every fact about Claude Code's files that claudestra relies on (docs/architecture.md §3)."""
+    c: Context = ctx.obj
     results = Doctor(names, deep).perform()
-    shown = CHECKS.of(results, status=1 if any(r.status == checks.FAIL for r in results) else 0)
+    shown = CHECKS.of(results, status=_failed(results))
     failed = any(r.name == "remote-control" and r.status == checks.FAIL for r in results)
-    if Cli.current().options.json or not failed or not _may_offer_remote_control(ctx.obj):
+    if not failed or not asking() or remote_control.effective(c.fs)[0] is True:
         return shown
-    for part in shown.render():  # the checks first, then the offer
-        out.print(part)
-    if prompt.confirm("Turn Remote Control on for every session (claudestra install remote-control)?"):
-        lines(EnableRemoteControl().perform(offered(None)).lines, "green")
+    changes = Changes(shown, key="checks")  # the checks first, then the offer
+    question = "Turn Remote Control on for every session (claudestra install remote-control)?"
+    if changes.offer("remote-control", EnableRemoteControl(), question, yes_takes=False) is not None:
         results = [r for r in results if r.name != "remote-control"] + Doctor(["remote-control"]).perform()
-    return Shown(CHECKS.of(results).record(), [], 1 if any(r.status == checks.FAIL for r in results) else 0)
+        changes.read = Shown(CHECKS.of(results).record(), (), _failed(results))
+    return changes
+
+
+def _failed(results: list[checks.Result]) -> int:
+    """The doctor's exit status: 1 where a check failed."""
+    return 1 if any(r.status == checks.FAIL for r in results) else 0
 
 
 CHECK_STYLES = {checks.PASS: "green", checks.WARN: "yellow", checks.FAIL: "bold red", checks.NA: "dim"}
@@ -159,11 +161,6 @@ CHECKS: listing.Listing[checks.Result] = listing.Listing(
     lambda r: {"name": r.name, "status": r.status, "detail": r.detail},
     headed=False,
 )
-
-
-def _may_offer_remote_control(c: Context) -> bool:
-    """Whether to offer to turn Remote Control on: at the user's terminal, where the user's settings can."""
-    return prompt.interactive() and c.subject.kind == Kind.HUMAN and remote_control.effective(c.fs)[0] is not True
 
 
 @app.command()

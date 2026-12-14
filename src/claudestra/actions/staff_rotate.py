@@ -15,10 +15,10 @@ rotation pending, and `--cancel` drops it (`CancelRotation`). The new session's 
 file, then the brief; a session that logs a rotation gives the brief, since only it knows where the work stands.
 
 Who may rotate is who may dismiss: the user, the staffer's manager, or the device scope where no manager holds
-it. A staffer with a scope or one that starts at login is the user's, since its rotation rewrites trust.yaml, and
-a device scope's over it where the user allows that in trust.yaml's `permissions` (`rotate a staffer in
-trust.yaml`). That is settled when the rotation is logged; whoever starts the staffer carries it out under the
-start's own rule.
+it. A staffer with a scope is the user's, and a device scope's over it where the user allows that in trust.yaml's
+`permissions` (`staff rotate (scoped staffer)`). A rotation that rewrites trust.yaml (a staffer with a scope, tags of
+its own or autostart) is made by a session for its own machine only. That is settled when the rotation is logged;
+whoever starts the staffer carries it out under the start's own rule.
 """
 
 from __future__ import annotations
@@ -41,35 +41,35 @@ from ..runners import tmux as runner
 from ..schema import CLAUDE_DEFAULTS, LaunchSettings, PendingRotation
 from ..session import Staffer
 from ..trust import tilde
-from ..vocabulary import Kind, Relation, Tag
+from ..vocabulary import Case, Kind, Relation, Tag
 from .base import SessionAction
-from .permissions import Relations, SubRule, described, on_this_machine, require_user_if_tagged
+from .permissions import CaseRule, Relations, described, on_this_machine, require_user_if_tagged
 from .steps import Step
 
 
-def named_in_trust(sid: str) -> bool:
-    """Whether trust.yaml names the session, so that its rotation rewrites trust.yaml: by a scope, by tags of its
-    own, or by a place in any machine's autostart."""
+def rewrites_trust(sid: str) -> bool:
+    """Whether a rotation of the session rewrites trust.yaml, which names it: by a scope, by tags of its own, or by a
+    place in any machine's autostart."""
     t = Context.current().trust
     return sid in t.scopes or sid in t.session_tags or any(sid in m.autostart for m in t.machines.values())
 
 
-def its_staffer_is_named_in_trust(action: Rotate | CancelRotation) -> bool:
-    """Whether trust.yaml names the staffer the action is on."""
-    return named_in_trust(action.staffer.id)
+def its_staffer_has_a_scope(action: Rotate | CancelRotation) -> bool:
+    """Whether the staffer the action is on holds a scope, which makes its rotation the user's unless delegated."""
+    return action.staffer.id in Context.current().trust.scopes
 
 
 WHO = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED}))
-SUB_RULES = (
-    SubRule(
+CASES = (
+    CaseRule(
         "staff rotate",
-        key="named-in-trust",
-        label="of a staffer with a scope, autostart or tags of its own",
+        Case.SCOPED_STAFFER,
+        about="a staffer with a scope",
         rule=Relations(
             frozenset({Relation.USER}),
             frozenset({Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED}),
         ),
-        when=its_staffer_is_named_in_trust,
+        when=its_staffer_has_a_scope,
     ),
 )
 
@@ -84,7 +84,7 @@ class Rotate(SessionAction):
 
     verb = "staff rotate"
     who = WHO
-    sub_rules = SUB_RULES
+    cases = CASES
     needs = ["pid-files", "proc-start"]
 
     def __init__(
@@ -135,7 +135,7 @@ class Rotate(SessionAction):
         if self.staffer.record is not None:  # its old session goes to the trash
             require_user_if_tagged("rotating, which trashes the old session,", self, self.staffer, Tag.NO_TRASH)
         super().authorize()
-        if named_in_trust(self.staffer.id):  # trust.yaml is rewritten, which a session does for its own machine
+        if rewrites_trust(self.staffer.id):  # trust.yaml is rewritten, which a session does for its own machine
             on_this_machine(self, self.staffer.id)
 
     def plan(self) -> Plan:
@@ -180,7 +180,7 @@ class CancelRotation(SessionAction):
 
     verb = Rotate.verb
     who = WHO
-    sub_rules = SUB_RULES
+    cases = CASES
     needs = ["pid-files", "proc-start"]
 
     @property
@@ -194,7 +194,7 @@ class CancelRotation(SessionAction):
 
     def authorize(self) -> None:
         super().authorize()
-        if named_in_trust(self.staffer.id):
+        if rewrites_trust(self.staffer.id):
             on_this_machine(self, self.staffer.id)
 
     def plan(self) -> Plan:
@@ -297,14 +297,14 @@ class TakingOver(Step):
         else:
             out.append(f"{st.id} has no transcript here: its conversation is gone")
         out.append(f"staff file of {sf.name!r}: {st.id}.yaml to {self.new}.yaml")
-        if named_in_trust(st.id):
+        if rewrites_trust(st.id):
             out.append(f"trust.yaml: {st.id}'s scope, tags and autostart to {self.new}")
         return Plan.of(out)
 
     def apply(self, plan: Plan, undo: Undo) -> None:
         c = Context.current()
         config, old, new, reason = c.trust.config, self.staffer.id, self.new, self.pending.reason
-        named = named_in_trust(old)
+        named = rewrites_trust(old)
         if trashing := self.trashing:
             entry = trash_ops.apply(c.fs, trashing, reason=f"rotated to {new}", rotated_to=new)
             undo.push(f"the old session {old}", lambda: trash_ops.restore(trash_ops.plan_restore(c.fs, entry.name)))

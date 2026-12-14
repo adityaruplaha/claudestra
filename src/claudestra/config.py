@@ -24,7 +24,7 @@ from . import layouts, preferences, schema
 from .claude_fs import UUID
 from .config_file import Comment, ConfigFile, in_its_folder
 from .trust import MachineConf, Protection, StaffFile, Trust, expand
-from .vocabulary import Kind, Relation, Scope, Tag
+from .vocabulary import Kind, Relation, RuleName, Scope, Tag
 
 TRUST_FILE = "trust.yaml"
 PREFERENCES_FILE = "preferences.yaml"
@@ -85,10 +85,11 @@ def trust_text(data: dict[str, Any], comment: Comment) -> str:
     if permissions := data.get("permissions"):
         out += [*PERMISSIONS_NOTE, "permissions:"]
         for command, entry in permissions.items():
-            out += _rule(command, entry, said(str(command)), "  ")
-            for case, departures in entry.items():
-                if case not in DEPARTURES:
-                    out += _rule(case, departures, said(f"{command}{schema.CASE}{case}"), "    ")
+            out += _rule(command, entry, said(str(RuleName(command))), "  ")
+            if cases := entry.get("cases"):
+                out.append("    cases:")
+                for case, departures in cases.items():
+                    out += _rule(case, departures, said(str(RuleName(command, case))), "      ")
     return "\n".join(out).rstrip() + "\n"
 
 
@@ -113,8 +114,9 @@ def _names(named: list[tuple[str, str]]) -> list[str]:
 PERMISSIONS_NOTE = [
     "# Who may run what, where the user has changed it. Each command has a default rule, which `claudestra",
     "# permissions list` shows; this section holds only the differences. Under a command, `allow` lists who may",
-    "# run it besides its default, and `deny` who may not although the default lets them. A name indented under a",
-    "# command is one case of it that has a rule of its own. The user may run everything, always.",
+    "# run it besides its default, and `deny` who may not although the default lets them. Under its `cases`, each",
+    "# case of the command that has a rule of its own holds the same for that rule. The user may run everything,",
+    "# always.",
     "#",
     "# For a command on a session, who is the caller's relation to that session:",
     *_names([(r.value, r.meaning) for r in Relation.named() if r is not Relation.USER]),
@@ -216,7 +218,7 @@ def load(host: str, home: Path, config: Path) -> Trust:
     protected: list[Protection] = []
     protected_raw: dict[str, list[tuple[str, frozenset[Tag]]]] = {}
     machines: dict[str, MachineConf] = {}
-    permissions: dict[str, schema.Permission] = {}  # by each rule's name
+    permissions: dict[RuleName, schema.Permission] = {}
     session_tags: dict[str, frozenset[Tag]] = {}
     if trust_file.is_file():
         read = TRUST.read(trust_file)

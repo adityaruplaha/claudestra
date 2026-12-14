@@ -27,7 +27,7 @@ from claudestra.plan import Plan
 from claudestra.runners import sentence
 from claudestra.schema import LaunchSettings
 from claudestra.session import Session, Staffer
-from claudestra.vocabulary import Outcome
+from claudestra.vocabulary import Outcome, Tag
 
 from conftest import HERE, HUMAN, A, B, C, Home, aged, argv, run
 
@@ -183,7 +183,7 @@ def test_rotating_a_manager_moves_its_scope_and_autostart_at_autostart_and_its_s
     c = home.acting(HUMAN)
     trust_with(home, {A: "folder", dev: "device"}, [A])
     c = home.acting(Caller("device", dev, "dev", 1))
-    with pytest.raises(Refused, match="may not run staff rotate:named-in-trust"):  # a device scope, over a manager
+    with pytest.raises(Refused, match=r"may not run staff rotate \(scoped staffer\)"):  # a device scope, over a manager
         Rotate(staffer(A), prompt="b", reason="r").perform()
     c = home.acting(Caller("folder", A, "mgr"))  # with no transcript, no folder it is known to manage
     with pytest.raises(Refused, match="itself"):  # and, calling, it is running, which is refused before this is
@@ -199,17 +199,35 @@ def test_rotating_a_manager_moves_its_scope_and_autostart_at_autostart_and_its_s
     assert [m.session for m in c.trust.managers_over(c.trust.staff_file(B), c.model.sessions)] == [new]
 
 
-def test_a_specialist_that_starts_at_login_is_the_users_to_rotate(home: Home):
+@pytest.mark.parametrize("entry", ["tags", "autostart"])
+def test_a_specialist_trust_names_with_no_scope_is_its_managers_to_rotate_and_keeps_its_entry(
+    home: Home, server, entry: str
+):
+    """Tags of its own or a place in autostart make its rotation rewrite trust.yaml, but not the user's: its
+    manager logs it, and the start that carries it out gives the new session the old one's entry."""
     top = home.folder("top")
     home.transcript(A, top)
     home.staff_file(A, "mgr", {HERE: "~/top"})
-    home.folder("top/sub")
+    aged(home.transcript(B, home.folder("top/sub")))
     home.staff_file(B, "spec", {HERE: "~/top/sub"})
-    home.acting(HUMAN)
-    trust_with(home, {A: "folder"}, [B])
+    c = home.acting(HUMAN)
+    auto = f"    autostart:\n      - {B}\n" if entry == "autostart" else ""
+    tags = f"  {B}:\n    tags: [no-purge]\n" if entry == "tags" else ""
+    home.trust(
+        f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable.machine_id()}\n{auto}"
+        f"sessions:\n  {A}:\n    scope: folder\n{tags}"
+    )
+    c.refresh()
     home.acting(Caller("folder", A, "mgr", 1, folder=top))
-    with pytest.raises(Refused, match="staff rotate:named-in-trust needs one of: user"):
-        Rotate(staffer(B), prompt="b", reason="r").perform()
+    Rotate(staffer(B), prompt="b", reason="r", recent_minutes=0).perform()
+    c = home.acting(HUMAN)
+    Start(Session(B)).perform()
+    new = c.trust.named("spec").session
+    assert new != B
+    if entry == "tags":
+        assert c.trust.session_tags == {new: {Tag.NO_PURGE}}
+    else:
+        assert c.trust.autostart(HERE) == [new]
 
 
 def test_a_failed_start_puts_everything_back_and_leaves_the_rotation_pending(home: Home, server):

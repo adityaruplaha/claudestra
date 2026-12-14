@@ -14,13 +14,15 @@ import typer
 from ..actions.tags import Changed, Exactly, Tags
 from ..actions.tags_list import Tagged, TagsList
 from ..context import Context
-from ..vocabulary import Tag
-from . import listing, prompt, select
+from ..vocabulary import Tag, TagTarget
+from . import listing, output, select
 from .base import app
 from .output import Changes, Shown
-from .state import Cli
 
 TARGETS = select.Taggable(many=True)
+ON_MACHINE = select.Machines(
+    other=False, help="Folders on this machine, as trust.yaml names it, as paths there; default: this one."
+)
 TICK = select.OneOf({t.value: t.meaning for t in Tag}, "a tag", "Its tags:", many=True)
 TagList = Annotated[
     str | None,
@@ -34,17 +36,11 @@ def _tags(text: str | None) -> frozenset[str]:
 
 def _list() -> Shown:
     return listing.Listing[Tagged](
-        [
-            listing.Column("", lambda r: listing.dim(r.kind)),
-            listing.Column("session", lambda r: listing.short_id(r.target) if r.kind == "session" else ""),
-            listing.Column("folder or name", lambda r: listing.name(r.target if r.kind == "folder" else r.beside)),
-            listing.Column("machine", lambda r: r.beside if r.kind == "folder" else ""),
-            listing.Column("tags", lambda r: listing.tag_set(r.tags)),
-        ],
+        listing.TAGGED_COLUMNS,
         lambda r: {
             "kind": r.kind,
             r.kind: r.target,
-            "machine" if r.kind == "folder" else "name": r.beside,
+            "machine" if r.kind == TagTarget.FOLDER else "name": r.beside,
             "tags": sorted(r.tags),
         },
         empty="nothing is tagged",
@@ -62,20 +58,16 @@ def tags(
     ] = None,
     folder: Annotated[bool, typer.Option("--folder", help="Read each target as a folder.")] = False,
     session: Annotated[bool, typer.Option("--session", help="Read each target as a session.")] = False,
-    machine: Annotated[
-        str | None,
-        typer.Option(
-            "--machine", help="Folders on this machine, as trust.yaml names it, as paths there; default: this one."
-        ),
-    ] = None,
+    machine: Annotated[str | None, ON_MACHINE.option("--machine")] = None,
 ) -> Shown | Changes:
     """The tags on folders and sessions: list them, or change one target's at a terminal, or change them with
     --add, --remove or --set."""
     if folder and session:
         raise typer.BadParameter("give --folder or --session, not both")
-    kind = "folder" if folder else "session" if session else None
+    machine = ON_MACHINE.given(machine)
+    kind = TagTarget.FOLDER if folder else TagTarget.SESSION if session else None
     changes = add is not None or remove is not None or set_ is not None
-    if not targets and (not changes and not prompt.interactive() or Cli.current().options.json):
+    if not targets and not output.asking():
         if changes:
             raise typer.BadParameter("say which folders or sessions to change")
         return _list()

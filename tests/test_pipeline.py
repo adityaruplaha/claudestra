@@ -30,7 +30,7 @@ from claudestra.ops import staff as staff_ops
 from claudestra.ops.common import read_log
 from claudestra.plan import Plan
 from claudestra.session import Session, Staffer
-from claudestra.vocabulary import Outcome, Scope
+from claudestra.vocabulary import Outcome, RuleName, Scope
 
 from conftest import HERE, HUMAN, A, B, Home, aged
 
@@ -77,7 +77,7 @@ CHANGES: dict[str, Callable[[Home], Action]] = {
     "staff scope": lambda home: StaffScope(A, scope=Scope.FOLDER),
     "staff autostart": lambda home: StaffAutostart(A, add=True),
     "tags": lambda home: Tags(home.folder("w"), Changed(add=["no-trash"])),
-    "permissions": lambda home: ChangePermissions(mode="deny", key="session stop", who="manager"),
+    "permissions": lambda home: ChangePermissions(mode="deny", name=RuleName("session stop"), who="manager"),
     "preferences set": lambda home: SetPreference("compact-when", value="every-stop"),
     "staff describe": lambda home: Describe(Staffer(A), description="something else"),
     "staff dismiss": lambda home: Dismiss(Staffer(A)),

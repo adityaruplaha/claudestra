@@ -20,7 +20,7 @@ from ..context import Context
 from ..ops import open_items as items_ops
 from ..schema import OpenItem
 from ..session import Session
-from ..vocabulary import Awaited, Kind
+from ..vocabulary import Kind
 from . import listing, select
 from .base import open_items_app
 from .output import Changes, Shown
@@ -29,6 +29,7 @@ ITEM = select.OpenItems()
 PROJECT = select.Projects()
 MANAGER = select.Staffers(scoped=True, message="Whose project?", help="The manager it goes to; picked at a terminal.")
 TARGET = select.Staffers(message="To whom?", help="A manager, or a specialist; picked at a terminal.")
+HOLDER = select.Staffers(help="The specialist in the project holding it.")
 TITLE = select.FreeText("Title:", "a title")
 
 All = Annotated[bool, typer.Option("--all", help="Every manager's open items, on every machine.")]
@@ -39,25 +40,13 @@ Description = Annotated[str | None, typer.Option("--description", help="A short 
 
 
 def _rows(c, found: list[tuple[str, OpenItem]], owners: bool, empty: str) -> Shown:
-    columns: list[listing.Column[tuple[str, OpenItem]]] = [
-        listing.Column("item", lambda p: listing.item_id(p[1].id)),
-        *([listing.Column("manager", lambda p: listing.staffer_name(c, p[0]))] if owners else []),
-        listing.Column("title", lambda p: p[1].title),
-        listing.Column("state", lambda p: listing.item_state(p[1])),
-        listing.Column("waiting on", lambda p: _wait(c, p[1].waiting_on)),
-        listing.Column("held by", lambda p: listing.staffer_name(c, p[1].held_by)),
-        listing.Column("where", lambda p: listing.dim(p[1].where or None), wrap=True),
-    ]
+    columns = listing.item_columns(c, owners)
     return listing.Listing(columns, lambda p: {"manager": p[0], **_record(p[1])}, empty=empty).of(found)
 
 
 def _record(item: OpenItem) -> dict:
     """An item as JSON shows it: the fields it has."""
     return item.model_dump(mode="json")
-
-
-def _wait(c, value: str | None) -> Text:
-    return Text(value, style="magenta") if value and value in Awaited else listing.staffer_name(c, value)
 
 
 def _whose(c: Context, session: str | None, everything: bool) -> tuple[str | None, bool]:
@@ -111,7 +100,7 @@ def get(ctx: typer.Context, item: Annotated[str | None, ITEM.argument] = None) -
         ("title", i.title),
         ("description", i.description or "-"),
         ("state", listing.item_state(i)),
-        ("waiting on", _wait(c, i.waiting_on)),
+        ("waiting on", listing.waiting_on(c, i.waiting_on)),
         ("held by", listing.staffer_name(c, i.held_by)),
         ("where", i.where or "-"),
     ]
@@ -131,18 +120,18 @@ def add(
     description: Description = None,
     state: State = None,
     waiting_on: WaitingOn = None,
-    held_by: Annotated[str | None, typer.Option("--held-by", help="The specialist in the project holding it.")] = None,
+    held_by: Annotated[str | None, HOLDER.option("--held-by")] = None,
     where: Where = None,
 ) -> Changes:
     """Add an open item to a manager's project (the manager's own, or the user's)."""
     c: Context = ctx.obj
-    owner = MANAGER.get(manager) if manager or c.subject.session is None else c.subject.session
+    owner = MANAGER.get(manager).id if manager or c.subject.session is None else c.subject.session
     fields = {
         "title": TITLE.get(title),
         "description": description,
         "state": state,
         "waiting_on": waiting_on,
-        "held_by": held_by,
+        "held_by": held.id if (held := HOLDER.given(held_by)) else None,
         "where": where,
     }
     changes = Changes()
@@ -186,5 +175,5 @@ def reassign(
     """Give an open item to a manager on this machine, or to a specialist, held by it in its manager's project (its manager's, or the user's)."""
     ulid = ITEM.get(item)
     changes = Changes()
-    changes.one(ulid, OpenItemReassign(ulid, target=TARGET.get(to)))
+    changes.one(ulid, OpenItemReassign(ulid, target=TARGET.get(to).id))
     return changes

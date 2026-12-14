@@ -21,6 +21,7 @@ from claudestra.ops import rewrite, transfer
 from claudestra.ops import trash as trash_ops
 from claudestra.portable import slug
 from claudestra.schema import Manifest
+from claudestra.vocabulary import Reply
 
 from conftest import HOST, HUMAN, A, B, C, Home, aged, far_side
 
@@ -509,24 +510,36 @@ def test_stale_compaction_files_are_pruned(home, tmp_path):
 # --- small things every operation leans on -----------------------------------------------------------
 
 
-def test_a_plugin_counts_as_loaded_only_in_its_own_run_and_speaking_this_protocol(home: Home):
-    """The marker is the plugin's word that it is loaded: for the process it names, and in the protocol its
-    messages carry. Anything else in its place reads as no plugin."""
+def test_a_plugin_counts_as_loaded_only_in_its_own_run_and_speaking_a_protocol_claudestra_reads(home: Home):
+    """The marker is the plugin's word that it is loaded: for the process it names, and in this protocol or the
+    first format, which names none and which the plugins of 0.5.2 to 0.6.2 write. Anything else in its place reads
+    as no plugin."""
     home.setup()
     folder = compact_ops.requests()
     folder.mkdir(parents=True)
     marker = folder / f"{A}.plugin.json"
     mine = compact_ops.Marker(pid=7, version="1.2.3")
-    marker.write_text(mine.model_dump_json())
-    assert compact_ops.speaks(A, 7) and not compact_ops.speaks(A, 8)
+    for written in (mine.model_dump_json(), '{"pid":7,"version":"0.6.2"}', '{"pid":7,"version":"0.5.2"}'):
+        marker.write_text(written)
+        assert compact_ops.speaks(A, 7) and not compact_ops.speaks(A, 8)
     for other in (
         mine.model_copy(update={"protocol": compact_ops.PROTOCOL + 1}).model_dump_json(),
-        json.dumps({"pid": 7, "version": "1.2.3"}),  # no protocol named
+        '{"pid":7,"version":"0.5.1"}',  # the first format, from a plugin that compacts where a stop asks it not to
         json.dumps({"protocol": compact_ops.PROTOCOL, "pid": "7"}),  # not a marker
         "{",  # half written
     ):
         marker.write_text(other)
         assert not compact_ops.speaks(A, 7)
+
+
+def test_an_answer_in_the_first_format_is_read_as_this_protocols(home: Home):
+    home.setup()
+    folder = compact_ops.requests()
+    folder.mkdir(parents=True)
+    (folder / f"{A}.answer.json").write_text('{"id":"r1","outcome":"skipped","reason":"too small"}')
+    assert compact_ops.answer(A, "r1") == compact_ops.Answer(id="r1", outcome=Reply.SKIPPED, reason="too small")
+    (folder / f"{A}.answer.json").write_text('{"protocol":2,"id":"r1","outcome":"skipped"}')
+    assert compact_ops.answer(A, "r1") is None
 
 
 def test_a_request_is_answered_under_its_id_or_refused_once_the_wait_is_over(home: Home, monkeypatch):

@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from rich.text import Text
 
 from ..actions.machine import ChangeMachine
 from ..actions.machine_list import MachineList
@@ -26,18 +25,7 @@ def machine_list(ctx: typer.Context) -> Shown:
     c: Context = ctx.obj
     here = c.machine.hostname
     return listing.Listing[MachineConf](
-        [
-            listing.Column(
-                "machine",
-                lambda m: (
-                    listing.machine(m.hostname, here)
-                    + (Text(" (this one)", style="dim") if m.hostname.lower() == here.lower() else Text(""))
-                ),
-            ),
-            listing.Column("home", lambda m: str(m.home)),
-            listing.Column("ssh", lambda m: listing.dim(m.ssh) if not m.ssh else m.ssh),
-            listing.Column("autostart", lambda m: str(len(m.autostart))),
-        ],
+        listing.machine_columns(here),
         lambda m: {
             "machine": m.hostname,
             "this_one": m.hostname.lower() == here.lower(),

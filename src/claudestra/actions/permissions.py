@@ -4,11 +4,12 @@ hiring), `Kinds` (the subject kinds, for an action on anything else) or `Anyone`
 the relations are, works one out (`relation`, from the same code that says who a staffer answers to,
 `Trust.managers_over`), and refuses with the reason. Whatever is the user's alone is refused in restricted mode,
 whoever the subject is taken to be, since a Claude session may be driving the terminal. An action may
-also declare sub-rules (`SubRule`), each applied in place of `who` where its condition holds. `matrix()` collects
-every action's rule and sub-rules, for `claudestra permissions list`.
+also declare cases of its command with rules of their own (`CaseRule`), each applied in place of `who` where its
+condition holds. `matrix()` collects every action's rule and the rules of its cases, for `claudestra permissions
+list`.
 
 A rule is the default. The user may change it in trust.yaml's `permissions` section (docs/design.md §4), which holds only
-what differs from the defaults: relations or kinds a verb allows besides its default, and ones it does not.
+what differs from the defaults: relations or kinds a rule allows besides its default, and ones it does not.
 Each rule says what may be added to it (`grantable`); the user is never taken away, a session never acts on
 itself, and nothing grants what restricted mode refuses.
 """
@@ -24,9 +25,9 @@ from ..caller import Caller, filed_under, transcript_problem
 from ..context import Context
 from ..errors import Refused
 from ..portable import given_folder
-from ..schema import CASE, Permission
+from ..schema import Permission
 from ..session import Staffer
-from ..vocabulary import Kind, Relation, Scope, Tag
+from ..vocabulary import Case, Kind, Relation, RuleName, Scope, Tag
 
 
 def relation(subject: Caller, session) -> Relation:
@@ -198,16 +199,16 @@ def require_may_read(what: str, action, session) -> None:
 SESSION_GRANTABLE = frozenset(Relation.named()) - {Relation.USER, Relation.LOGIN_AUTOSTART}
 
 
-def overrides(verb: str) -> tuple[frozenset[str], frozenset[str]]:
+def overrides(name: RuleName) -> tuple[frozenset[str], frozenset[str]]:
     """What trust.yaml's `permissions` adds to the rule of that name and takes from it, as slugs."""
-    o = Context.current().trust.permissions.get(verb, Permission())
+    o = Context.current().trust.permissions.get(name, Permission())
     return frozenset(o.allow), frozenset(o.deny)
 
 
-def configured[V: (Relation, Kind)](verb: str, default: frozenset[V], grantable: frozenset[V]) -> frozenset[V]:
-    """The relations (or kinds) a verb allows: its default, with what the config adds from `grantable`, less
-    what it takes away, the user never among those taken."""
-    allow, deny = overrides(verb)
+def configured[V: (Relation, Kind)](name: RuleName, default: frozenset[V], grantable: frozenset[V]) -> frozenset[V]:
+    """The relations (or kinds) a rule allows: its default, with what the config adds from `grantable`, less what it
+    takes away, the user never among those taken."""
+    allow, deny = overrides(name)
     added = {r for r in grantable if r.slug in allow}
     taken = {r for r in default | added if r.slug in deny and r.slug != Relation.USER.slug}
     return frozenset((default | added) - taken)
@@ -217,9 +218,9 @@ def configured[V: (Relation, Kind)](verb: str, default: frozenset[V], grantable:
 
 
 class Rule(Protocol):
-    def require(self, action, key: str) -> None:
-        """Refuse, saying why, unless the action's subject may take it. `key` names the rule, in the refusal and
-        in the config: the action's verb, or a sub-rule's own key."""
+    def require(self, action, name: RuleName) -> None:
+        """Refuse, saying why, unless the action's subject may take it. `name` names the rule, in the refusal and
+        in the config: the action's verb, or the verb and a case of it."""
 
 
 @dataclass(frozen=True)
@@ -230,11 +231,11 @@ class Relations:
     allowed: frozenset[Relation]
     grantable: frozenset[Relation] = SESSION_GRANTABLE
 
-    def effective(self, key: str) -> frozenset[Relation]:
-        return configured(key, self.allowed, self.grantable)
+    def effective(self, name: RuleName) -> frozenset[Relation]:
+        return configured(name, self.allowed, self.grantable)
 
-    def require(self, action, key: str) -> None:
-        require_on_session(key, action.subject, action.session, self.effective(key))
+    def require(self, action, name: RuleName) -> None:
+        require_on_session(str(name), action.subject, action.session, self.effective(name))
 
 
 @dataclass(frozen=True)
@@ -243,9 +244,9 @@ class ByFolder(Relations):
     it as a specialist in a folder, which the action gives as its `folder_here`. Restoring from the trash is
     allowed by it, with the folder the session worked in."""
 
-    def require(self, action, key: str) -> None:
+    def require(self, action, name: RuleName) -> None:
         rel = relation_to_folder(action.subject, action.folder_here, action.session.id)
-        require_on_session(key, action.subject, action.session, self.effective(key), rel)
+        require_on_session(str(name), action.subject, action.session, self.effective(name), rel)
 
 
 @dataclass(frozen=True)
@@ -261,11 +262,11 @@ class Kinds:
     kinds: frozenset[Kind]
     grantable: frozenset[Kind] = frozenset()
 
-    def effective(self, key: str) -> frozenset[Kind]:
-        return configured(key, self.kinds, self.grantable)
+    def effective(self, name: RuleName) -> frozenset[Kind]:
+        return configured(name, self.kinds, self.grantable)
 
-    def require(self, action, key: str) -> None:
-        require_kind(key, action.subject, self.effective(key))
+    def require(self, action, name: RuleName) -> None:
+        require_kind(str(name), action.subject, self.effective(name))
 
 
 @dataclass(frozen=True)
@@ -274,27 +275,25 @@ class Anyone:
 
     note: str = "anyone"
 
-    def require(self, action, key: str) -> None:
+    def require(self, action, name: RuleName) -> None:
         return None
 
 
 @dataclass(frozen=True)
-class SubRule:
-    """A rule an action applies in place of its own in one case of its command: rotating a staffer that trust.yaml
-    names is not rotating any other. The action declares it among its `sub_rules`, and `Action.authorize` applies
-    the first whose condition holds. trust.yaml's `permissions` holds it under its command, by its `key`, and a
-    command names it as the two together (`name`)."""
+class CaseRule:
+    """The rule an action applies in place of its own in one case of its command: rotating a staffer with a scope
+    is not rotating any other. The action declares it among its `cases`, and `Action.authorize` applies the first
+    whose condition holds. trust.yaml's `permissions` holds it under its command's `cases`, by the case."""
 
-    parent: str  # the verb of the action it is a rule of
-    key: str  # the case's short name, which a config already written depends on
-    label: str  # the case in plain words, read after the command: "staff rotate, <label>"
+    command: str  # the verb of the action it is a rule of
+    case: Case
+    about: str  # what the case covers, read after its name: "scoped staffer  a staffer with a scope"
     rule: Relations | Kinds
     when: Callable[[Any], bool]  # its condition, asked of the action: a function named for what it asks
 
     @property
-    def name(self) -> str:
-        """What names the rule: in `permissions allow`, in a refusal and in `permissions list`."""
-        return f"{self.parent}{CASE}{self.key}"
+    def name(self) -> RuleName:
+        return RuleName(self.command, self.case)
 
     def applies(self, action) -> bool:
         return self.when(action)
@@ -303,8 +302,9 @@ class SubRule:
         self.rule.require(action, self.name)
 
 
-def changing() -> list[type]:
-    """Every action that changes something, as its class."""
+def ruled() -> list[type]:
+    """Every action with a rule, as its class: every one that changes something, and any other that refuses
+    someone."""
     from . import base, load_all
 
     load_all()
@@ -312,7 +312,8 @@ def changing() -> list[type]:
 
     def walk(cls: type) -> None:
         for sub in cls.__subclasses__():
-            if "verb" in sub.__dict__ and sub.changes and sub.__module__.startswith("claudestra.actions."):
+            ruling = sub.changes or not isinstance(sub.who, Anyone)
+            if "verb" in sub.__dict__ and ruling and sub.__module__.startswith("claudestra.actions."):
                 found.append(sub)
             walk(sub)
 
@@ -320,22 +321,26 @@ def changing() -> list[type]:
     return found
 
 
-def sub_rules() -> dict[str, SubRule]:
-    """Every sub-rule the actions declare, by its name."""
-    return {sub.name: sub for cls in changing() for sub in cls.sub_rules}
+def cases() -> dict[RuleName, CaseRule]:
+    """Every case with a rule of its own that the actions declare, by the rule's name."""
+    return {case.name: case for cls in ruled() for case in cls.cases}
 
 
-def matrix() -> dict[str, Rule]:
-    """Every action that changes something, by verb, with the rule it declares, and every sub-rule an action
-    declares, by its name, which puts it after its command. Two actions under one verb are one rule: they declare
-    the same one."""
-    found: dict[str, Rule] = {}
-    for cls in changing():
-        if found.setdefault(cls.verb, cls.who) is not cls.who:
+def cases_of(command: str) -> list[CaseRule]:
+    """The cases of a command that have a rule of their own, in the order its action declares them."""
+    return [case for case in cases().values() if case.command == command]
+
+
+def matrix() -> dict[RuleName, Rule]:
+    """Every action with a rule (`ruled`), by its verb, with the rule it declares, and every case of one with a
+    rule of its own, after its command. Two actions under one verb are one rule: they declare the same one."""
+    found: dict[RuleName, Rule] = {}
+    for cls in ruled():
+        if found.setdefault(RuleName(cls.verb), cls.who) is not cls.who:
             raise TypeError(f"{cls.__name__} declares another rule for {cls.verb!r} than the action it shares it with")
-    for name, sub in sub_rules().items():
-        found[name] = sub.rule
-    return dict(sorted(found.items()))
+    for name, case in cases().items():
+        found[name] = case.rule
+    return dict(sorted(found.items(), key=lambda item: item[0].order))
 
 
 def default_slugs(rule: Rule) -> set[str]:
@@ -347,50 +352,66 @@ def default_slugs(rule: Rule) -> set[str]:
     return set()
 
 
-def described(name: str) -> str | None:
-    """What trust.yaml says above a rule in its `permissions`: for a sub-rule the case it covers, and for every
-    rule who may run it by default. None for anything that names no rule."""
-    rule = matrix().get(name)
-    if rule is None:
+def described(key: str) -> str | None:
+    """What trust.yaml says above a rule in its `permissions`, given the rule's name as one string: for a case what
+    it covers, and for every rule who may run it by default. None for anything that names no rule."""
+    named = {str(name): (name, rule) for name, rule in matrix().items()}
+    if key not in named:
         return None
-    sub = sub_rules().get(name)
-    case = f"{sub.parent}, {sub.label}. " if sub else ""
-    return f"{case}By default: {', '.join(sorted(default_slugs(rule))) or 'no one'}."
+    name, rule = named[key]
+    case = cases().get(name)
+    covers = f"{case.about[0].upper()}{case.about[1:]}. " if case else ""
+    return f"{covers}By default: {', '.join(sorted(default_slugs(rule))) or 'no one'}."
+
+
+# What the config never takes from a rule: the user, and the login unit, whose rules say what the unit's sessions are.
+FIXED = frozenset({Relation.USER.slug, Relation.LOGIN_AUTOSTART.slug, Kind.LOGIN.slug})
 
 
 def grantable_slugs(rule: Rule) -> tuple[set[str], set[str]]:
     """(what the config may add to a rule, what it may take from it), as slugs."""
-    user = Relation.USER.slug
     if isinstance(rule, Relations):
         named = {r.slug for r in rule.allowed | rule.grantable if r.slug is not None}
-        return {r.slug for r in rule.grantable if r.slug is not None}, named - {user}
+        return {r.slug for r in rule.grantable if r.slug is not None}, named - FIXED
     if isinstance(rule, Kinds):
-        return {k.slug for k in rule.grantable}, {k.slug for k in rule.kinds | rule.grantable} - {user}
+        return {k.slug for k in rule.grantable}, {k.slug for k in rule.kinds | rule.grantable} - FIXED
     return set(), set()
 
 
-def permission_problems(permissions: dict[str, Permission]) -> list[str]:
+def unknown(name: RuleName) -> str | None:
+    """Why `name` names no rule, saying what does; None where it names one."""
+    rules = matrix()
+    if name in rules:
+        return None
+    if name.case is None or RuleName(name.command) not in rules:
+        return f"no rule {str(name)!r}; `claudestra permissions list` lists them"
+    known = [str(case.case) for case in cases_of(name.command)]
+    if not known:
+        return f"{name.command} has no cases with a rule of their own"
+    return f"{name.command} has no case {name.case!r}; its cases are: {', '.join(known)}"
+
+
+def permission_problems(permissions: dict[RuleName, Permission]) -> list[str]:
     """What in trust.yaml's `permissions`, given by each rule's name, claudestra cannot apply: a rule it does not
     know, a relation the rule cannot be given or have taken, and the user taken from anything. Such an entry is
     ignored."""
     rules = matrix()
     out = []
-    for verb, entry in permissions.items():
-        rule = rules.get(verb)
-        if rule is None:
-            out.append(f"trust.yaml: permissions: {verb}: no such rule; `claudestra permissions list` lists them")
+    for name, entry in permissions.items():
+        if (why := unknown(name)) is not None:
+            out.append(f"trust.yaml: permissions: {why}")
             continue
-        may_add, may_take = grantable_slugs(rule)
+        may_add, may_take = grantable_slugs(rules[name])
         for slug in entry.allow:
             if slug not in may_add:
                 out.append(
-                    f"trust.yaml: permissions: {verb}: {slug} cannot be allowed it; it can be given "
+                    f"trust.yaml: permissions: {name}: {slug} cannot be allowed it; it can be given "
                     + (", ".join(sorted(may_add)) or "nothing")
                 )
         for slug in entry.deny:
             if slug not in may_take:
                 out.append(
-                    f"trust.yaml: permissions: {verb}: {slug} cannot be denied it"
+                    f"trust.yaml: permissions: {name}: {slug} cannot be denied it"
                     + ("; the user is never denied anything" if slug == Relation.USER.slug else "")
                 )
     return out

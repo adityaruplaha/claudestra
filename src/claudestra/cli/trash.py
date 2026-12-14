@@ -29,6 +29,9 @@ TRASHABLE = select.Sessions(
 ENTRY = select.TrashEntries()
 
 
+MOVED_TO = select.Machines(
+    many=True, help="Only those copies whose session moved to HOST, as trust.yaml names it; repeatable."
+)
 PURGEABLE = select.TrashEntries(
     many=True, help="Trash entries, or 8+ characters of their session IDs; ticked at a terminal unless filtered."
 )
@@ -39,12 +42,7 @@ def trash_list(ctx: typer.Context) -> Shown:
     """The trash: each entry, the title of the session in it, when it was trashed, and why, for a copy a send or a
     fetch left behind."""
     return listing.Listing[tuple[Path, Manifest | None]](
-        [
-            listing.Column("entry", lambda em: Text(em[0].name, style="cyan")),
-            listing.Column("title", lambda em: (em[1].title or "-") if em[1] else Text("(no manifest)", style="red")),
-            listing.Column("trashed", lambda em: listing.trashed_at(em[1])),
-            listing.Column("reason", lambda em: listing.trash_reason(em[1])),
-        ],
+        listing.TRASH_COLUMNS,
         lambda em: {"entry": em[0].name, "manifest": em[1].model_dump(mode="json", by_alias=True) if em[1] else None},
     ).of(TrashList().perform())
 
@@ -91,21 +89,14 @@ def purge(
             "--moved", help="Only the copies left behind when the session moved to another machine, by send or fetch."
         ),
     ] = False,
-    moved_to: Annotated[
-        list[str] | None,
-        typer.Option(
-            "--moved-to",
-            metavar="HOST",
-            help="Only those copies whose session moved to HOST, as trust.yaml names it; repeatable.",
-        ),
-    ] = None,
+    moved_to: Annotated[list[str] | None, MOVED_TO.option("--moved-to", metavar="HOST")] = None,
     rotated: Annotated[
         bool, typer.Option("--rotated", help="Only a staffer's old sessions, trashed when it was rotated.")
     ] = False,
 ) -> Changes:
     """Delete trash entries permanently (the user only): the ones named, or every one the filters pass, which
     combine. With neither, they are ticked from the trash at a terminal."""
-    choice = trash_ops.Choice(tuple(entries or ()), older_than, moved, tuple(moved_to or ()), rotated)
+    choice = trash_ops.Choice(tuple(entries or ()), older_than, moved, tuple(MOVED_TO.given(moved_to) or ()), rotated)
     if not choice.names and not choice.filtered:
         choice.names = tuple(PURGEABLE.get(None))
     changes = Changes()

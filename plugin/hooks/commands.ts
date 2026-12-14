@@ -263,17 +263,20 @@ export const COMMANDS: Command[] = [
     ] },
   {"path": ["permissions", "list"], "help": "Who may take each action: on a session, by the caller's relation to it; otherwise, by the caller's kind. As the rules stand, with what trust.yaml changed from the defaults marked *. A case of a command with a rule of its own is listed under it.", "json": true, "parameters": [] },
   {"path": ["permissions", "allow"], "help": "Allow an action to a relation or kind its default does not, or take back a deny.", "json": true, "parameters": [
-      {"name": "action", "kind": "argument", "type": "string", "many": false, "required": false, "help": "The action, as `permissions list` names it: a command, or a case of one as the command, a colon and the case ('staff rotate:named-in-trust'); picked at a terminal."},
+      {"name": "action", "kind": "argument", "type": "string", "many": false, "required": false, "help": "The action, as its command is typed; picked at a terminal."},
       {"name": "who", "kind": "argument", "type": "string", "many": false, "required": false, "help": "A relation (user, manager, device-over-manager, …) or, for an action on anything else, a kind; picked at a terminal."},
+      {"name": "case", "kind": "option", "type": "string", "many": false, "required": false, "help": "A case of the command with a rule of its own, as `permissions list` names it under the command; picked at a terminal where the command has cases.", "flags": ["--case"]},
     ] },
   {"path": ["permissions", "deny"], "help": "Deny an action to a relation or kind its default allows, or take back an allow.", "json": true, "parameters": [
-      {"name": "action", "kind": "argument", "type": "string", "many": false, "required": false, "help": "The action, as `permissions list` names it: a command, or a case of one as the command, a colon and the case ('staff rotate:named-in-trust'); picked at a terminal."},
+      {"name": "action", "kind": "argument", "type": "string", "many": false, "required": false, "help": "The action, as its command is typed; picked at a terminal."},
       {"name": "who", "kind": "argument", "type": "string", "many": false, "required": false, "help": "A relation (user, manager, device-over-manager, …) or, for an action on anything else, a kind; picked at a terminal."},
+      {"name": "case", "kind": "option", "type": "string", "many": false, "required": false, "help": "A case of the command with a rule of its own, as `permissions list` names it under the command; picked at a terminal where the command has cases.", "flags": ["--case"]},
     ] },
   {"path": ["permissions", "edit"], "help": "Change who may take each action in a table of every rule, at a terminal: each change is one that `permissions allow`, `deny` or `reset` makes, and they are made together once the table is applied.", "json": true, "parameters": [] },
   {"path": ["permissions", "reset"], "help": "Put permissions back to their defaults: one relation's on an action, one action's, or all of them.", "json": true, "parameters": [
       {"name": "action", "kind": "argument", "type": "string", "many": false, "required": false, "help": "The action; none resets every one."},
       {"name": "who", "kind": "argument", "type": "string", "many": false, "required": false, "help": "The relation or kind; none resets the whole action."},
+      {"name": "case", "kind": "option", "type": "string", "many": false, "required": false, "help": "A case of the command with a rule of its own, as `permissions list` names it under the command; picked at a terminal where the command has cases.", "flags": ["--case"]},
     ] },
   {"path": ["preferences", "list"], "help": "Every preference, its value, and what that means; one not chosen says what holds until it is.", "json": true, "parameters": [] },
   {"path": ["preferences", "set"], "help": "Set one preference: to one of its choices, or for text, to what is typed.", "json": true, "parameters": [

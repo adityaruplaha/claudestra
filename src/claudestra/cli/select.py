@@ -18,18 +18,21 @@ from typing import Any, Self
 
 import typer
 
+from ..actions.permissions import cases, grantable_slugs, matrix
+from ..actions.tags_list import Tagged
 from ..claude_fs import UUID
 from ..context import Context
 from ..errors import Refused
 from ..ops import open_items as items_ops
 from ..ops import trash as trash_ops
 from ..portable import given_folder
-from ..session import Session
+from ..session import Session, Staffer
 from ..trust import expand, tilde
+from ..vocabulary import RuleName, TagTarget
 from . import listing, prompt
 from .prompt import Choice
 from .state import Cli
-from .ui import label, state_text, where
+from .ui import label
 
 
 def _context() -> Context:
@@ -82,6 +85,18 @@ class Selector:
         if token is None:
             token = prompt.select(self.message, self.choices(), self.what, self.columns, self.current)
         return self.resolve(token)
+
+    def given(self, token: Any) -> Any:
+        """The value an option's token names, or None where the option was left out: an option is never picked,
+        since leaving it out means its default. A list for a selector of many."""
+        if not token:
+            return None
+        return [self.resolve(t) for t in token] if self.many else self.resolve(token)
+
+    def option(self, *flags: str, metavar: str | None = None) -> Any:
+        """What makes a parameter of a command this selector's option, taken with `given`: `Annotated[str | None,
+        X.option("--flag")]`, or `list[str] | None` for a selector of many."""
+        return typer.Option(*flags, help=self.help, autocompletion=self.complete, show_default=False, metavar=metavar)
 
     def complete(self, incomplete: str) -> list[tuple[str, str]]:
         """Shell completion: the allowed values that start with what is typed, or whose label does."""
@@ -137,21 +152,17 @@ class Sessions(Selector):
         found = sorted(
             (s for s in c.model.sessions.values() if self.allows(s)), key=lambda s: (not s.staff_file, -s.mtime)
         )
-        return [
-            (
-                s.session_id,
-                (listing.short_id(s.session_id), listing.name(label(s)[:40]), state_text(s), where(s, c.fs.home)),
-            )
-            for s in found
-        ]
+        columns = listing.session_columns(c)
+        return [(s.session_id, listing.picked(columns, self.columns, s)) for s in found]
 
     def resolve(self, token: str):
         return _resolve_session(token)
 
 
 class Staffers(Selector):
-    """Staffers, as their session IDs: with a folder on this machine (`here`) or on machine `on`, with a scope or
-    without (`scoped`), and passing `keep`."""
+    """Staffers, as `Staffer` handles, as `Sessions` gives sessions: with a folder on this machine (`here`) or on
+    machine `on`, with a scope or without (`scoped`), and passing `keep`. With `sessions`, a full ID also names a
+    session no staffer has, as a `Session`, which may be on another machine."""
 
     what = "a staffer"
     message = "Which staffer?"
@@ -165,10 +176,11 @@ class Staffers(Selector):
         on: str | None = None,
         scoped: bool | None = None,
         keep: Callable[[str], bool] = lambda _sid: True,
+        sessions: bool = False,
         **kw,
     ):
         super().__init__(**kw)
-        self.here, self.on, self.scoped, self.keep = here, on, scoped, keep
+        self.here, self.on, self.scoped, self.keep, self.sessions = here, on, scoped, keep, sessions
 
     def choices(self) -> list[Choice]:
         c = _context()
@@ -182,16 +194,9 @@ class Staffers(Selector):
                 and self.keep(sf.session)
             )
 
+        columns = listing.staffer_columns(c)
         return [
-            (
-                sf.session,
-                (
-                    listing.name(sf.name),
-                    listing.short_id(sf.session),
-                    listing.scope(t.scope(sf.session)),
-                    listing.where(c, sf),
-                ),
-            )
+            (sf.session, listing.picked(columns, self.columns, sf))
             for sf in sorted(t.staff, key=lambda f: f.name)
             if allowed(sf)
         ]
@@ -205,18 +210,10 @@ class Staffers(Selector):
         except Exception:  # noqa: BLE001
             return []
 
-    def resolve(self, token: str) -> str:
-        if UUID.match(token):
-            return token
-        t = _context().trust
-        if named := t.named(token):
-            return named.session
-        # An ID prefix, matched against the staff too, since a staffer that lives on another machine has no
-        # session here to match.
-        by_prefix = {sf.session for sf in t.staff if len(token) >= 8 and sf.session.startswith(token)}
-        if len(by_prefix) == 1:
-            return by_prefix.pop()
-        return _resolve_session(token).id
+    def resolve(self, token: str) -> Session:
+        if self.sessions and UUID.match(token) and _context().trust.staff_file(token) is None:
+            return Session(token)
+        return Staffer.find(token)
 
 
 class TrashEntries(Selector):
@@ -227,15 +224,7 @@ class TrashEntries(Selector):
 
     def choices(self) -> list[Choice]:
         return [
-            (
-                e.name,
-                (
-                    listing.Text(e.name, style="cyan"),
-                    (mf.title or "-")[:40],
-                    listing.trashed_at(mf),
-                    listing.trash_reason(mf),
-                ),
-            )
+            (e.name, listing.picked(listing.TRASH_COLUMNS, self.columns, (e, mf)))
             for e, mf in trash_ops.entries(_context().fs)
             if mf
         ]
@@ -254,13 +243,8 @@ class OpenItems(Selector):
         found = sorted(
             ((o, i) for o, items in items_ops.every(c.trust.config).items() for i in items), key=lambda p: p[1].id
         )
-        return [
-            (
-                i.id,
-                (listing.item_id(i.id), listing.staffer_name(c, o), i.title[:50], listing.item_state(i)),
-            )
-            for o, i in found
-        ]
+        columns = listing.item_columns(c)
+        return [(i.id, listing.picked(columns, self.columns, (o, i))) for o, i in found]
 
     def resolve(self, token: str) -> str:
         return token
@@ -272,22 +256,20 @@ class Projects(Selector):
     what = "a manager, or all"
     message = "Whose open items?"
     help = "A staffer: a manager's items, or those a specialist holds; picked at a terminal, with all."
-    columns = ("manager", "scope", "lives on")
+    columns = ("name", "scope", "lives on")
 
     def choices(self) -> list[Choice]:
         c = _context()
         t = c.trust
         managers = sorted((sf for sf in t.staff if t.scope(sf.session)), key=lambda f: f.name)
+        columns = listing.staffer_columns(c)
         everyone: list[Choice] = [("all", (listing.Text("all", style="bold"), "", ""))]
-        return everyone + [
-            (sf.session, (listing.name(sf.name), listing.scope(t.scope(sf.session)), listing.where(c, sf)))
-            for sf in managers
-        ]
+        return everyone + [(sf.session, listing.picked(columns, self.columns, sf)) for sf in managers]
 
     def resolve(self, token: str) -> str:
         if token == "all":
             return token
-        return Staffers().resolve(token)
+        return Staffers().resolve(token).id
 
 
 class Machines(Selector):
@@ -305,8 +287,9 @@ class Machines(Selector):
     def choices(self) -> list[Choice]:
         c = _context()
         here = c.machine.hostname
+        columns = listing.machine_columns(here)
         return [
-            (m.hostname, (listing.machine(m.hostname, here), listing.dim(m.ssh)))
+            (m.hostname, listing.picked(columns, self.columns, m))
             for m in c.trust.machines.values()
             if not (self.other and m.hostname.lower() == here.lower())
         ]
@@ -326,6 +309,32 @@ class OneOf(Selector):
         if token not in self.options:
             raise Refused(f"{self.what} is one of {', '.join(self.options)}, not {token!r}")
         return token
+
+
+class Rules(Selector):
+    """Who-may-do-what rules, by name: every one, those the config may change (`changeable`), or those of one command
+    (`command`), its own and its cases'. A case is listed under its command."""
+
+    what = "an action"
+    message = "Which action?"
+    columns = ("action",)
+    command: str | None = None
+
+    def __init__(self, *, changeable: bool = False, **kw):
+        super().__init__(**kw)
+        self.changeable = changeable
+
+    def choices(self) -> list[Choice]:
+        every = cases()
+        return [
+            (str(name), (listing.rule(name, every.get(name)),))
+            for name, rule in matrix().items()
+            if (not self.changeable or any(grantable_slugs(rule)))
+            and (self.command is None or name.command == self.command)
+        ]
+
+    def resolve(self, token: str) -> RuleName:
+        return {str(name): name for name in matrix()}.get(token) or RuleName(token)
 
 
 class Folder(Selector):
@@ -364,36 +373,25 @@ class Taggable(Selector):
         tagged = dict(c.trust.protected_raw.get(mc.hostname, [])) if mc else {}
         here = host.lower() == c.machine.hostname.lower()
         filed = {tilde(s.folder, c.fs.home) for s in c.model.sessions.values() if s.folder} if here else set()
-        folders: list[Choice] = [
-            (f, (listing.dim("folder"), "", listing.name(f), listing.tag_set(tagged.get(f, ()))))
-            for f in sorted(set(tagged) | filed)
-        ]
-        sessions: list[Choice] = (
+        folders = [Tagged(TagTarget.FOLDER, f, host, tagged.get(f, frozenset())) for f in sorted(set(tagged) | filed)]
+        sessions = (
             [
-                (
-                    s.session_id,
-                    (
-                        listing.dim("session"),
-                        listing.short_id(s.session_id),
-                        listing.name(label(s)),
-                        listing.tag_set(c.trust.session_tags.get(s.session_id, ())),
-                    ),
-                )
+                Tagged(TagTarget.SESSION, s.session_id, label(s), c.trust.session_tags.get(s.session_id, frozenset()))
                 for s in sorted(c.model.sessions.values(), key=lambda s: (not s.staff_file, -s.mtime))
             ]
             if here
             else []
         )
-        return folders + sessions
+        return [(t.target, listing.picked(listing.TAGGED_COLUMNS, self.columns, t)) for t in folders + sessions]
 
     def resolve(self, token: str) -> Path | str:
         return target(token, self.host)
 
 
-def target(token: str, host: str | None = None, kind: str | None = None) -> Path | str:
+def target(token: str, host: str | None = None, kind: TagTarget | None = None) -> Path | str:
     """What a token names for tags: a folder (a Path; with a /, or starting with ~ or ., unless `kind` says), with
     ~ read as machine `host`'s home, or a session (its ID)."""
-    folder = kind == "folder" or (kind is None and ("/" in token or token.startswith(("~", "."))))
+    folder = kind == TagTarget.FOLDER or (kind is None and ("/" in token or token.startswith(("~", "."))))
     if not folder:
         return _resolve_session(token).id
     c = _context()

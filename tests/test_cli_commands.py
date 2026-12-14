@@ -261,6 +261,23 @@ def test_every_reading_command_prints(home: Home, as_the_user):
     assert tr.exists()
 
 
+@pytest.mark.parametrize("went_on", [False, True])
+def test_show_names_where_a_session_continues_only_if_it_did_not_go_on_past_the_record(
+    home: Home, as_the_user, went_on: bool
+):
+    """A `continued-in` record says the conversation was picked up in another session; one followed by more of the
+    conversation names a fork it went on past, which is not where it continues."""
+    w = home.folder("w")
+
+    def said(n: int) -> dict:
+        return {"type": "user", "sessionId": A, "cwd": str(w), "origin": {"kind": "human"}, "message": {"content": n}}
+
+    later = [said(2), {"type": "ai-title", "aiTitle": "t", "sessionId": A}] if went_on else []
+    home.transcript(A, w, [said(1), {"type": "continued-in", "continuedInSessionId": B, "sessionId": A}, *later])
+    shown = json.loads(run(app, ["session", "show", A, "--json"]).output)
+    assert shown["continued_in"] == ([] if went_on else [f"{B} (not on this machine)"])
+
+
 def test_hire_and_dismiss_on_the_command_line(home: Home, as_the_user):
     home.transcript(A, home.folder("w"))
     r = run(app, ["staff", "hire", A, "--description", "Works on w.", "--dry-run"])
@@ -278,8 +295,8 @@ def test_the_login_unit_runs_autostart_and_nothing_else(home: Home):
     home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     home.acting(Caller("login"))
-    r = run(app, ["session", "start", "one"])  # as the login unit
-    assert r.exit_code == 1 and "refused: the login unit only runs `claudestra autostart`" in r.output
+    r = run(app, ["session", "start", "one", "--claude", "/x/claude"])  # as the login unit
+    assert r.exit_code == 1 and "may not run session start on 'one'" in r.output
 
 
 def test_every_reading_command_prints_json(home: Home, as_the_user):

@@ -21,7 +21,7 @@ from ..actions.session_rename import Rename
 from ..actions.session_send import Send
 from ..actions.session_show import Show
 from ..actions.session_spawn import Spawn
-from ..actions.session_start import Start
+from ..actions.session_start import Start, outdated_staffers
 from ..actions.session_stop import Stop
 from ..actions.session_summary import Summary
 from ..actions.session_type import Type
@@ -33,7 +33,7 @@ from ..portable import given_folder
 from ..schema import LaunchSettings
 from ..session import Session, Staffer
 from ..trust import tilde
-from ..vocabulary import Effort, Kind
+from ..vocabulary import Effort
 from . import listing, prompt, select, ui
 from .base import session_app
 from .output import Changes, Shown
@@ -46,7 +46,6 @@ from .ui import (
     StopTimeout,
     claude_to_run,
     fail,
-    label,
     state_text,
     when,
     where,
@@ -70,19 +69,7 @@ def ls_cmd(ctx: typer.Context) -> Shown:
         return found.metrics.get(s.session_id)
 
     sessions = listing.Listing(
-        [
-            listing.Column("session", lambda s: listing.short_id(s.session_id)),
-            listing.Column("name", lambda s: listing.name(label(s))),
-            listing.Column("state", state_text),
-            listing.Column("claude", lambda s: listing.claude_version(s.runs, newest)),
-            listing.Column("folder", lambda s: where(s, home)),
-            listing.Column("size", lambda s: listing.amount(m(s) and m(s).size_bytes, "B")),
-            listing.Column("context", lambda s: listing.amount(m(s) and m(s).context_tokens)),
-            listing.Column("compacted", lambda s: compacted(m(s))),
-            listing.Column("age", lambda s: listing.ago(m(s) and m(s).started)),
-            listing.Column("last active", lambda s: when(s.mtime), style="dim"),
-            listing.Column("", lambda s: listing.tags(c, s.session_id, s)),
-        ],
+        listing.session_columns(c, newest, m),
         lambda s: {
             "session": s.session_id,
             "name": s.name,
@@ -123,15 +110,6 @@ def ls_cmd(ctx: typer.Context) -> Shown:
     return sessions.of([s.record for s in found.sessions], unwritten)
 
 
-def compacted(m) -> Text:
-    """How many times a session was compacted, and how long ago the last was: `3, 5h ago`."""
-    if m is None:
-        return Text("-", style="dim")
-    if not m.compactions:
-        return Text("0", style="dim")
-    return Text(f"{m.compactions}, {listing.ago(m.last_compaction).plain} ago")
-
-
 @session_app.command()
 def show(ctx: typer.Context, session: Annotated[str | None, ANY.argument] = None) -> Shown:
     """One session in full."""
@@ -139,9 +117,6 @@ def show(ctx: typer.Context, session: Annotated[str | None, ANY.argument] = None
     info = Show(found).perform()
     s = found.record
     newest = claude_version.current()
-    if s.runs:
-        info["claude_versions"] = listing.running_version(s.runs, newest)["claude_versions"]
-        info["outdated"] = claude_version.outdated(s.runs, newest)
     rows = []
     for k, v in info.items():
         if v in (None, [], {}, ""):
@@ -249,29 +224,15 @@ def _sessions(c: Context, refs: list[str], autostart: bool, chooser: select.Sess
     return (chooser or RESTARTABLE).get(refs or None)
 
 
-def _may_restart(s: Session) -> bool:
-    try:
-        Stop(s).authorize()
-        Start(s).authorize()
-    except Refused:
-        return False
-    return True
-
-
-def _outdated(c: Context, names: list[str], exe: str) -> tuple[list[Session], set[str]]:
+def _outdated(names: list[str], exe: str) -> tuple[list[Session], set[str]]:
     """The sessions named, and every running staffer on a Claude Code older than `exe`'s that the caller may
-    restart; the IDs of the latter. Another's staffer is not found, rather than found and refused."""
+    restart (`outdated_staffers`); the IDs of the latter."""
     newest = claude_version.of(exe)
     if newest is None:
         raise Refused(f"{exe} --version gives no version, so which sessions are outdated is not known")
     named = RESTARTABLE.get(names) if names else []
     seen = {s.id for s in named}
-    found = [
-        x
-        for s in c.model.sessions.values()
-        if s.staff_file and s.session_id not in seen and claude_version.outdated(s.runs, newest)
-        if _may_restart(x := Session(s.session_id))
-    ]
+    found = [s for s in outdated_staffers(newest) if s.id not in seen]
     return named + found, {s.id for s in found}
 
 
@@ -290,15 +251,12 @@ def lifecycle(
     recent_minutes: float = 10.0,
     effort: Effort | None = None,
 ) -> Changes:
-    caller = c.subject
-    if caller.kind == Kind.LOGIN and not (autostart and start and not stop):
-        raise Refused("the login unit only runs `claudestra autostart`")
     chooser = RESTARTABLE if stop and start else STOPPABLE if stop else STARTABLE
-    exe = claude_to_run(caller.kind, claude) if start else ""
+    exe = claude_to_run(claude) if start else ""
     settings = LaunchSettings(effort=effort)
     guarded: set[str] = set()  # found by --outdated rather than named, so left alone if written recently
     if outdated:
-        sessions, guarded = _outdated(c, names, exe)
+        sessions, guarded = _outdated(names, exe)
         if not sessions:
             changes = Changes()
             changes.say(
@@ -312,7 +270,7 @@ def lifecycle(
     def steps(s: Session) -> list:
         recent = recent_minutes if s.id in guarded else None
         stopping = Stop(s, force=force, compact=compact, timeout=timeout, recent_minutes=recent)
-        return ([stopping] if stop else []) + ([Start(s, settings=settings)] if start else [])
+        return ([stopping] if stop else []) + ([Start(s, settings=settings, autostart=autostart)] if start else [])
 
     def name(s: Session) -> str:
         return c.name_of(s.id) or s.id
@@ -477,7 +435,7 @@ def compact(
     c: Context = ctx.obj
     s = COMPACTABLE.get(session)
     if s.running_pid is None:
-        claude_to_run(c.subject.kind, claude)
+        claude_to_run(claude)
     changes = Changes()
     changes.one(c.name_of(s.id) or s.id, Compact(s, instructions=instructions, timeout=timeout, force=force))
     return changes
@@ -501,9 +459,8 @@ def spawn(
     claude: ClaudePath = None,
 ) -> Changes:
     """Begin a new session in a folder, in claudestra's tmux (the user's, anywhere; a device scope's, anywhere on its machine; a manager's, inside its folder)."""
-    c: Context = ctx.obj
     folder = SPAWN_IN.get(folder)
-    claude_to_run(c.subject.kind, claude)
+    claude_to_run(claude)
     action = Spawn(
         folder=folder,
         prompt=prompt,
@@ -579,7 +536,9 @@ SENDABLE = select.Sessions(running=False, here=True)
 OTHER = select.Machines(help="The other machine, as trust.yaml names it; picked at a terminal.")
 
 
-FETCHABLE = select.Staffers(help="The session's full ID, or a staffer that works on HOST; picked at a terminal.")
+FETCHABLE = select.Staffers(
+    sessions=True, help="The session's full ID, or a staffer that works on HOST; picked at a terminal."
+)
 
 
 @session_app.command()
@@ -642,7 +601,7 @@ def fetch(
     c: Context = ctx.obj
     there = OTHER.get(host)
     asked = session.strip() if session else None
-    sid = FETCHABLE.where(on=there, message=f"Which staffer on {there}?").get(asked)
+    sid = FETCHABLE.where(on=there, message=f"Which staffer on {there}?").get(asked).id
     action = Fetch(sid, host=there, src=src, dest=given_folder(dest) if dest else None, copy_memory=copy_memory)
     changes = Changes()
     changes.one(c.name_of(sid) or sid, action, said="fetched; the copy there is in its trash")

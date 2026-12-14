@@ -45,6 +45,14 @@ def test_menu_lists_commands_and_runs_the_chosen_one(home: Home, at_terminal: Sc
     assert run(app, []).exit_code == 0  # a group's command, reached through the menu
 
 
+def test_menu_asks_for_what_a_command_requires_before_running_it(home: Home, at_terminal: Scripted):
+    home.transcript(A, home.folder("w"))
+    at_terminal.answer("open-items search", "nothing like this", "all")  # then its own picker, whose items
+    r = run(app, [])
+    assert r.exit_code == 0, r.output
+    assert at_terminal.asked[1].message == "Text:"
+
+
 def test_cancelled_picker_changes_nothing(home: Home, at_terminal: Scripted):
     home.transcript(A, home.folder("w"))
     at_terminal.answer(None)

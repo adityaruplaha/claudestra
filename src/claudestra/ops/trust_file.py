@@ -17,7 +17,7 @@ from ..config_file import Comment
 from ..context import Context
 from ..errors import Refused
 from ..schema import Machine, Permission, Session, TaggedFolder, Trust, permissions_of, rules_of
-from ..vocabulary import Scope, Tag
+from ..vocabulary import RuleName, Scope, Tag
 
 Edit = Callable[[Trust], Trust]
 
@@ -99,7 +99,7 @@ def remove_machine(host: str) -> Edit:
     )
 
 
-def set_permissions(changes: dict[str, Permission]) -> Edit:
+def set_permissions(changes: dict[RuleName, Permission]) -> Edit:
     """Each rule's departures from its default become the ones given, by the rule's name (a command, or a command
     and a case of it); a rule given none has its default again."""
 

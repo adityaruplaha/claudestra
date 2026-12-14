@@ -5,9 +5,10 @@ session's plugin for a compaction or a records turn.
 The channel is three files for each session in `compact/` in claudestra's state folder, each one message of the
 protocol defined here, once, as a model: the plugin (plugin/hooks/register.ts) writes `<session>.plugin.json`, a
 `Marker`, when its session starts; claudestra writes `<session>.request.json`, a `Request`; the plugin answers in
-`<session>.answer.json`, an `Answer` under the request's id. Every message carries the protocol's number, and
-each side takes only messages of its own: a plugin speaking another protocol counts as not loaded, which a restart
-of its session puts right. The plugin's types for the three are written from these models (plugin/generate.py).
+`<session>.answer.json`, an `Answer` under the request's id. Every message claudestra writes carries the protocol's
+number. claudestra reads the plugin's messages in the protocols it knows, each brought to this one as it is read
+(`_current`), and no other: a plugin speaking another protocol counts as not loaded, which a restart of its session
+puts right. The plugin's types for the three are written from these models (plugin/generate.py).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from .. import portable
 from ..claude_fs import ClaudeFS
 from ..context import Context
 from ..errors import Refused
+from ..versions import version_key
 from ..vocabulary import Reply
 
 STARTING = "starting"  # claudestra's word for a run whose pid file gives no status yet
@@ -95,20 +97,38 @@ def _json(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+# The first plugin of the first format that gives the records turn alone, which a stop asks for.
+RECORDS_ALONE = version_key("0.5.2")
+
+
+def _current(raw: dict, model: type[Message]) -> dict | None:
+    """A message of the plugin's as this protocol has it, from a protocol claudestra reads; None from any other.
+    The first format, which the plugins of releases 0.5.2 to 0.6.2 write, names no protocol and has protocol 1's
+    fields. A marker in it from an older plugin counts as no plugin, since that one compacts where a stop asks for
+    the records turn alone."""
+    if "protocol" not in raw:
+        if model is Marker and version_key(str(raw.get("version"))) < RECORDS_ALONE:
+            return None
+        raw = raw | {"protocol": 1}
+    return raw if raw["protocol"] == PROTOCOL else None
+
+
 def _read[M: Message](path: Path, model: type[M]) -> M | None:
-    """The message in the file, or None where there is none, it is half written, or it is not one of this
-    protocol's, which it must say it is."""
+    """The message in the file, or None where there is none, it is half written, or it is of a protocol claudestra
+    does not read."""
     raw = _json(path)
-    if raw is None or raw.get("protocol") != PROTOCOL:
+    current = _current(raw, model) if raw is not None else None
+    if current is None:
         return None
     try:
-        return model.model_validate(raw)
+        return model.model_validate(current)
     except ValidationError:
         return None
 
 
 def speaks(sid: str, pid: int) -> bool:
-    """Whether claudestra's plugin is loaded in the session's run with this pid, and speaks this protocol."""
+    """Whether claudestra's plugin is loaded in the session's run with this pid, and speaks a protocol claudestra
+    reads."""
     marker = _read(requests() / f"{sid}.plugin.json", Marker)
     return marker is not None and marker.pid == pid
 

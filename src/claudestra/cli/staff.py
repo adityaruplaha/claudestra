@@ -8,7 +8,6 @@ from typing import Annotated, Any
 
 import typer
 from rich.text import Text
-from rich.tree import Tree
 
 from ..actions.staff_autostart import StaffAutostart
 from ..actions.staff_autostart_show import ShowStaffAutostart
@@ -28,13 +27,11 @@ from ..context import Context
 from ..errors import NeedsDescription
 from ..ops import preferences as prefs
 from ..schema import LaunchSettings
-from ..session import Staffer
 from ..trust import StaffFile, tilde
 from ..vocabulary import Effort, Scope
 from . import listing, prompt, select
 from .base import staff_app
 from .output import Changes, Shown
-from .state import Cli
 from .ui import fail
 
 HIRABLE = select.Sessions(staff=False, here=True)
@@ -111,54 +108,38 @@ def staff_list(
         """Who it answers to, on the machine it lives on (`Trust.boss`): None for the user."""
         return found.answers_to[sf.session]
 
-    def session_cell(sf) -> Text:
-        """Its session, marked where a rotation waits for its next start."""
-        cell = listing.short_id(sf.session)
-        return cell + Text("  rotation pending", style="yellow") if sf.pending_rotation else cell
+    listed = listing.Listing[StaffFile](
+        listing.staffer_columns(c),
+        lambda sf: {
+            "name": sf.name,
+            "session": sf.session,
+            "scope": t_.scope(sf.session),
+            "resident": sf.session in lives_here,
+            "lives_on": listing.lives_on(c, sf),
+            "lost": listing.lost(c, sf),
+            "rotation_pending": sf.pending_rotation is not None,
+            "folder": str(sf.folder) if sf.folder else None,
+            "folders": sf.folders,
+            "answers_to": boss(sf),
+        },
+    ).of(staff)
+    if not tree:
+        return listed
+
+    def label(sf: StaffFile, under_its_boss: bool) -> Text:
+        """Its name, scope and folder; and for one whose boss lives on another machine, where it lives and whom it
+        answers to."""
+        scope_ = t_.scope(sf.session)
+        said = Text(sf.name, style="bold") + Text(
+            f"  {scope_ + ' scope, ' if scope_ else ''}{tilde(sf.folder, c.fs.home)}", style="dim"
+        )
+        if (b := boss(sf)) is not None and not under_its_boss and not t_.resident(sf, lives_here):
+            said += Text(f"  lives on {t_.home(sf, lives_here)}, answers to {c.name_of(b) or b[:8]}", style="dim")
+        return said
 
     here = [sf for sf in staff if sf.folder is not None]
-    if Cli.current().options.json or not tree:
-        return listing.Listing[StaffFile](
-            [
-                listing.Column("name", lambda sf: listing.name(sf.name)),
-                listing.Column("session", session_cell),
-                listing.Column("scope", lambda sf: listing.scope(t_.scope(sf.session))),
-                listing.Column("lives on", lambda sf: listing.where(c, sf)),
-                listing.Column("folder here", lambda sf: listing.local_folder(c, sf), wrap=True),
-            ],
-            lambda sf: {
-                "name": sf.name,
-                "session": sf.session,
-                "scope": t_.scope(sf.session),
-                "resident": sf.session in lives_here,
-                "lives_on": listing.lives_on(c, sf),
-                "lost": listing.lost(c, sf),
-                "rotation_pending": sf.pending_rotation is not None,
-                "folder": str(sf.folder) if sf.folder else None,
-                "folders": sf.folders,
-                "answers_to": boss(sf),
-            },
-        ).of(staff)
-    # --tree
-    root = Tree(Text("the user", style="bold"))
-    nodes: dict[str | None, Tree] = {None: root}
-    pending = list(here)
-    while pending:  # parents before children: a boss is placed before those who answer to it
-        placed = [sf for sf in pending if boss(sf) in nodes]
-        if not placed:  # what is left answers to no one placed, so to the user
-            placed = pending
-        for sf in placed:
-            scope_ = t_.scope(sf.session)
-            label = Text(sf.name, style="bold") + Text(
-                f"  {scope_ + ' scope, ' if scope_ else ''}{tilde(sf.folder, c.fs.home)}", style="dim"
-            )
-            b = boss(sf)
-            # One that answers to a staffer on another machine; the user is always placed.
-            if b is not None and b not in nodes and not t_.resident(sf, lives_here):
-                label += Text(f"  lives on {t_.home(sf, lives_here)}, answers to {c.name_of(b) or b[:8]}", style="dim")
-            nodes[sf.session] = nodes.get(b, root).add(label)
-        pending = [sf for sf in pending if sf not in placed]
-    return Shown(None, [root])  # with --json, the list
+    root = Text("the user", style="bold")
+    return Shown(listed.data, [listing.tree(root, here, lambda sf: sf.session, boss, label)])
 
 
 @staff_app.command()
@@ -194,7 +175,7 @@ def dismiss(
     staffer: Annotated[str | None, STAFFER.argument] = None,
 ) -> Changes:
     """Take a staffer off the staff; its session and any scope are kept, and `claudestra staff hire` brings it back."""
-    st = Staffer.find(STAFFER.get(staffer))
+    st = STAFFER.get(staffer)
     changes = Changes()
     changes.one(st.staff_file.name, Dismiss(st), said="dismissed; `claudestra staff hire` brings it back")
     return changes
@@ -234,7 +215,7 @@ def rotate(
     new session takes its place, keeping its name, description, folders, scope and autostart, and the old session,
     if it has a transcript here, goes to the trash (as dismiss allows; one with a scope or autostart, the user's).
     A running staffer is refused; logging again replaces the rotation pending, and --cancel drops it."""
-    st = Staffer.find(STAFFER.get(staffer))
+    st = STAFFER.get(staffer)
     changes = Changes()
     if cancel:
         changes.one(st.staff_file.name, CancelRotation(st))
@@ -260,7 +241,7 @@ def describe(
     ] = None,
 ) -> Changes:
     """Change what a staffer works on, as its staff file says (whoever may hire it, and the staffer itself)."""
-    st = Staffer.find(STAFFER.get(staffer))
+    st = STAFFER.get(staffer)
     description = DESCRIPTION.get(description, st.staff_file.description)
     changes = Changes()
     changes.one(st.staff_file.name, Describe(st, description=description), said="described")
@@ -279,7 +260,7 @@ def local_folder_assign(
     folder: Annotated[Path | None, LOCAL_FOLDER.argument] = None,
 ) -> Changes:
     """Give a staffer that lives on another machine a folder on this one, in its staff file."""
-    st = Staffer.find(ELSEWHERE.get(staffer))
+    st = ELSEWHERE.get(staffer)
     folder = LOCAL_FOLDER.get(folder)
     changes = Changes()
     changes.one(
@@ -295,7 +276,7 @@ def local_folder_remove(
     ctx: typer.Context, staffer: Annotated[str | None, ELSEWHERE_WITH_FOLDER.argument] = None
 ) -> Changes:
     """Take this machine's folder out of the staff file of a staffer that lives on another machine."""
-    st = Staffer.find(ELSEWHERE_WITH_FOLDER.get(staffer))
+    st = ELSEWHERE_WITH_FOLDER.get(staffer)
     changes = Changes()
     changes.one(st.staff_file.name, RemoveLocalFolder(st), said="removed")
     return changes
@@ -328,7 +309,7 @@ history_app = staff_app.group(
 @history_app.command("list")
 def history_list(ctx: typer.Context, staffer: Annotated[str | None, STAFFER.argument] = None) -> Shown:
     """A staffer's history, oldest first: the sessions it had before, with when and why each was rotated, and its hires, dismissals, renames and descriptions on this machine (anyone)."""
-    sid = STAFFER.get(staffer)
+    sid = STAFFER.get(staffer).id
     entries = StaffHistoryList(sid).perform()
     return listing.Listing[dict[str, Any]](
         [
@@ -353,7 +334,7 @@ def history_add(
     reason: Annotated[str | None, typer.Option("--reason", help="Why; asked for at a terminal if not given.")] = None,
 ) -> Changes:
     """Record a session a staffer had before, as rotate does (who may describe it, and the staffer itself)."""
-    st = Staffer.find(STAFFER.get(staffer))
+    st = STAFFER.get(staffer)
     old = OLD_SESSION.get(session)
     changes = Changes()
     changes.one(st.staff_file.name, StaffHistoryAdd(st, session_id=old, at=at, reason=REASON.get(reason)))
@@ -383,7 +364,7 @@ def scope(
     """Give a staffer device or folder scope, or `none` to clear it (the user's; folder scope, on its own machine,
     a device scope's where the user allows it). With no scope given off a terminal, show the one it has."""
     c: Context = ctx.obj
-    sid = STAFFER.get(staffer)
+    sid = STAFFER.get(staffer).id
     now = ShowStaffScope(sid).perform() or NO_SCOPE
     if value is None and not prompt.interactive():
         name = c.name_of(sid) or sid
@@ -395,6 +376,7 @@ def scope(
     return changes
 
 
+ON_MACHINE = select.Machines(other=False, help="The machine, as trust.yaml names it; default: this one.")
 ON_OFF = select.OneOf({"on": "its login unit starts it", "off": "it is started by hand"}, "on or off", "Autostart?")
 
 
@@ -406,22 +388,22 @@ def autostart(
         str | None,
         typer.Argument(help="on or off; picked at a terminal, and left out off one, what it is.", show_default=False),
     ] = None,
-    machine: Annotated[
-        str | None, typer.Option("--machine", help="The machine, as trust.yaml names it; default: this one.")
-    ] = None,
+    machine: Annotated[str | None, ON_MACHINE.option("--machine")] = None,
 ) -> Changes | Shown:
     """Whether a machine's login unit starts a staffer (the user's; on its own machine, a device scope's where the
     user allows it). With no value given off a terminal, show whether it does; with no staffer at a terminal, tick
     the staffers that start at login."""
     c: Context = ctx.obj
+    machine = ON_MACHINE.given(machine)
     host = machine or c.machine.hostname
     if staffer is None and value is None and prompt.interactive():
         now_on = set(c.trust.autostart(host))
-        ticked = set(
-            STAFFER.where(
+        ticked = {
+            st.id
+            for st in STAFFER.where(
                 on=host, many=True, checked=frozenset(now_on), none=True, message=f"Which start at login on {host}?"
             ).get()
-        )
+        }
         changes = Changes()
         if not (changed := sorted(ticked ^ now_on, key=lambda s: c.name_of(s) or s)):
             changes.say(Text("nothing to change"))
@@ -431,7 +413,7 @@ def autostart(
             "Change whether {} start at login?",
             "changed",
         )
-    sid = STAFFER.where(on=host).get(staffer)
+    sid = STAFFER.where(on=host).get(staffer).id
     now = "on" if ShowStaffAutostart(sid, host=machine).perform() else "off"
     if value is None and not prompt.interactive():
         name = c.name_of(sid) or sid

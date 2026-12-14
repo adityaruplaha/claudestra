@@ -27,7 +27,7 @@ from pydantic import (
 )
 
 from .claude_fs import UUID
-from .vocabulary import Effort, ItemState, Scope, Tag
+from .vocabulary import Effort, ItemState, RuleName, Scope, Tag
 
 SessionId = Annotated[str, StringConstraints(pattern=UUID.pattern)]
 Tags = Annotated[list[Tag], Field(min_length=1)]
@@ -59,44 +59,39 @@ class Permission(_Strict):
     deny: list[str] = []
 
 
-CASE = (
-    ":"  # between a command and a case of it with a rule of its own, in the rule's name: `staff rotate:named-in-trust`
-)
-
-
-class CommandPermissions(Sparse):
+class CommandPermissions(_Strict):
     """What trust.yaml's `permissions` holds under a command: the departures of the command's own rule, and under
-    its own name each case of the command that has a rule of its own, with that rule's."""
-
-    model_config = ConfigDict(extra="allow", frozen=True)
-    # How pydantic has a model say what its extra fields hold, which narrows the base class's own declaration.
-    __pydantic_extra__: dict[str, Permission] = Field(init=False)  # pyright: ignore[reportIncompatibleVariableOverride]
+    `cases` each case of the command that has a rule of its own, by the case's name, with that rule's. A case is
+    kept by its name as written, so that one this claudestra does not know is reported and kept, not dropped."""
 
     allow: list[str] = []
     deny: list[str] = []
+    cases: dict[str, Permission] = {}
 
 
-def rules_of(permissions: dict[str, CommandPermissions]) -> dict[str, Permission]:
+def rules_of(permissions: dict[str, CommandPermissions]) -> dict[RuleName, Permission]:
     """The section as one entry for each rule, by the rule's name: the command, or the command and the case."""
-    found: dict[str, Permission] = {}
+    found: dict[RuleName, Permission] = {}
     for command, entry in permissions.items():
         if entry.allow or entry.deny:
-            found[command] = Permission(allow=entry.allow, deny=entry.deny)
-        for case, departures in (entry.model_extra or {}).items():
-            found[f"{command}{CASE}{case}"] = departures
+            found[RuleName(command)] = Permission(allow=entry.allow, deny=entry.deny)
+        for case, departures in entry.cases.items():
+            found[RuleName(command, case)] = departures
     return found
 
 
-def permissions_of(rules: dict[str, Permission]) -> dict[str, CommandPermissions]:
-    """The section as it is written, from one entry for each rule: a case under its command, a rule left at its
-    default nowhere."""
+def permissions_of(rules: dict[RuleName, Permission]) -> dict[str, CommandPermissions]:
+    """The section as it is written, from one entry for each rule: a case under its command's `cases`, a rule left
+    at its default nowhere."""
     held: dict[str, dict[str, Any]] = {}
     for name, departures in rules.items():
         if not (departures.allow or departures.deny):
             continue
-        command, _, case = name.partition(CASE)
-        entry = held.setdefault(command, {})
-        entry |= {case: departures} if case else {"allow": departures.allow, "deny": departures.deny}
+        entry = held.setdefault(name.command, {"cases": {}})
+        if name.case:
+            entry["cases"][name.case] = departures
+        else:
+            entry |= {"allow": departures.allow, "deny": departures.deny}
     return {command: CommandPermissions(**entry) for command, entry in held.items()}
 
 
@@ -142,8 +137,8 @@ TRUST_WORDING = {
     "staff file",
     "machines": "must have home and machine_id, ssh only if it accepts connections, autostart as a list of session "
     "IDs, and protected as a list of entries, each with a folder and its tags",
-    "permissions": "must map each command to allow and deny, each a list of relations or kinds, and each case of it "
-    "with a rule of its own to the same",
+    "permissions": "must map each command to allow and deny, each a list of relations or kinds, and to cases, which "
+    "maps each case of it with a rule of its own to the same",
 }
 
 

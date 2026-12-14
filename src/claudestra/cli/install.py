@@ -17,9 +17,7 @@ from ..errors import Refused
 from ..ops import completion as completion_ops
 from ..ops import guard as guard_ops
 from .base import install_app
-from .output import Changes
-from .state import Cli
-from .ui import fail
+from .output import Changes, Verbatim
 
 ShellArg = Annotated[
     str | None, typer.Argument(help="zsh, bash or fish; default: the user's shell.", show_default=False)
@@ -45,14 +43,11 @@ def install_guard(
     managed: Annotated[
         bool, typer.Option("--managed", help="Print a drop-in for managed settings, and how to install it as root.")
     ] = False,
-) -> Changes | None:
+) -> Changes | Verbatim:
     """Keep sessions out of claudestra's config: deny rules and a hook in Claude Code's user settings (anyone)."""
     c: Context = ctx.obj
     if managed:
-        if Cli.current().options.json:
-            raise fail("--managed prints text to paste; it has no JSON form")
-        print("\n".join(guard_ops.managed(c.trust.config)))  # unwrapped, to be pasted
-        return None
+        return Verbatim("drop_in", "\n".join(guard_ops.managed(c.trust.config)))
     return _installed("guard", InstallGuard())
 
 
@@ -69,14 +64,11 @@ def install_completion(
     print_only: Annotated[
         bool, typer.Option("--print", help="Print the script instead, for a shell set up by hand.")
     ] = False,
-) -> Changes | None:
+) -> Changes | Verbatim:
     """Install completion for claudestra and clost in the user's shell (anyone; the plugin does it at each start)."""
     if print_only:
-        if Cli.current().options.json:
-            raise fail("--print prints a script; it has no JSON form")
         shell = shell or completion_ops.user_shell()
         if shell not in completion_ops.SHELLS:
             raise Refused(f"no completion script for {shell!r}; choose zsh, bash or fish")
-        print(completion_ops.script(shell), end="")
-        return None
+        return Verbatim("script", completion_ops.script(shell))
     return _installed("completion", InstallCompletion(shell))

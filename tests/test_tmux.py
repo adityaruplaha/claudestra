@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import time
 from pathlib import Path
@@ -161,18 +162,24 @@ def test_stop_without_the_plugin_notes_the_records_and_a_rotation_waits_for_the_
 class _Plugin:
     """A stand-in for claudestra's plugin in a running session: registers itself, then answers every request
     claudestra writes, as the plugin does: the records turn alone with "recording", then "recorded"; a compaction
-    with "compacting", recording the compaction in the transcript."""
+    with "compacting", recording the compaction in the transcript. With `first_format`, it writes its messages as
+    the plugin of release 0.6.2 does, naming no protocol."""
 
-    def __init__(self, sid: str, pid: int, tr: Path):
+    def __init__(self, sid: str, pid: int, tr: Path, first_format: bool = False):
         import threading
 
         from claudestra.ops import compact as compact_ops
 
         self.said = compact_ops
+        self.first_format = first_format
         self.folder = compact_ops.requests()
         self.folder.mkdir(parents=True, exist_ok=True)
-        marker = compact_ops.Marker(pid=pid, version="0.0.0")
-        (self.folder / f"{sid}.plugin.json").write_text(marker.model_dump_json())
+        marker = (
+            json.dumps({"pid": pid, "version": "0.6.2"}, separators=(",", ":"))
+            if first_format
+            else compact_ops.Marker(pid=pid, version="0.0.0").model_dump_json()
+        )
+        (self.folder / f"{sid}.plugin.json").write_text(marker)
         self.sid, self.tr, self.asked = sid, tr, []
         self.done = threading.Event()
         self.thread = threading.Thread(target=self._answer, daemon=True)
@@ -182,7 +189,10 @@ class _Plugin:
         req, ans = self.folder / f"{self.sid}.request.json", self.folder / f"{self.sid}.answer.json"
 
         def answer(asked, outcome: str) -> None:
-            ans.write_text(self.said.Answer(id=asked.id, outcome=outcome).model_dump_json())
+            if self.first_format:
+                ans.write_text(json.dumps({"id": asked.id, "outcome": outcome}, separators=(",", ":")))
+            else:
+                ans.write_text(self.said.Answer(id=asked.id, outcome=outcome).model_dump_json())
 
         while not self.done.is_set():
             if not req.exists():
@@ -308,6 +318,23 @@ def test_stop_of_a_staffer_whose_plugin_speaks_another_protocol_says_its_records
         plugin.close()
     assert r.exit_code == 0, r.output
     assert not plugin.asked and "not brought up to date" in r.output and t.window(A) is None
+
+
+def test_stop_of_a_staffer_whose_plugin_writes_the_first_format_gives_its_records_turn(
+    home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_the_user
+):
+    """A session still running the plugin of release 0.6.2 is asked for its records turn as any other, and its
+    answers, which name no protocol, are taken."""
+    t = home.tmux
+    _, tr, pid, _ = _running(home, tmp_path, monkeypatch)
+    plugin = _Plugin(A, pid, tr, first_format=True)
+    try:
+        r = _stop(home)
+    finally:
+        plugin.close()
+    assert r.exit_code == 0, r.output
+    assert [asked.compact for asked in plugin.asked] == [False]
+    assert "not brought up to date" not in r.output and t.window(A) is None
 
 
 def test_restart_gives_its_records_turn_before_it_starts_again(

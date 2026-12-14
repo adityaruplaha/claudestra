@@ -2,7 +2,8 @@
 
 Any session whose folder is known can be started. A staffer runs by its name on the staff, from the
 folder its staff file gives; any other session by its title, from the folder it is filed under. Who
-may start which is the relation's: a session off the staff is the user's alone.
+may start which is the relation's: a session off the staff is the user's alone. The login unit starts
+sessions only through `claudestra autostart`, whose starts are the case `session start (autostart)`.
 
 A staffer with a rotation pending (`claudestra staff rotate`) is not resumed: its start carries the rotation out,
 and the new session it begins takes the staffer's place. `session restart` and `claudestra autostart` start
@@ -16,15 +17,17 @@ from dataclasses import replace
 
 from ..context import Context
 from ..errors import Refused
+from ..ops import claude_version
 from ..ops.common import Logged, Undo
 from ..plan import Plan
 from ..runners import Launch, Running, StartPlan, StartResult, planned, sentence
 from ..runners import tmux as runner
 from ..schema import CLAUDE_DEFAULTS, LaunchSettings
-from ..session import Staffer
-from ..vocabulary import Outcome, Relation
+from ..session import Session, Staffer
+from ..vocabulary import Case, Outcome, Relation
 from .base import SessionAction
-from .permissions import Relations
+from .permissions import CaseRule, Relations
+from .session_stop import Stop
 from .staff_rotate import Rotated, TakingOver
 from .steps import Step, Steps
 
@@ -76,16 +79,32 @@ def starting(how: Launch, would: StartPlan) -> list[Step]:
     return [Launching(how, would), ComingUp(how, would)]
 
 
+STARTERS = frozenset({Relation.USER, Relation.MANAGER, Relation.D_MANAGER, Relation.D_UNMANAGED})
+
+
+def started_by_autostart(action: Start) -> bool:
+    return action.autostart
+
+
+AUTOSTART = CaseRule(
+    "session start",
+    Case.AUTOSTART,
+    about="by `claudestra autostart`, of a staffer it starts at login",
+    rule=Relations(STARTERS | {Relation.LOGIN_AUTOSTART}),
+    when=started_by_autostart,
+)
+
+
 class Start(SessionAction):
     verb = "session start"
-    who = Relations(
-        frozenset({Relation.USER, Relation.MANAGER, Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.LOGIN_AUTOSTART})
-    )
+    who = Relations(STARTERS)
+    cases = (AUTOSTART,)
     needs = ["pid-files", "proc-start", "slug-rule", "remote-control"]
 
-    def __init__(self, session, settings: LaunchSettings = CLAUDE_DEFAULTS):
+    def __init__(self, session, settings: LaunchSettings = CLAUDE_DEFAULTS, autostart: bool = False):
         super().__init__(session)
         self.settings = settings  # how it is resumed; a rotation begins its new session as it was logged
+        self.autostart = autostart  # started by `claudestra autostart`, the one command the login unit runs  # how it is resumed; a rotation begins its new session as it was logged
         self.new = str(uuid.uuid4())  # the session a rotation begins, where none was chosen when it was logged
 
     def _rotating(self) -> TakingOver | None:
@@ -135,3 +154,25 @@ class Start(SessionAction):
                 result.session, f"rotated from {self.session.id}: {sentence(result.start)}", result.start.kind
             )
         return Logged(self.session.id, sentence(result), result.kind)
+
+
+def outdated_staffers(newest: str) -> list[Session]:
+    """Every running staffer on a Claude Code older than `newest` that the subject may restart: stop, by
+    `session stop`'s rule, and start again, by `session start`'s. Another's staffer is not found, rather than found
+    and refused."""
+
+    def may_restart(s: Session) -> bool:
+        try:
+            Stop(s).authorize()
+            Start(s).authorize()
+        except Refused:
+            return False
+        return True
+
+    c = Context.current()
+    return [
+        s
+        for r in c.model.sessions.values()
+        if r.staff_file and claude_version.outdated(r.runs, newest)
+        if may_restart(s := Session(r.session_id))
+    ]

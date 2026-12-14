@@ -3,12 +3,13 @@
 A member's value is the word that is written to a file, put in JSON or typed at the command line, and a member
 is written as that word wherever it goes: `json` writes a `str` subclass as its text, and PyYAML's safe dumper is
 told the same here, once. Where a vocabulary is also spelled another way (in a sentence, or in trust.yaml's
-`permissions` section), the member gives that spelling as a property. This module imports nothing from the
-package.
+`permissions` section), the member gives that spelling as a property. `RuleName` is the one word made of others:
+a command and a case of it. This module imports nothing from the package.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 
 import yaml
@@ -130,6 +131,43 @@ _RELATION_PROSE = {
     Relation.SELF: "self",
     Relation.NONE: "none",
 }
+
+
+class Case(StrEnum):
+    """A case of a command that has a rule of its own (docs/design.md §4): the value is how trust.yaml's
+    `permissions` writes it under the command's `cases`, and how `--case` takes it."""
+
+    AUTOSTART = "autostart"
+    SCOPED_STAFFER = "scoped staffer"
+    MOVED_COPIES = "moved copies"
+    ROTATED_SESSIONS = "rotated sessions"
+    OWN_FOLDER = "own folder"
+
+
+@dataclass(frozen=True)
+class RuleName:
+    """What names a rule: a command, as it is typed, or a case of it with a rule of its own. A case is a `Case`
+    where claudestra declares it, and whatever trust.yaml writes where it names one claudestra does not know."""
+
+    command: str
+    case: str | None = None
+
+    def __str__(self) -> str:
+        """The rule named in one string, in a refusal, the log, JSON and the questions: `trash purge (moved
+        copies)`."""
+        return f"{self.command} ({self.case})" if self.case else self.command
+
+    @property
+    def order(self) -> tuple[str, str]:
+        """Where it is listed: by its command, the command's own rule before its cases."""
+        return self.command, self.case or ""
+
+
+class TagTarget(StrEnum):
+    """What trust.yaml tags: a folder on a machine, or a session; the same words in `claudestra tags --json`."""
+
+    FOLDER = "folder"
+    SESSION = "session"
 
 
 class Tag(StrEnum):

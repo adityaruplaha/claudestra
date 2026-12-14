@@ -27,7 +27,11 @@ COLUMNS = {
     "D: off staff": Relation.D_OTHER,
     "Login": Relation.LOGIN_AUTOSTART,
 }
-KINDS = {"the user": {"human"}, "the user, or a device scope": {"human", "device"}}
+KINDS = {
+    "the user": {"human"},
+    "the user, or a device scope": {"human", "device"},
+    "the user, or the login unit": {"human", "login"},
+}
 
 
 def _table(after: str) -> list[list[str]]:
@@ -56,7 +60,7 @@ def test_the_tables_match_what_each_action_declares():
         for verb in row[0].split(", "):
             written[verb] = KINDS[row[1]]
     declared = {
-        v: set(getattr(r, "allowed", None) or getattr(r, "kinds", set()))
+        str(v): set(getattr(r, "allowed", None) or getattr(r, "kinds", set()))
         for v, r in rules.items()
         if not isinstance(r, perm.Anyone)
     }
@@ -77,7 +81,7 @@ def test_the_delegations_match_what_each_rule_may_be_given():
     for verb, r in rules.items():
         default = getattr(r, "allowed", None) or getattr(r, "kinds", None) or set()
         if default <= {Relation.USER, "human"} and not isinstance(r, perm.Anyone):
-            assert set(r.grantable) == written.get(verb, set()), verb
+            assert set(r.grantable) == written.get(str(verb), set()), verb
 
 
 # --- where the libraries with a seam may be imported ---------------------------------------------------
@@ -157,7 +161,7 @@ def test_what_is_shipped_to_the_other_machine_imports_the_standard_library_alone
 def test_every_changing_action_declares_who_may_take_it_what_it_needs_its_plan_and_how_it_is_applied():
     """`perform` is the base class's alone (it refuses a class that defines one, as tests/test_pipeline.py shows),
     so what an action says of itself is these four."""
-    changing = perm.changing()
+    changing = [cls for cls in perm.ruled() if cls.changes]
     assert changing
     for cls in changing:
         assert "perform" not in vars(cls), cls.__name__
@@ -233,8 +237,7 @@ OTHER_WORDS = {
     ("claude_fs.py", "human"): "the origin of a transcript record, which is Claude Code's word",
     ("ops/summary.py", "user"): "the type of a transcript record, which is Claude Code's word",
     ("ops/open_items.py", "none"): "what is typed for an item that waits on nothing",
-    ("cli/select.py", "folder"): "what a tag is put on, a folder or a session",
-    ("cli/tags.py", "folder"): "what a tag is put on, a folder or a session",
+    ("cli/top.py", "session"): "a word looked for in a line `whoami` prints, to bold it",
 }
 
 

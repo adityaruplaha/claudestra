@@ -127,7 +127,10 @@ def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_t
     managed_by(terminal, A)
     r = run(app, ["setup"])
     assert r.exit_code == 0, r.output
+    # The migration of the staff file this test wrote by hand needs the machine described first, so it is not
+    # offered, and a line says why; every step of setup itself ran.
     assert "refused" not in r.output
+    assert "claudestra's config is not migrated yet: this machine does not match trust.yaml" in r.output
     t = config.load(HERE, home.home, home.config)
     assert t.machines[HERE.lower()].ssh == "u@here"
     assert t.scope(A) == "device" and t.autostart(HERE) == [A]

@@ -108,7 +108,9 @@ class TranscriptMeta:
     cwds: dict[str, int] = field(default_factory=dict)
     versions: set[str] = field(default_factory=set)
     origins: dict[str, int] = field(default_factory=dict)  # user records by origin kind
-    continued_in: list[str] = field(default_factory=list)  # sessions this one continues in
+    # The sessions this one continues in: those a `continued-in` record names after its last message. One named
+    # before a message that followed is a fork the conversation went on past, so it is not among them.
+    continued_in: list[str] = field(default_factory=list)
     first_timestamp: str | None = None
     last_timestamp: str | None = None
     cost_usd: float | None = None
@@ -349,6 +351,8 @@ def absorb(m: TranscriptMeta, r: dict, session_id: str) -> None:
         m.bridge_ids.add(str(r["bridgeSessionId"]))
     elif t == "continued-in" and isinstance(c := r.get("continuedInSessionId"), str) and c not in m.continued_in:
         m.continued_in.append(c)
+    elif t in MESSAGE_TYPES:
+        m.continued_in.clear()
     elif t == "cost-state" and isinstance(r.get("totalCostUSD"), int | float):
         m.cost_usd = float(r["totalCostUSD"])
     if isinstance(sec := r.get("session_id"), str) and sec != session_id and UUID.match(sec):

@@ -13,13 +13,13 @@ import typer
 from rich.console import Console
 from rich.text import Text
 
+from ..actions.claude_use import UseClaude
 from ..claude_fs import BUSY
 from ..context import Context
-from ..errors import Refused
 from ..model import SessionRecord
 from ..plan import Item
 from ..trust import tilde
-from ..vocabulary import Kind, Mark
+from ..vocabulary import Mark
 from .state import Cli
 
 Cell = str | Text  # what a table or a picker shows in one column of one row
@@ -152,14 +152,12 @@ ClaudePath = Annotated[
 ]
 
 
-def claude_to_run(caller_kind: Kind, override: str | None) -> str:
-    """The claude the context starts sessions with: --claude from the user or the login unit, which the context
-    holds from then on, or else PATH's."""
+def claude_to_run(override: str | None) -> str:
+    """The claude the context starts sessions with: the one --claude names, which the context holds from then on
+    (`UseClaude`, which refuses whoever may not name one), or else PATH's."""
     c = Context.current()
     if override:
-        if caller_kind not in (Kind.HUMAN, Kind.LOGIN):
-            raise Refused("--claude is honoured for the user and the login unit only")
-        c.claude = override
+        UseClaude(override).perform()
     if c.claude is None:
         raise fail("claude is not on PATH; give its path with --claude")
     return c.claude

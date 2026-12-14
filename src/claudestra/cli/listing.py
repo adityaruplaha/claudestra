@@ -9,20 +9,26 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from rich.table import Table
 from rich.text import Text
+from rich.tree import Tree
 
+from ..actions.permissions import CaseRule
+from ..actions.tags_list import Tagged
+from ..model import SessionRecord
 from ..ops import claude_version as cv
 from ..ops import trash as trash_ops
 from ..ops.open_items import SHORT
 from ..schema import Manifest, OpenItem
-from ..trust import tilde
+from ..trust import MachineConf, StaffFile, tilde
 from ..versions import version_key
-from ..vocabulary import ItemState, Scope
+from ..vocabulary import Awaited, ItemState, RuleName, Scope, TagTarget
 from .output import Shown
-from .ui import Cell
+from .ui import Cell, label, state_text, when
+from .ui import where as session_where
 
 
 @dataclass
@@ -80,6 +86,27 @@ class Listing[R]:
         if not rows and not more and self.empty:
             return Shown(record, [Text(self.empty, style="green")], status)
         return Shown(record, [self.table(rows, [cells for cells, _ in more])], status)
+
+
+def tree[R](
+    root: Text,
+    rows: Iterable[R],
+    key: Callable[[R], str],
+    parent: Callable[[R], str | None],
+    label: Callable[[R, bool], Text],
+) -> Tree:
+    """The rows as a tree a terminal shows, each under its parent: `parent` gives the parent's key, None for the
+    root, and a row whose parent is not among the rows goes under the root. Parents are placed before their
+    children; `label` is told whether the row went under its own parent."""
+    shown = Tree(root)
+    nodes: dict[str | None, Tree] = {None: shown}
+    pending = list(rows)
+    while pending:
+        placed = [r for r in pending if parent(r) in nodes] or pending  # what is left goes under the root
+        for r in placed:
+            nodes[key(r)] = nodes.get(parent(r), shown).add(label(r, parent(r) in nodes))
+        pending = [r for r in pending if r not in placed]
+    return shown
 
 
 def fields(rows: Iterable[tuple[str, Cell]]) -> Table:
@@ -193,6 +220,14 @@ def tags(c, sid: str, s=None) -> Text:
     return t
 
 
+def rule(name: RuleName, case: CaseRule | None) -> Text:
+    """A who-may-do-what rule: a command by its words; a case of it, indented under it, by its name and what it
+    covers."""
+    if case is None:
+        return Text(name.command, style="bold")
+    return Text.assemble("  ", (str(case.case), "bold"), (f"  {case.about}", "dim"))
+
+
 # --- the same rows, for shell completion ----------------------------------------------------------------
 
 
@@ -267,3 +302,109 @@ def folder_there(c, sf) -> Cell:
     on = lives_on(c, sf)
     there = [f for h, f in sf.folders.items() if len(on) == 1 and str(h) == on[0]]
     return dim(there[0] if there else None)
+
+
+# --- the columns of each kind of thing, which its list and its picker (select.py) share -----------------
+
+
+def waiting_on(c, value: str | None) -> Text:
+    """What an open item waits on: a word for no one on the staff (`Awaited`), or a staffer's name."""
+    return Text(value, style="magenta") if value and value in Awaited else staffer_name(c, value)
+
+
+def picked[R](columns: list[Column[R]], headers: tuple[str, ...], row: R) -> tuple[Cell, ...]:
+    """The cells of `row` under `headers`: the columns of its list that a picker shows."""
+    by_header = {col.header: col for col in columns}
+    return tuple(by_header[h].cell(row) for h in headers)
+
+
+def compacted(m) -> Text:
+    """How many times a session was compacted, and how long ago the last was: `3, 5h ago`."""
+    if m is None:
+        return Text("-", style="dim")
+    if not m.compactions:
+        return Text("0", style="dim")
+    return Text(f"{m.compactions}, {ago(m.last_compaction).plain} ago")
+
+
+def session_columns(
+    c, newest: str | None = None, metrics: Callable[[SessionRecord], Any] = lambda s: None
+) -> list[Column[SessionRecord]]:
+    """A session's columns: `newest` is the Claude Code a start would run, and `metrics` gives what
+    `ops.metrics` read of a session, where it was read."""
+    m = metrics
+    return [
+        Column("session", lambda s: short_id(s.session_id)),
+        Column("name", lambda s: name(label(s))),
+        Column("state", state_text),
+        Column("claude", lambda s: claude_version(s.runs, newest)),
+        Column("folder", lambda s: session_where(s, c.fs.home)),
+        Column("size", lambda s: amount(m(s) and m(s).size_bytes, "B")),
+        Column("context", lambda s: amount(m(s) and m(s).context_tokens)),
+        Column("compacted", lambda s: compacted(m(s))),
+        Column("age", lambda s: ago(m(s) and m(s).started)),
+        Column("last active", lambda s: when(s.mtime), style="dim"),
+        Column("", lambda s: tags(c, s.session_id, s)),
+    ]
+
+
+def staffer_columns(c) -> list[Column[StaffFile]]:
+    """A staffer's columns; its session is marked where a rotation waits for its next start."""
+
+    def session_cell(sf: StaffFile) -> Text:
+        cell = short_id(sf.session)
+        return cell + Text("  rotation pending", style="yellow") if sf.pending_rotation else cell
+
+    return [
+        Column("name", lambda sf: name(sf.name)),
+        Column("session", session_cell),
+        Column("scope", lambda sf: scope(c.trust.scope(sf.session))),
+        Column("lives on", lambda sf: where(c, sf)),
+        Column("folder here", lambda sf: local_folder(c, sf), wrap=True),
+    ]
+
+
+TRASH_COLUMNS: list[Column[tuple[Path, Manifest | None]]] = [
+    Column("entry", lambda em: Text(em[0].name, style="cyan")),
+    Column("title", lambda em: (em[1].title or "-") if em[1] else Text("(no manifest)", style="red")),
+    Column("trashed", lambda em: trashed_at(em[1])),
+    Column("reason", lambda em: trash_reason(em[1])),
+]
+
+
+def item_columns(c, owners: bool = True) -> list[Column[tuple[str, OpenItem]]]:
+    """An open item's columns, as (its manager, the item); with `owners`, the manager's among them."""
+    return [
+        Column("item", lambda p: item_id(p[1].id)),
+        *([Column("manager", lambda p: staffer_name(c, p[0]))] if owners else []),
+        Column("title", lambda p: p[1].title),
+        Column("state", lambda p: item_state(p[1])),
+        Column("waiting on", lambda p: waiting_on(c, p[1].waiting_on)),
+        Column("held by", lambda p: staffer_name(c, p[1].held_by)),
+        Column("where", lambda p: dim(p[1].where or None), wrap=True),
+    ]
+
+
+def machine_columns(here: str) -> list[Column[MachineConf]]:
+    """A machine's columns, `here` being this one."""
+    return [
+        Column(
+            "machine",
+            lambda m: (
+                machine(m.hostname, here)
+                + (Text(" (this one)", style="dim") if m.hostname.lower() == here.lower() else Text(""))
+            ),
+        ),
+        Column("home", lambda m: str(m.home)),
+        Column("ssh", lambda m: dim(m.ssh) if not m.ssh else m.ssh),
+        Column("autostart", lambda m: str(len(m.autostart))),
+    ]
+
+
+TAGGED_COLUMNS: list[Column[Tagged]] = [
+    Column("", lambda r: dim(r.kind)),
+    Column("session", lambda r: short_id(r.target) if r.kind == TagTarget.SESSION else ""),
+    Column("folder or name", lambda r: name(r.target if r.kind == TagTarget.FOLDER else r.beside)),
+    Column("machine", lambda r: r.beside if r.kind == TagTarget.FOLDER else ""),
+    Column("tags", lambda r: tag_set(r.tags)),
+]

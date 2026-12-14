@@ -1,5 +1,5 @@
 """How an action made of several pieces of work runs them (actions/steps.py), the lock it holds while it does
-(lock.py), and the sub-rules an action declares (actions/permissions.py)."""
+(lock.py), and the cases with rules of their own an action declares (actions/permissions.py)."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from claudestra.plan import Plan
 from claudestra.runners import Running
 from claudestra.runners import tmux as runner
 from claudestra.session import Session, Staffer
-from claudestra.vocabulary import Outcome, Scope
+from claudestra.vocabulary import Case, Outcome, RuleName, Scope
 
 from conftest import HERE, HUMAN, A, B, C, Home, aged
 
@@ -132,36 +132,41 @@ def test_steps_stop_at_the_first_that_fails_and_one_left_in_place_says_how_far_i
         Steps([never]).run(Undo())
 
 
-# --- sub-rules ----------------------------------------------------------------------------------------
+# --- cases with rules of their own ---------------------------------------------------------------------
 
 
-def test_a_sub_rule_is_declared_on_its_action_with_its_key_its_label_and_its_condition():
-    rules, subs = perm.matrix(), perm.sub_rules()
-    assert {name: (sub.parent, sub.key) for name, sub in subs.items()} == {
-        "staff rotate:named-in-trust": ("staff rotate", "named-in-trust"),
-        "trash purge:moved-copies": ("trash purge", "moved-copies"),
-        "trash restore:own-folder": ("trash restore", "own-folder"),
+def test_a_case_is_declared_on_its_action_with_its_name_what_it_covers_and_its_condition():
+    rules, cases = perm.matrix(), perm.cases()
+    assert {name: (case.command, case.case) for name, case in cases.items()} == {
+        RuleName("session start", Case.AUTOSTART): ("session start", Case.AUTOSTART),
+        RuleName("staff rotate", Case.SCOPED_STAFFER): ("staff rotate", Case.SCOPED_STAFFER),
+        RuleName("trash purge", Case.MOVED_COPIES): ("trash purge", Case.MOVED_COPIES),
+        RuleName("trash purge", Case.ROTATED_SESSIONS): ("trash purge", Case.ROTATED_SESSIONS),
+        RuleName("trash restore", Case.OWN_FOLDER): ("trash restore", Case.OWN_FOLDER),
     }
-    for name, sub in subs.items():
-        assert rules[name] is sub.rule and sub.parent in rules and sub.label
-        assert list(rules)[list(rules).index(sub.parent) + 1] == name  # listed after its command
-        assert sub.when.__name__ != "<lambda>"  # a condition has a name
-        assert any(sub in cls.sub_rules and cls.verb == sub.parent for cls in perm.changing())
+    names = list(rules)
+    for name, case in cases.items():
+        command = RuleName(case.command)
+        assert rules[name] is case.rule and command in rules and case.about
+        assert names.index(command) < names.index(name)  # listed after its command,
+        assert all(n.command == case.command for n in names[names.index(command) : names.index(name)])  # under it
+        assert case.when.__name__ != "<lambda>"  # a condition has a name
+        assert any(case in cls.cases and cls.verb == case.command for cls in perm.ruled())
 
 
-def test_rotating_a_staffer_that_trust_names_follows_the_trust_rule_to_log_a_rotation_and_to_drop_one(home: Home):
-    """A specialist is its manager's to rotate until trust.yaml names it, were it only by a tag of its own; from
-    then on the rotation, and dropping it, are the user's."""
+def test_rotating_a_staffer_with_a_scope_follows_its_case_to_log_a_rotation_and_to_drop_one(home: Home):
+    """A specialist is its manager's to rotate; once it holds a scope, logging its rotation and dropping it follow
+    `staff rotate (scoped staffer)`, the user's."""
     staffed(home)
     manager = Caller("folder", B, "mgr", 1, folder=home.folder("w"))
     home.acting(manager)
     Rotate(Staffer(C), prompt="b", reason="r", recent_minutes=0).perform()
     assert Staffer(C).staff_file.pending_rotation is not None
     home.acting(HUMAN)
-    Tags(C, Changed(add=["no-purge"])).perform()
+    StaffScope(C, Scope.FOLDER).perform()
     home.acting(manager)
     for action in (Rotate(Staffer(C), prompt="b", reason="r", recent_minutes=0), CancelRotation(Staffer(C))):
-        with pytest.raises(Refused, match="staff rotate:named-in-trust needs one of: user"):
+        with pytest.raises(Refused, match=r"staff rotate \(scoped staffer\) needs one of: user"):
             action.perform()
 
 
@@ -169,7 +174,7 @@ def test_typing_compact_into_a_session_started_to_be_compacted_is_authorized_as_
     """A stopped session is compacted by typing where its plugin does not answer, so whoever may not type into it
     is refused before it is started."""
     staffed(home)
-    ChangePermissions("deny", "session type", "manager").perform()
+    ChangePermissions("deny", RuleName("session type"), "manager").perform()
     home.acting(Caller("folder", B, "mgr", 1, folder=home.folder("w")))
     with pytest.raises(Refused, match="may not run session type"):
         Compact(Session(C)).authorize()

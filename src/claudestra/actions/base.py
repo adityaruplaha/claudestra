@@ -23,8 +23,8 @@ from ..ops.common import Logged, write_log
 from ..paths import CONFIG_ENV
 from ..plan import Did, Plan
 from ..trust import machine_problem
-from ..vocabulary import Kind, Outcome
-from .permissions import Anyone, Rule, SubRule
+from ..vocabulary import Kind, Outcome, RuleName
+from .permissions import Anyone, CaseRule, Rule
 
 # What a run is refused with when its plan is not the one that was shown.
 PLAN_CHANGED = "something changed while you were deciding; run it again to see the new plan"
@@ -52,8 +52,9 @@ class Action:
     verb: ClassVar[str]
     who: ClassVar[Rule]  # who may take it (permissions.py), declared by every action
     needs: ClassVar[list[str]]  # the doctor checks it depends on, declared by every action that changes something
-    # The rules it applies in place of `who`, each where its condition holds (permissions.py)
-    sub_rules: ClassVar[tuple[SubRule, ...]] = ()
+    # The cases of its command with rules of their own, each applied in place of `who` where its condition holds
+    # (permissions.py)
+    cases: ClassVar[tuple[CaseRule, ...]] = ()
     reversible: ClassVar[bool] = False  # True: taken as a part of another action, it can be put back, by undo()
     changes: ClassVar[bool] = True  # False: no preamble, no confirmation, no lock, no log (ReadOnlyAction)
     locks: ClassVar[bool] = True  # False: all of perform but the lock (Attach, whose process becomes tmux)
@@ -93,13 +94,13 @@ class Action:
         """Refuse an action that is malformed or not possible now; nothing by default."""
 
     def authorize(self) -> None:
-        """Refuse, saying why, unless its rule lets the subject take it: the first of its sub-rules whose
+        """Refuse, saying why, unless its rule lets the subject take it: the rule of the first of its cases whose
         condition holds, and otherwise `who`."""
-        for sub in self.sub_rules:
-            if sub.applies(self):
-                sub.require(self)
+        for case in self.cases:
+            if case.applies(self):
+                case.require(self)
                 return
-        self.who.require(self, self.verb)
+        self.who.require(self, RuleName(self.verb))
 
     def plan(self) -> Plan:
         """What it will do: the lines a person is shown, and the facts `apply` runs on."""

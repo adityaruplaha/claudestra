@@ -20,7 +20,7 @@ from claudestra.errors import Refused, Unchanged
 from claudestra.ops import trash as trash_ops
 from claudestra.schema import Permission
 from claudestra.session import Session, Staffer
-from claudestra.vocabulary import Scope
+from claudestra.vocabulary import RuleName, Scope
 
 from conftest import HERE, HUMAN, A, B, C, D, Home
 
@@ -129,7 +129,7 @@ def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: 
         "folder-bound",
         "no-trash",
     }
-    assert t.permissions == {"tags": Permission(allow=["device"])}
+    assert t.permissions == {RuleName("tags"): Permission(allow=["device"])}
     with pytest.raises(Refused, match="config migrate"):
         StaffScope(A, Scope.FOLDER).perform()
     m = ConfigMigrate()

@@ -38,6 +38,8 @@ from .ui import err, fail, out, plan_line
 class Result(ABC):
     """What a command returns: a record for --json, and what it shows at a terminal."""
 
+    verbatim = False  # True: printed as it is, unwrapped, to be pasted or sourced (`Verbatim`)
+
     @property
     def code(self) -> int:
         """The exit status the command ends with."""
@@ -58,7 +60,7 @@ def show(result: Result | None) -> None:
         print(json.dumps(result.record(), indent=2, default=str))
     else:
         for r in result.render():
-            out.print(r)
+            out.print(r, soft_wrap=result.verbatim)
     if result.code:
         raise typer.Exit(result.code)
 
@@ -80,6 +82,22 @@ class Shown(Result):
 
     def render(self) -> Iterable[RenderableType]:
         return self.text
+
+
+@dataclass
+class Verbatim(Result):
+    """Text a command gives to be pasted or sourced as it is (a drop-in, a completion script): printed unwrapped
+    and unstyled, and under --json, the text under its `key`."""
+
+    key: str
+    text: str
+    verbatim = True
+
+    def record(self) -> dict:
+        return {self.key: self.text}
+
+    def render(self) -> Iterable[RenderableType]:
+        return [Text(self.text.removesuffix("\n"))]
 
 
 # How a start or a stop reads at a terminal, by how it ended.
@@ -171,36 +189,42 @@ def _agreed(question: str) -> bool:
     return True
 
 
-def offered(question: str | None, console: Console = out, dry: bool = False) -> Callable[[Plan], bool]:
-    """An action's go_ahead (actions/base.py) for what the user is offered at a terminal outside a command's own
-    changes, such as setup's steps: its plan printed on `console`, a dry run stopping there, and then the question,
-    or none where the offer was already taken. A command's own changes go through `Changes`."""
+def asking() -> bool:
+    """Whether the user is there to be asked and shown what a change would do: at a terminal, outside --json, which
+    shows nothing until the end."""
+    return prompt.interactive() and not Cli.current().options.json
 
-    def decide(plan: Plan) -> bool:
-        for item in plan.items:
-            console.print(plan_line(item))
-        if dry:
-            console.print(Text("dry run; nothing changed", style="dim"))
-            return False
-        return question is None or _agreed(question)
 
-    return decide
+def offering() -> bool:
+    """Whether an offer (`Changes.offer`) is put to anyone: where the user is asked (`asking`), or with --yes,
+    which takes it."""
+    return Cli.current().options.yes or asking()
 
 
 class Changes(Result):
     """What a changing command did, thing by thing (docs/design.md §2): one action on one thing is all or nothing
     (`one`); the same action on several things is a loop (`each`), every plan shown first, one question for the
-    rest, and each refusal reported without stopping the others."""
+    rest, and each refusal reported without stopping the others; an action the command offers, rather than one
+    asked for, is taken only on a yes (`offer`).
 
-    def __init__(self) -> None:
+    A command that reads something before it changes anything (`audit --fix`'s findings) gives what it read as
+    `read`, shown at once and kept in the record under `key`; its status is the command's where nothing was
+    refused. A change is told on `console`: standard output, or standard error for the offer made before a command
+    runs."""
+
+    def __init__(self, read: Shown | None = None, key: str = "", console: Console = out) -> None:
         self.changes: list[Change] = []
+        self.read, self.key, self.console = read, key, console
+        for part in read.render() if read else ():
+            self.say(part)
 
     @property
     def code(self) -> int:
-        return 1 if any(ch.refused for ch in self.changes) else 0
+        return 1 if any(ch.refused for ch in self.changes) else self.read.code if self.read else 0
 
     def record(self) -> dict:
-        return {"dry_run": Cli.current().options.dry, "changes": [asdict(ch) for ch in self.changes]}
+        read = {self.key: self.read.record()} if self.read else {}
+        return {**read, "dry_run": Cli.current().options.dry, "changes": [asdict(ch) for ch in self.changes]}
 
     def render(self) -> Iterable[RenderableType]:
         return ()  # printed as it happened
@@ -214,7 +238,7 @@ class Changes(Result):
 
     def say(self, line: RenderableType, error: bool = False) -> None:
         if not Cli.current().options.json:
-            (err if error else out).print(line)
+            (err if error else self.console).print(line)
 
     def confirm(self, question: str = "Go ahead?") -> bool:
         """Whether to go on once the plans are shown: not for a dry run; without asking for --yes or off a terminal
@@ -280,6 +304,22 @@ class Changes(Result):
         if going:
             self._done(ch, result, said, style)
         return result
+
+    def offer(self, target: str, action: Action, question: str, *, yes_takes: bool = True) -> Any:
+        """An action the command offers rather than one it was asked for (setup's steps, doctor's Remote Control):
+        as `one`, but where the user says no at the terminal it is passed over, rather than ending the command,
+        and where no one can be asked (`offering`) it is not taken. --yes takes it, unless `yes_takes` is off,
+        for an offer that stands beside a command about something else; a dry run stops at its plan."""
+
+        def taken() -> bool:
+            options = Cli.current().options
+            if options.yes and not options.dry and not yes_takes:
+                return False
+            if options.dry or options.yes:
+                return self.confirm()
+            return asking() and prompt.confirm(question)
+
+        return self.one(target, action, confirm=taken)
 
     def plan(self, target: str, action: Action, style: str | None = None) -> Plan | None:
         """Show what an action would do, and do nothing: the plan shown, or None where it may not go ahead."""

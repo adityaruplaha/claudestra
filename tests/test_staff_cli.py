@@ -9,27 +9,32 @@ import json
 import pytest
 import typer
 
+from claudestra.caller import Caller
 from claudestra.cli import app, session, ui
 from claudestra.errors import Refused
 from claudestra.ops import summary
 from claudestra.vocabulary import Kind
 
-from conftest import HERE, A, B, C, D, Home, Scripted, aged, run
+from conftest import HERE, HUMAN, A, B, C, D, Home, Scripted, aged, run
 
 
 def test_which_claude_runs(home: Home):
     """--claude from the user or the login unit, which the context then starts sessions with; else PATH's, which
     the context found when it was made."""
-    c = home.context()
-    assert ui.claude_to_run(Kind.HUMAN, "/x/claude") == c.claude == "/x/claude"
-    assert ui.claude_to_run(Kind.LOGIN, "/y/claude") == c.claude == "/y/claude"
-    with pytest.raises(Refused):  # --claude is not a session's to give
-        ui.claude_to_run(Kind.FOLDER, "/z/claude")
-    assert ui.claude_to_run(Kind.FOLDER, None) == "/y/claude"
+    home.transcript(B, home.folder("w"))
+    home.claude = "/path/claude"
+    for caller, given in ((HUMAN, "/x/claude"), (Caller("login"), "/y/claude")):
+        c = home.acting(caller)
+        assert ui.claude_to_run(given) == c.claude == given
+        assert ui.claude_to_run(None) == given
+    c = home.acting(Caller(Kind.UNSCOPED, B, "x", 1))
+    with pytest.raises(Refused, match="--claude is for the user"):  # not a session's to give
+        ui.claude_to_run("/z/claude")
+    assert ui.claude_to_run(None) == c.claude == "/path/claude"
     home.claude = None  # PATH has none
     home.context()
     with pytest.raises(typer.Exit):
-        ui.claude_to_run(Kind.HUMAN, None)
+        ui.claude_to_run(None)
 
 
 def test_autostart_with_nothing_to_start_or_with_names(home: Home, as_the_user):

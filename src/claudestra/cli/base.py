@@ -13,7 +13,7 @@ from typing import Annotated, Any, cast
 
 import typer
 from rich.text import Text
-from typer.core import TyperCommand, TyperGroup
+from typer.core import TyperCommand, TyperGroup, TyperOption
 
 from ..actions.config_migrate import ConfigMigrate, needed
 from ..context import Context
@@ -197,7 +197,7 @@ def main(
     if prompt.interactive() and not c.restricted and not c.overridden:
         _remind(c)
     migrating = ctx.invoked_subcommand == "config" and "migrate" in cli.words
-    if prompt.interactive() and not c.restricted and not cli.asks_for_help and not options.json and not migrating:
+    if output.offering() and not c.restricted and not cli.asks_for_help and not migrating:
         _offer_migration(c)
     if ctx.invoked_subcommand is None:
         if not prompt.interactive():
@@ -230,16 +230,23 @@ def _keep_record(c: Context) -> None:
 
 
 def _offer_migration(c: Context) -> None:
-    """At the user's terminal, an older trust.yaml, or a staff file claudestra did not write, is offered its
-    migration before the command runs; declined, the command runs on, and anything that would change trust.yaml
-    refuses until it is migrated."""
+    """An older trust.yaml, or a staff file claudestra did not write, is offered its migration before the command
+    runs, on standard error so the command's own output stays as it is; declined, the command runs on, and
+    anything that would change trust.yaml refuses until it is migrated. It is offered only where it could be
+    taken: where the migration is refused (the caller may not, or another machine does not read the new layout
+    yet) a terminal gets one dim line saying so, and anything else nothing."""
     if not needed(c.trust.config):
         return
-    ui.err.print(Text("claudestra's config is not all in the layout this claudestra writes:", style="yellow"))
     try:
-        ConfigMigrate().perform(output.offered("Migrate it now?", console=ui.err))
-    except (Refused, typer.Exit) as e:
-        ui.err.print(Text(f"not migrated{f': {e}' if isinstance(e, Refused) else ''}", style="dim"))
+        ConfigMigrate().perform(lambda plan: False)
+    except Refused as e:
+        if output.asking():
+            ui.err.print(Text(f"claudestra's config is not migrated yet: {e}", style="dim"))
+        return
+    offer = output.Changes(console=ui.err)
+    offer.say(Text("claudestra's config is not all in the layout this claudestra writes:", style="yellow"))
+    if offer.offer("config migrate", ConfigMigrate(), "Migrate it now?", yes_takes=False) is None:
+        offer.say(Text("not migrated", style="dim"))
 
 
 def _remind(c: Context) -> None:
@@ -293,8 +300,20 @@ def menu(ctx: typer.Context) -> output.Result | None:
         [(n, (Text(n, style="bold"), cmd.get_short_help_str(60))) for n, cmd in commands.items()],
         "a command",
     )
-    # Parsed as if typed with no arguments, so the command's own pickers ask for what it needs.
+    # Parsed as if typed with only what it requires, asked for here, so the command's own pickers ask for the rest.
     # A group itself is not parsed, since a bare group shows its help.
     cmd = commands[choice]
-    with cmd.make_context(choice, [], parent=ctx) as sub:
+    with cmd.make_context(choice, _required(cmd), parent=ctx) as sub:
         return cmd.invoke(sub)
+
+
+def _required(cmd: TyperCommand) -> list[str]:
+    """What a command cannot be run without, typed at the terminal: each required parameter, as its command line
+    gives it."""
+    given: list[str] = []
+    for param in cmd.params:
+        if param.required:
+            name = param.human_readable_name.lower()
+            value = prompt.text(f"{name.capitalize()}:", name)
+            given += [param.opts[0], value] if isinstance(param, TyperOption) else [value]
+    return given

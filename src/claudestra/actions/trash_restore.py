@@ -1,6 +1,6 @@
 """`claudestra trash restore`: put a trashed session back where it came from. The user's and a device scope's;
 a manager's, for a session that worked in its folder, where the user allows it in trust.yaml's `permissions`
-(`trash restore:own-folder`)."""
+(`trash restore (own folder)`)."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from ..ops import trash as trash_ops
 from ..ops.common import Logged
 from ..plan import Did, Plan
 from ..session import Session
-from ..vocabulary import Kind, Relation
+from ..vocabulary import Case, Kind, Relation
 from .base import Action
-from .permissions import ByFolder, Kinds, SubRule
+from .permissions import ByFolder, CaseRule, Kinds
 
 
 def by_a_manager_the_config_allows(action: Restore) -> bool:
@@ -22,10 +22,10 @@ def by_a_manager_the_config_allows(action: Restore) -> bool:
 
 
 # A manager, over a session that worked in its folder, where the config allows it; no one, by default.
-OWN_FOLDER = SubRule(
+OWN_FOLDER = CaseRule(
     "trash restore",
-    key="own-folder",
-    label="by a manager, of a session that worked in its folder",
+    Case.OWN_FOLDER,
+    about="by a manager, of a session that worked in its folder",
     rule=ByFolder(frozenset(), frozenset({Relation.MANAGER})),
     when=by_a_manager_the_config_allows,
 )
@@ -34,7 +34,7 @@ OWN_FOLDER = SubRule(
 class Restore(Action):
     verb = "trash restore"
     who = Kinds(frozenset({Kind.HUMAN, Kind.DEVICE}))
-    sub_rules = (OWN_FOLDER,)
+    cases = (OWN_FOLDER,)
     needs = []
 
     def __init__(self, entry: str):

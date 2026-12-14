@@ -70,7 +70,8 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 
 | Action | User | Manager | D: manager | D: unmanaged | D: managed | D: device | D: visitor | D: off staff | Login |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| session start | ✅ | ✅ | ✅ | ✅ | | | | | ✅ |
+| session start | ✅ | ✅ | ✅ | ✅ | | | | | |
+| session start (autostart) | ✅ | ✅ | ✅ | ✅ | | | | | ✅ |
 | session stop | ✅ | ✅ | ✅ | ✅ | | | | | |
 | session compact | ✅ | ✅ | ✅ | ✅ | | | | | |
 | session type | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | | | |
@@ -87,8 +88,8 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 | session send | ✅ | | | | | | | | |
 | staff scope | ✅ | | | | | | | | |
 | staff autostart | ✅ | | | | | | | | |
-| staff rotate:named-in-trust | ✅ | | | | | | | | |
-| trash restore:own-folder | | | | | | | | | |
+| staff rotate (scoped staffer) | ✅ | | | | | | | | |
+| trash restore (own folder) | | | | | | | | | |
 | open-items add | ✅ | | | | | | | | |
 | open-items update | ✅ | | | | | | | | |
 | open-items delete | ✅ | | | | | | | | |
@@ -101,9 +102,10 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 - `fix-name`, `staff describe`, and `staff history add` also allow the staffer itself.
 - The `open-items` actions apply to the manager that owns the item, and allow that manager and you. Managers cannot change each other's items, even when one reports to the other.
 - For `staff hire` and `session spawn`, the columns give the relation the caller would have to the new staffer.
-- Rotating a staffer that has a scope, tags of its own, or starts at login changes `trust.yaml`, so it follows the `staff rotate:named-in-trust` rule instead of the `staff rotate` rule.
+- A case of a command with a rule of its own is named as the command with the case after it in brackets, and follows that rule instead of the command's. Rotating a staffer that has a scope follows `staff rotate (scoped staffer)`. Rotating one with tags of its own or a place in autostart, and no scope, follows `staff rotate`; its rotation still rewrites `trust.yaml`, so a session makes it only for a staffer on its own machine.
 - `staff rotate` only logs a rotation, for a stopped staffer; its next start carries it out, so who may rotate is settled when the rotation is logged, and whoever starts the staffer needs only the `session start` rule.
-- `trash restore:own-folder` is the rule `trash restore` applies to a manager, based on the folder the trashed session worked in. By default it allows no one.
+- A start by `claudestra autostart` follows `session start (autostart)`, the only rule that allows the login unit, so the login unit starts this machine's autostart staffers and nothing else.
+- `trash restore (own folder)` is the rule `trash restore` applies to a manager, based on the folder the trashed session worked in. By default it allows no one.
 - Only you can start, stop, or rename a session that is not on the staff.
 
 **Actions on anything else:**
@@ -111,9 +113,12 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 | Action | Who |
 | :--- | :--- |
 | trash restore | the user, or a device scope |
-| session attach, session fetch, trash purge, trash purge:moved-copies, preferences set, uninstall | the user |
+| session attach, session fetch, trash purge, trash purge (moved copies), trash purge (rotated sessions), preferences set, uninstall | the user |
 | install login-unit, install remote-control | the user |
 | tags, machine, permissions, config migrate | the user |
+| --claude | the user, or the login unit |
+
+`--claude` names the claude that runs the sessions a command starts, in place of the one on `PATH`. Which program runs a session decides what that session is, so only you and the login unit may name one, and the config cannot give it to anyone else.
 
 Restricted mode (§2) refuses all actions reserved for you.
 
@@ -126,11 +131,20 @@ permissions:
   session stop:
     allow: [device-over-managed]
     deny: [manager]
-  staff scope:
-    allow: [device-over-unmanaged, device-over-managed]
+  staff rotate:
+    allow: [device-over-managed]
+    cases:
+      scoped staffer:
+        allow: [device-over-manager]
+  trash purge:
+    cases:
+      moved copies:
+        allow: [device]
 ```
 
-The relation names are `user`, `manager`, `device-over-manager`, `device-over-unmanaged`, `device-over-managed`, `device-over-device`, `device-over-visitor`, `device-over-unstaffed`, and `login-over-autostart`. The kind names are `user` and `device`. Use `claudestra permissions allow`, `deny`, and `reset` to edit the section; only you can run them. `claudestra permissions list` marks every rule your config has changed.
+A case of a command with a rule of its own goes under the command's `cases`, by the case's name: `scoped staffer` under `staff rotate`, `moved copies` and `rotated sessions` under `trash purge`, and `own folder` under `trash restore`.
+
+The relation names are `user`, `manager`, `device-over-manager`, `device-over-unmanaged`, `device-over-managed`, `device-over-device`, `device-over-visitor`, `device-over-unstaffed`, and `login-over-autostart`. The kind names are `user` and `device`. Use `claudestra permissions allow`, `deny`, and `reset` to edit the section, naming a case with `--case`; only you can run them. `claudestra permissions list` marks every rule your config has changed.
 
 The config has limits, so that no session can extend its own reach or act on the machine with your authority:
 
@@ -142,12 +156,13 @@ The config has limits, so that no session can extend its own reach or act on the
 | :--- | :--- |
 | staff scope | D: manager, D: unmanaged, D: managed (folder scope only) |
 | staff autostart | D: manager, D: unmanaged, D: managed |
-| staff rotate:named-in-trust | D: manager, D: unmanaged, D: managed |
+| staff rotate (scoped staffer) | D: manager, D: unmanaged, D: managed |
 | tags | a device scope (adding only) |
-| trash purge:moved-copies | a device scope |
-| trash restore:own-folder | Manager |
+| trash purge (moved copies) | a device scope |
+| trash purge (rotated sessions) | a device scope |
+| trash restore (own folder) | Manager |
 
-- **Fixed:** the config cannot change restricted mode, the rule that sessions cannot act on themselves, the `permissions` section itself, giving or taking away device scope, `machine`, `config migrate`, removing a tag, or `session attach`, `session fetch`, `session send`, `install login-unit`, `install remote-control`, `uninstall`, and `preferences set`.
+- **Fixed:** the config cannot change restricted mode, the rule that sessions cannot act on themselves, who may give `--claude` or start a session as the login unit (which say who a session is, so nothing may grant them), the `permissions` section itself, giving or taking away device scope, `machine`, `config migrate`, removing a tag, or `session attach`, `session fetch`, `session send`, `install login-unit`, `install remote-control`, `uninstall`, and `preferences set`.
 
 ## 5. Files and settings
 

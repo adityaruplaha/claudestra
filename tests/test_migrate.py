@@ -17,6 +17,7 @@ from claudestra.ops import preferences as prefs
 from claudestra.ops.inspect import config_report
 from claudestra.portable import machine_id
 from claudestra.preferences import PREFERENCES
+from claudestra.vocabulary import Case, RuleName
 
 from conftest import HERE, HUMAN, A, Home, doctor, run
 
@@ -183,18 +184,26 @@ def test_a_rule_written_as_a_phrase_is_moved_under_its_command_beside_what_the_c
     held["staff rotate"] = {"deny": ["manager"]}
     up, changed = layouts.TRUST.upgrade({"version": 2, "permissions": held})
     assert len(changed) == len(layouts.V2_RULES) and not set(layouts.V2_RULES) & set(up["permissions"])
-    for command, case in layouts.V2_RULES.values():
-        assert (up["permissions"][command][case] if case else up["permissions"][command]) == {"allow": ["device"]}
+    for name in layouts.V2_RULES.values():
+        command = up["permissions"][name.command]
+        assert (command["cases"][name.case] if name.case else command) == {"allow": ["device"]}
     assert up["permissions"]["staff rotate"]["deny"] == ["manager"]
 
     machines = {HERE: {"home": str(home.home), "machine_id": machine_id()}}
     home.trust(yaml.safe_dump({"version": 2, "machines": machines, "permissions": held}))
     home.acting(HUMAN)
     read = Context.current().trust.permissions
-    assert read["trash purge:moved-copies"].allow == ["device"] and read["staff rotate"].deny == ["manager"]
+    moved, rotate = RuleName("trash purge", Case.MOVED_COPIES), RuleName("staff rotate")
+    assert read[moved].allow == ["device"] and read[rotate].deny == ["manager"]
     migrated = run(app, ["config", "migrate", "-y"])
     assert migrated.exit_code == 0, migrated.output
-    assert "permissions: purge moved copies becomes trash purge: moved-copies" in migrated.output
+    assert "permissions: purge moved copies becomes trash purge (moved copies)" in migrated.output
     raw = yaml.safe_load((home.config / "trust.yaml").read_text())
-    assert raw["version"] == 3 and raw["permissions"]["trash purge"] == {"moved-copies": {"allow": ["device"]}}
-    assert raw["permissions"]["staff rotate"] == {"deny": ["manager"], "named-in-trust": {"allow": ["device"]}}
+    assert raw["version"] == 3 and raw["permissions"]["trash purge"] == {
+        "cases": {"moved copies": {"allow": ["device"]}}
+    }
+    assert raw["permissions"]["staff rotate"] == {
+        "deny": ["manager"],
+        "cases": {"scoped staffer": {"allow": ["device"]}},
+    }
+    assert raw["permissions"]["trash restore"] == {"cases": {"own folder": {"allow": ["device"]}}}

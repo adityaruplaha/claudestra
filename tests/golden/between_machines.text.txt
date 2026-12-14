@@ -21,7 +21,6 @@ $ claudestra session send aaaaaaaa-1111-4111-8111-111111111111 <HOST> --to <TMP>
 [exit 0]
 claudestra's config is not all in the layout this claudestra writes:
 staff.d/aaaaaaaa-1111-4111-8111-111111111111.yaml (a): rewritten in claudestra's layout
-nothing changed
 not migrated
 send aaaaaaaa-1111-4111-8111-111111111111 (-): <TMP>/home/work -> <HOST>:<TMP>/far/dest
   1 files

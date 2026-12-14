@@ -18,7 +18,7 @@ from pydantic import Field
 
 from . import schema
 from .portable import slug
-from .vocabulary import Scope, Tag
+from .vocabulary import RuleName, Scope, Tag
 
 
 def expand(p: str, home: Path) -> Path:
@@ -98,8 +98,8 @@ class Trust:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     dismissed: set[str] = field(default_factory=set)  # session IDs with a file in staff-dismissed.d/
-    # What differs from the built-in permission rules, by verb (docs/design.md §4)
-    permissions: dict[str, schema.Permission] = field(default_factory=dict)
+    # What differs from the built-in permission rules, by the rule's name (docs/design.md §4)
+    permissions: dict[RuleName, schema.Permission] = field(default_factory=dict)
     session_tags: dict[str, frozenset[Tag]] = field(default_factory=dict)  # session ID -> its own tags
     host: str = ""  # this machine's hostname, as it was loaded for
 

@@ -10,7 +10,7 @@ from ..proctree import ClaudeProc
 from ..proctree import describe as describe_chain
 from ..session import Session
 from ..trust import tilde
-from ..vocabulary import Kind, Relation
+from ..vocabulary import Kind, Relation, RuleName
 from .base import ReadOnlyAction
 from .permissions import Relations, matrix, require_on_session
 
@@ -36,9 +36,9 @@ class Whoami(ReadOnlyAction):
         subject = c.subject
         me = c.trust.staff_file(subject.session)
         rules = matrix()
-        on_sessions = {v: rule for v in VERBS if isinstance(rule := rules[v], Relations)}
+        on_sessions = {v: rule for v in VERBS if isinstance(rule := rules[RuleName(v)], Relations)}
         may = {
-            v: [a.name for a in c.trust.staff if _may(v, rule.effective(v), subject, Session(a.session))]
+            v: [a.name for a in c.trust.staff if _may(v, rule.effective(RuleName(v)), subject, Session(a.session))]
             for v, rule in on_sessions.items()
         }
         return Identity(

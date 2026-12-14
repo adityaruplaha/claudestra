@@ -35,7 +35,9 @@ from claudestra.vocabulary import Relation, Scope
 
 from conftest import HERE, HUMAN, A, B, C, D, Home, aged, argv, run
 
-R = {v: getattr(r, "allowed", None) or getattr(r, "kinds", frozenset()) for v, r in perm.matrix().items()}  # by verb
+R = {
+    str(v): getattr(r, "allowed", None) or getattr(r, "kinds", frozenset()) for v, r in perm.matrix().items()
+}  # by name
 
 needs_tmux = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux is not installed")
 
@@ -408,7 +410,7 @@ def test_the_fixes_of_an_audit_are_made_all_or_nothing(home: Home, monkeypatch: 
     assert names() == ["a renamed", "b renamed", "c renamed"]
 
 
-def test_the_login_unit_starts_only_this_machines_autostart_staffers(home: Home):
+def test_the_login_unit_starts_only_this_machines_autostart_staffers_and_only_through_autostart(home: Home):
     for sid in (A, B):
         home.transcript(sid, home.folder("w"))
     home.staff_file(A, "mgr", {HERE: "~/w"})
@@ -424,15 +426,17 @@ def test_the_login_unit_starts_only_this_machines_autostart_staffers(home: Home)
     Context.current().refresh()
     login = Caller("login")
     assert perm.relation(login, Session(A)) == Relation.LOGIN_AUTOSTART
-    perm.require_on_session("session start", login, Session(A), R["session start"])
-    with pytest.raises(Refused, match="needs one of"):
-        perm.require_on_session("session start", login, Session(B), R["session start"])
+    perm.require_on_session("session start", login, Session(A), R["session start (autostart)"])
+    for sid, rule in ((A, "session start"), (B, "session start (autostart)")):
+        with pytest.raises(Refused, match="needs one of"):
+            perm.require_on_session("session start", login, Session(sid), R[rule])
     with pytest.raises(Refused, match="needs one of"):
         perm.require_on_session("session stop", login, Session(A), R["session stop"])
 
 
 def test_every_changing_action_declares_who_may_take_it():
-    """Each action states its own rule; nothing changing is left without one."""
+    """Each action states its own rule; nothing changing is left without one, and naming the claude to run is a
+    rule of its own."""
     assert set(R) == {
         "session start", "session stop", "session type", "session attach", "session compact", "session spawn",
         "session move", "session rename", "session send", "session fetch",
@@ -442,12 +446,13 @@ def test_every_changing_action_declares_who_may_take_it():
         "open-items add", "open-items update", "open-items delete", "open-items reassign",
         "machine", "permissions", "preferences set", "config migrate",
         "install guard", "install completion", "install login-unit", "install remote-control", "uninstall",
-        "audit --fix", "staff rotate:named-in-trust", "trash purge:moved-copies", "trash restore:own-folder",
+        "audit --fix", "staff rotate (scoped staffer)", "trash purge (moved copies)", "trash purge (rotated sessions)",
+        "trash restore (own folder)", "session start (autostart)", "--claude",
     }  # fmt: skip
     # the audit's fixes are each authorized as their own verb; the guard and completion only add; restoring a
     # specialist is no one's by default, only a manager's where trust.yaml allows it
     assert all(
-        R[v] for v in R if v not in ("audit --fix", "install guard", "install completion", "trash restore:own-folder")
+        R[v] for v in R if v not in ("audit --fix", "install guard", "install completion", "trash restore (own folder)")
     )
     assert R["session send"] == {Relation.USER} and R["trash restore"] == {"human", "device"}
 

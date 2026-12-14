@@ -22,7 +22,7 @@ Name the file for the command (`staff_describe.py` for `staff describe`). The cl
 
 An action that only reads implements `run()` and returns a frozen dataclass.
 
-Do not define `perform`, call `write_log`, take the lock, ask a question, or take a `dry` parameter: `perform` does the first three, and the command line the rest. If the action has several pieces, some of which must be put back when a later one fails, or one of which waits on another process, build it from steps (`actions/steps.py`) on an `Undo`; `actions/session_start.py` is the example. If a case of the command needs a rule of its own, declare a `SubRule` in `sub_rules`, as `actions/staff_rotate.py` does.
+Do not define `perform`, call `write_log`, take the lock, ask a question, or take a `dry` parameter: `perform` does the first three, and the command line the rest. If the action has several pieces, some of which must be put back when a later one fails, or one of which waits on another process, build it from steps (`actions/steps.py`) on an `Undo`; `actions/session_start.py` is the example. If a case of the command needs a rule of its own, declare a `CaseRule` in `cases`, with a `Case` from `vocabulary.py` and a condition that is a named function, as `actions/staff_rotate.py` does.
 
 The module is found by itself: `actions.load_all()` imports every file in the folder.
 

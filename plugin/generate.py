@@ -113,7 +113,7 @@ def _message(model: type[BaseModel]) -> str:
 def protocol() -> str:
     return (
         PROTOCOL_HEAD
-        + "// The protocol these messages are of; each side takes only messages that carry its own.\n"
+        + "// The protocol these messages are of; the plugin takes only requests that carry its own.\n"
         + f"export const PROTOCOL = {compact.PROTOCOL}\n\n"
         + "".join(_message(m) for m in compact.MESSAGES)
     ).rstrip() + "\n"

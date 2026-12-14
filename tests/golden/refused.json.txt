@@ -128,13 +128,13 @@ $ claudestra session start one --claude /bin/sh -y
 [exit 1]
 restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
 caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
-{"error": "refused: --claude is honoured for the user and the login unit only"}
+{"error": "refused: --claude is for the user at a terminal or login; the caller is session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope)"}
 
 $ claudestra session spawn <TMP>/home/w --name n --prompt p --claude /bin/sh -y
 [exit 1]
 restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
 caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
-{"error": "refused: --claude is honoured for the user and the login unit only"}
+{"error": "refused: --claude is for the user at a terminal or login; the caller is session 'x' (bbbbbbbb-2222-4222-8222-222222222222, pid <PID>, no scope)"}
 
 $ claudestra session spawn <TMP>/home/w --name n --prompt p -y
 [exit 1]
@@ -234,7 +234,7 @@ $ claudestra install completion tcsh --print
 [exit 1]
 restricted mode: a Claude process is in the chain that called claudestra, so a Claude session may be running it; what is the user's alone is refused
 caller: session bbbbbbbb-2222-4222-8222-222222222222 (x), a specialist (no scope), on this machine
-{"error": "--print prints a script; it has no JSON form"}
+{"error": "refused: no completion script for 'tcsh'; choose zsh, bash or fish"}
 
 $ claudestra session start one -y
 [exit 1]

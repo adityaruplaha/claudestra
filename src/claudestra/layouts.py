@@ -8,7 +8,8 @@ the files out at their current versions. A file newer than this claudestra reads
 A kind's `ConfigFile` (config_file.py, declared in config.py) reads and writes its files through its layout, so a
 new version of a kind is its step here and the version beside it.
 
-This module imports nothing from the package but the refusal, so that whatever reads a config file can use it.
+This module imports nothing from the package but the refusal and the vocabulary, so that whatever reads a config file
+can use it.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from .errors import Refused
-from .vocabulary import Tag
+from .vocabulary import Case, RuleName, Tag
 
 Step = Callable[[dict], list[str]]  # plain data at version N, changed in place to N+1; what changed, a line each
 
@@ -119,30 +120,32 @@ def _trust_1_to_2(raw: dict) -> list[str]:
     return out
 
 
-# Version 3 writes a rule that covers one case of a command under that command, by the case's short name, and names
-# the rule of `audit --fix` as it is typed; version 2 wrote each as a phrase of its own. Version 2's names, and
-# where each rule is written since: the command, and the case under it.
+# Version 3 writes a rule that covers one case of a command under that command's `cases`, by the case's name, and
+# names the rule of `audit --fix` as it is typed; version 2 wrote each as a phrase of its own. Version 2's names, and
+# the rule each became: the command, and the case of it.
 V2_RULES = {
-    "rotate a staffer in trust.yaml": ("staff rotate", "named-in-trust"),
-    "purge moved copies": ("trash purge", "moved-copies"),
-    "restore a specialist": ("trash restore", "own-folder"),
-    "fix the audit": ("audit --fix", None),
+    "rotate a staffer in trust.yaml": RuleName("staff rotate", Case.SCOPED_STAFFER),
+    "purge moved copies": RuleName("trash purge", Case.MOVED_COPIES),
+    "restore a specialist": RuleName("trash restore", Case.OWN_FOLDER),
+    "fix the audit": RuleName("audit --fix"),
 }
 
 
 def _trust_2_to_3(raw: dict) -> list[str]:
-    """A rule written as a phrase goes under its command, by its case's name."""
+    """A rule written as a phrase goes under its command, among its cases where it is one."""
     out = []
     perms = raw.get("permissions") or {}
-    for old, (command, case) in V2_RULES.items():
+    for old, name in V2_RULES.items():
         if old not in perms:
             continue
         entry = perms.pop(old) or {}
-        if case is None:
-            perms[command] = entry
+        if name.case is None:
+            perms[name.command] = entry
         else:
-            perms[command] = {**(perms.get(command) or {}), case: entry}
-        out.append(f"permissions: {old} becomes {command}{f': {case}' if case else ''}")
+            command = perms.setdefault(name.command, {}) or {}
+            command.setdefault("cases", {})[str(name.case)] = entry
+            perms[name.command] = command
+        out.append(f"permissions: {old} becomes {name}")
     return out
 
 

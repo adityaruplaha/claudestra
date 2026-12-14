@@ -1,7 +1,7 @@
 """`claudestra setup`, the first-run walk-through at the user's terminal, and `claudestra uninstall`.
 
-setup asks each question at a terminal and performs each step as the action it is, so every step is authorized,
-shown and confirmed as if run on its own."""
+setup asks each question at a terminal and offers each step as the action it is (`Changes.offer`), so every step
+is authorized, shown and confirmed as if run on its own, and --yes and --dry-run hold for each."""
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ from ..actions.staff_autostart import StaffAutostart
 from ..actions.staff_scope import StaffScope
 from ..actions.uninstall import Uninstall
 from ..context import Context
-from ..errors import Refused
 from ..ops import completion, guard, remote_control
 from ..ops import preferences as prefs
 from ..preferences import PREFERENCES
@@ -28,9 +27,8 @@ from ..trust import machine_problem
 from ..vocabulary import Kind, Scope
 from . import prompt, select
 from .base import app
-from .output import Changes, offered
+from .output import Changes
 from .preferences import value_of
-from .state import Cli
 from .ui import err, fail, out, text_only
 
 MANAGER = select.DeviceManagers()
@@ -49,16 +47,11 @@ def _step(title: str, done: str | None) -> bool:
     return True
 
 
-def _do(action, dry: bool) -> bool:
-    """Perform one step's action, asking first; whether it ran. A refusal is said, and setup goes on."""
-    try:
-        action.perform(offered("Go ahead?", dry=dry))
-        return not dry
-    except Refused as e:
-        err.print(Text(f"refused: {e}", style="bold red"))
-        return False
-    except typer.Exit:  # declined at the question
-        return False
+def _do(steps: Changes, title: str, action) -> bool:
+    """Offer one step's action, its plan shown first; whether it ran. A no, or a refusal, which is said, and setup
+    goes on."""
+    steps.offer(title, action, "Go ahead?")
+    return steps.entry(title).done
 
 
 @app.command()
@@ -73,7 +66,7 @@ def setup(ctx: typer.Context) -> None:
     if c.subject.kind != Kind.HUMAN or c.restricted:
         raise fail("setup is the user's, at a terminal with no Claude process in the chain that called it")
     host = c.machine.hostname
-    dry = Cli.current().options.dry
+    steps = Changes()
 
     known = c.trust.machines.get(host.lower())
     why = machine_problem(host, c.machine.machine_id, c.trust.machines)
@@ -81,44 +74,44 @@ def setup(ctx: typer.Context) -> None:
         if known is not None:
             err.print(Text(f"{why}; fix it with `claudestra machine remove` and `machine add`", style="bold red"))
         else:
-            _do(ChangeMachine(add=True, ssh=SSH.get().strip() or None), dry)
+            _do(steps, "this machine", ChangeMachine(add=True, ssh=SSH.get().strip() or None))
 
     if _step("the guard", None if guard.missing(c.fs, c.trust.config) else "sessions are kept out of the config"):
-        _do(InstallGuard(), dry)
+        _do(steps, "the guard", InstallGuard())
 
     rc = remote_control.effective(c.fs)
     if _step("Remote Control for every session", f"on, by {rc[1]}" if rc[0] is True else None):
-        _do(EnableRemoteControl(), dry)
+        _do(steps, "Remote Control", EnableRemoteControl())
 
     c.refresh()
     devices = c.trust.device_managers(c.model.sessions)
     if _step("a device-scope manager", ", ".join(d.name for d in devices) or None):
-        _device_manager(c, dry)
+        _device_manager(c, steps)
         c.refresh()
 
     for d in c.trust.device_managers(c.model.sessions):
         if d.session not in c.trust.autostart(host) and prompt.confirm(f"Start {d.name} at login?", default=True):
-            _do(StaffAutostart(d.session, add=True), dry)
+            _do(steps, f"{d.name} at login", StaffAutostart(d.session, add=True))
     c.refresh()
 
     if c.trust.autostart(host):
         [r] = checks.run(checks.CheckInput(c.fs, c.trust, c.machine, c.chain, c.paths.unit), ["login-unit"])
         if _step("the login unit", r.detail if r.status == checks.PASS else None):
-            _do(InstallUnit(), dry)
+            _do(steps, "the login unit", InstallUnit())
 
     shell = completion.user_shell()
     done = completion.installed(shell, c.fs.home) if shell else "no completion for this shell"
     if _step(f"shell completion ({shell or 'unknown shell'})", done):
-        _do(InstallCompletion(shell), dry)
+        _do(steps, "shell completion", InstallCompletion(shell))
 
     for key, value in prefs.load(c.trust.config).items():
         if _step(f"preference: {key}", f"{value} ({PREFERENCES[key].means(value)})" if value is not None else None):
-            _do(SetPreference(key, value=value_of(key)), dry)
+            _do(steps, f"preference {key}", SetPreference(key, value=value_of(key)))
 
     out.print(Text("\nsetup has done what it can; `claudestra doctor` checks the rest.", style="bold"))
 
 
-def _device_manager(c: Context, dry: bool) -> None:
+def _device_manager(c: Context, steps: Changes) -> None:
     """A device-scope manager for this machine: a staffer here given device scope, or a new one spawned."""
     got = MANAGER.get()
     if got == MANAGER.LATER:
@@ -138,11 +131,11 @@ def _device_manager(c: Context, dry: bool) -> None:
             description=f"Manages the sessions on {c.machine.hostname}: organising them, and running what no "
             "folder manager holds.",
         )
-        if not _do(spawn, dry) or dry:
+        if not _do(steps, name, spawn):
             return
         got = spawn.session.id
         c.refresh()
-    _do(StaffScope(got, scope=Scope.DEVICE), dry)
+    _do(steps, "device scope", StaffScope(got, scope=Scope.DEVICE))
 
 
 @app.command()

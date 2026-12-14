@@ -398,6 +398,20 @@ $ claudestra staff history add one cccccccc-3333-4333-8333-333333333333 --reason
 $ claudestra audit names --fix --dry-run
 [exit 0]
 {
+  "findings": {
+    "names": [
+      {
+        "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+        "detail": "staff file says 'one', the session is titled 'one renamed'",
+        "kind": "NameMismatch"
+      },
+      {
+        "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+        "detail": "staff file says 'two', the session is titled 'name-bbbb'",
+        "kind": "NameMismatch"
+      }
+    ]
+  },
   "dry_run": true,
   "changes": [
     {
@@ -418,6 +432,20 @@ $ claudestra audit names --fix --dry-run
 $ claudestra audit names --fix -y
 [exit 0]
 {
+  "findings": {
+    "names": [
+      {
+        "subject": "aaaaaaaa-1111-4111-8111-111111111111",
+        "detail": "staff file says 'one', the session is titled 'one renamed'",
+        "kind": "NameMismatch"
+      },
+      {
+        "subject": "bbbbbbbb-2222-4222-8222-222222222222",
+        "detail": "staff file says 'two', the session is titled 'name-bbbb'",
+        "kind": "NameMismatch"
+      }
+    ]
+  },
   "dry_run": null,
   "changes": [
     {
