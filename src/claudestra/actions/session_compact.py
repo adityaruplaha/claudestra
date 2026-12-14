@@ -18,35 +18,28 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..claude_fs import IDLE
-from ..context import Context
 from ..errors import Refused
 from ..ops import compact as compact_ops
 from ..ops.common import Logged, Undo, refuse_if_starting
 from ..plan import Plan, note
 from ..runners import Exited, Running, Started, Unconfirmed, sentence
-from ..vocabulary import Outcome, Relation
+from ..vocabulary import Outcome, Relation, Reply
 from .base import SessionAction
 from .permissions import Relations
 from .session_start import Start, launch
 from .session_stop import Ended, Stop
 from .session_type import Type
-from .steps import POLL, Part, Step, Steps, Wait
+from .steps import Part, Step, Steps, Wait
 
 READY_WAIT = 120.0  # seconds for the resumed session to come up idle
-ANSWER_WAIT = 30.0  # seconds for the plugin to take up a request before /compact is typed instead
 STARTUP_WARNING = (
     "warning: this starts the session only to compact it, which pays to cache its context twice; "
     "compact a staffer as you stop it instead (`claudestra session stop --compact`)"
 )
 
 
-class Unanswered(Refused):
-    """The session's plugin was asked, and gave no answer in time."""
-
-
 class Ask(Step):
-    """Ask the session's plugin to compact it, and wait for its answer. The request is taken back once it is
-    answered, or when no answer comes in time."""
+    """Ask the session's plugin to compact it, and wait for its answer."""
 
     waits = True
 
@@ -57,29 +50,19 @@ class Ask(Step):
     def loaded(self) -> bool:
         """Whether the plugin is loaded in the session's run."""
         pid = self.session.running_pid
-        return pid is not None and compact_ops.has_plugin(self.session.id, pid)
+        return pid is not None and compact_ops.speaks(self.session.id, pid)
 
     def plan(self) -> Plan:
         first = "bring its open items and state file up to date, then " if self.records else ""
         return Plan.of([f"ask claudestra's plugin in {self.session.id[:8]} to {first}compact it"])
 
     def apply(self, plan: Plan, undo: Undo) -> str:
-        c, sid = Context.current(), self.session.id
+        sid = self.session.id
         if not self.loaded:
             raise Refused(f"claudestra's plugin is not loaded in {sid}")
-        rid = compact_ops.ask(sid, self.instructions, self.records, self.force, c.subject.describe())
-        got: dict = {}
-
-        def answered() -> bool:
-            got.update(compact_ops.answer(sid, rid) or {})
-            return bool(got)
-
-        answer = c.clock.wait_until(answered, ANSWER_WAIT, POLL)
-        compact_ops.withdraw(sid)
-        if not answer:
-            raise Unanswered(f"claudestra's plugin in {sid} did not answer in {ANSWER_WAIT:g}s")
-        if got.get("outcome") != "compacting":
-            raise Refused(f"the plugin in {sid} did not compact it: {got.get('reason') or 'no reason given'}")
+        answer = compact_ops.ask(sid, self.instructions, self.records, self.force)
+        if answer.outcome != Reply.COMPACTING:
+            raise Refused(f"the plugin in {sid} did not compact it: {answer.reason or 'no reason given'}")
         return f"the plugin in {sid} is compacting it"
 
 
@@ -108,7 +91,7 @@ class AskElseType(Step):
             return None
         try:
             return self.ask.apply(self.ask.plan(), undo)
-        except Unanswered as unanswered:
+        except compact_ops.Unanswered as unanswered:
             self._type()
             return f"{unanswered}; typed /compact into it"
 
@@ -154,7 +137,7 @@ class Compact(SessionAction):
         if self.pid is None:
             refuse_if_starting(self.session.id)
             launch(self.session)  # refuses one whose folder is not known
-        elif not compact_ops.has_plugin(self.session.id, self.pid):
+        elif not compact_ops.speaks(self.session.id, self.pid):
             self._typed().check()  # refuses one outside claudestra's tmux, or mid-turn
 
     def _typed(self) -> Type:
@@ -172,7 +155,7 @@ class Compact(SessionAction):
                 ],
                 (None, False),
             )
-        if compact_ops.has_plugin(s.id, self.pid):
+        if compact_ops.speaks(s.id, self.pid):
             return Plan.of(
                 [f"compact {s.id} ({s.name or '-'}): ask its plugin to bring its records up to date, then compact it"],
                 (self.pid, True),
@@ -200,7 +183,7 @@ class Compact(SessionAction):
         if self.pid is not None:
             step = (
                 Ask(s, self.instructions, True, self.force)
-                if compact_ops.has_plugin(s.id, self.pid)
+                if compact_ops.speaks(s.id, self.pid)
                 else Part(self._typed())
             )
             return Steps([step, *waits], partial=True)

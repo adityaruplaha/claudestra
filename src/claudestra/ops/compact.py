@@ -1,11 +1,13 @@
-"""What compacting a session needs that is not an action of its own (actions/compact.py): how a
-transcript records a compaction, a running session's status, and the files through which claudestra asks
-a session's plugin to compact it.
+"""What compacting a session needs that is not an action of its own (actions/session_compact.py): how a
+transcript records a compaction, a running session's status, and the channel through which claudestra asks a
+session's plugin for a compaction or a records turn.
 
-The plugin (plugin/hooks/register.ts) writes `compact/<session>.plugin.json` when its session starts,
-naming the session's pid. To ask it to compact, claudestra writes `compact/<session>.request.json`; the
-plugin answers in `compact/<session>.answer.json`, under the request's id, that it is compacting or why
-it will not. All three are in claudestra's state folder.
+The channel is three files for each session in `compact/` in claudestra's state folder, each one message of the
+protocol defined here, once, as a model: the plugin (plugin/hooks/register.ts) writes `<session>.plugin.json`, a
+`Marker`, when its session starts; claudestra writes `<session>.request.json`, a `Request`; the plugin answers in
+`<session>.answer.json`, an `Answer` under the request's id. Every message carries the protocol's number, and
+each side takes only messages of its own: a plugin speaking another protocol counts as not loaded, which a restart
+of its session puts right. The plugin's types for the three are written from these models (plugin/commands.py).
 """
 
 from __future__ import annotations
@@ -15,10 +17,13 @@ import secrets
 import time
 from pathlib import Path
 
+from pydantic import BaseModel, ConfigDict, ValidationError
+
 from .. import portable
 from ..claude_fs import ClaudeFS
 from ..context import Context
-from ..versions import version_key
+from ..errors import Refused
+from ..vocabulary import Reply
 
 STARTING = "starting"  # claudestra's word for a run whose pid file gives no status yet
 BOUNDARY = b'"compact_boundary"'  # what a transcript records once it is compacted
@@ -39,7 +44,50 @@ def status(fs: ClaudeFS, sid: str) -> str | None:
     return None
 
 
-def _read(path: Path) -> dict | None:
+# --- the channel's messages ----------------------------------------------------------------------------------------
+
+PROTOCOL = 1  # goes up with any change to a message that the other side must know of
+
+
+class Message(BaseModel):
+    """What every message of the channel carries."""
+
+    model_config = ConfigDict(frozen=True)
+
+    protocol: int = PROTOCOL
+
+
+class Marker(Message):
+    """Written by the plugin when its session starts: the session's process, and the plugin's version."""
+
+    pid: int
+    version: str
+
+
+class Request(Message):
+    """Written by claudestra: compact the session, after a turn in which it brings its records up to date
+    (`records`) and however little its context holds (`force`); or with `compact` false, give that turn alone."""
+
+    id: str
+    instructions: str = ""  # what the summary should keep, as /compact takes it
+    records: bool
+    force: bool
+    by: str  # who asked, as the session is told
+    compact: bool = True
+
+
+class Answer(Message):
+    """Written by the plugin, under the request's id: what it is doing about it, and why where it is not."""
+
+    id: str
+    outcome: Reply
+    reason: str | None = None
+
+
+MESSAGES = (Marker, Request, Answer)
+
+
+def _json(path: Path) -> dict | None:
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -47,23 +95,22 @@ def _read(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def has_plugin(sid: str, pid: int) -> bool:
-    """Whether claudestra's plugin is loaded in the session's run with this pid."""
-    marker = _read(requests() / f"{sid}.plugin.json")
-    return marker is not None and marker.get("pid") == pid
+def _read[M: Message](path: Path, model: type[M]) -> M | None:
+    """The message in the file, or None where there is none, it is half written, or it is not one of this
+    protocol's, which it must say it is."""
+    raw = _json(path)
+    if raw is None or raw.get("protocol") != PROTOCOL:
+        return None
+    try:
+        return model.model_validate(raw)
+    except ValidationError:
+        return None
 
 
-RECORDS_ALONE = "0.5.2"  # the first plugin that gives the records turn without compacting after it
-
-
-def records_alone(sid: str, pid: int) -> bool:
-    """Whether the plugin loaded in the session's run with this pid gives the records turn alone, with no
-    compaction after it, for a session about to be stopped (`ask(..., compact=False)`)."""
-    marker = _read(requests() / f"{sid}.plugin.json")
-    if marker is None or marker.get("pid") != pid:
-        return False
-    version = marker.get("version")
-    return isinstance(version, str) and version_key(version) >= version_key(RECORDS_ALONE)
+def speaks(sid: str, pid: int) -> bool:
+    """Whether claudestra's plugin is loaded in the session's run with this pid, and speaks this protocol."""
+    marker = _read(requests() / f"{sid}.plugin.json", Marker)
+    return marker is not None and marker.pid == pid
 
 
 ANSWER_DAYS = 1  # how long an answer is kept once given
@@ -78,7 +125,7 @@ def prune() -> list[Path]:
         return gone
     now = time.time()
     for f in folder.glob("*.plugin.json"):
-        pid = (_read(f) or {}).get("pid")
+        pid = (_json(f) or {}).get("pid")
         if not isinstance(pid, int) or not (proc / str(pid)).exists():
             gone.append(f)
     for f in folder.glob("*.answer.json"):
@@ -89,37 +136,45 @@ def prune() -> list[Path]:
     return gone
 
 
-def ask(sid: str, instructions: str, records: bool, force: bool, by: str, compact: bool = True) -> str:
-    """Ask the session's plugin to compact it; returns the request's id. With `records`, the plugin first
-    has the session bring its open items and state file up to date; with `force`, it compacts however
-    little the context holds. Without `compact`, it gives the records turn alone, answers "recording", and
-    answers again, "recorded", once the turn has ended."""
+ANSWER_WAIT = 30.0  # seconds for the plugin to take up a request
+POLL = 0.5  # seconds between two looks for its answer
+
+
+class Unanswered(Refused):
+    """The session's plugin was asked, and gave no answer in time."""
+
+
+def answer(sid: str, rid: str) -> Answer | None:
+    """The plugin's latest answer to request `rid`, once it has given one."""
+    a = _read(requests() / f"{sid}.answer.json", Answer)
+    return a if a is not None and a.id == rid else None
+
+
+def ask(sid: str, instructions: str, records: bool, force: bool, compact: bool = True) -> Answer:
+    """Ask the session's plugin, in the caller's name, to compact it, wait for the plugin to take the request up,
+    and take the request back; returns the plugin's first answer, or refuses (`Unanswered`) where none came in
+    `ANSWER_WAIT`. With `records`, the plugin first has the session bring its open items and state file up to
+    date; with `force`, it compacts however little the context holds. Without `compact`, it gives the records
+    turn alone, answers that it is recording, and answers again under the same id once the turn has ended."""
+    c = Context.current()
     folder = requests()
     folder.mkdir(parents=True, exist_ok=True)
     prune()
-    rid = secrets.token_hex(8)
+    request = Request(
+        id=secrets.token_hex(8),
+        instructions=instructions,
+        records=records,
+        force=force,
+        by=c.subject.describe(),
+        compact=compact,
+    )
     (folder / f"{sid}.answer.json").unlink(missing_ok=True)
-    body = {
-        "id": rid,
-        "instructions": instructions,
-        "records": records,
-        "force": force,
-        "by": by,
-        "at": portable.now_local(),
-    }
-    if not compact:
-        body["compact"] = False
-    portable.atomic_write_text(folder / f"{sid}.request.json", json.dumps(body))
-    return rid
-
-
-def answer(sid: str, rid: str) -> dict | None:
-    """The plugin's answer to request `rid`, once it has given one: `{"id", "outcome", "reason"?}`, the
-    outcome "compacting" or "skipped", or for the records turn alone "recording" and then "recorded"."""
-    a = _read(requests() / f"{sid}.answer.json")
-    return a if a is not None and a.get("id") == rid else None
-
-
-def withdraw(sid: str) -> None:
-    """Take back a request the plugin has not taken up."""
-    (requests() / f"{sid}.request.json").unlink(missing_ok=True)
+    asked = folder / f"{sid}.request.json"
+    portable.atomic_write_text(asked, request.model_dump_json())
+    try:
+        first = c.clock.wait_until(lambda: answer(sid, request.id), ANSWER_WAIT, POLL)
+    finally:
+        asked.unlink(missing_ok=True)  # a request the plugin has not taken up by now is not left for it
+    if first is None:
+        raise Unanswered(f"claudestra's plugin in {sid} did not answer in {ANSWER_WAIT:g}s")
+    return first

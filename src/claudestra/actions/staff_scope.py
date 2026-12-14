@@ -11,7 +11,7 @@ from ..plan import Plan
 from ..session import Session
 from ..vocabulary import Kind, Relation, Scope
 from .base import Action
-from .permissions import Relations, on_this_machine, require_kind
+from .permissions import Relations, described, on_this_machine, require_kind
 
 
 class StaffScope(Action):
@@ -64,4 +64,4 @@ class StaffScope(Action):
 
     def apply(self, plan: Plan) -> None:
         _, scope = plan.facts
-        trust_file.change(trust_file.set_scope(self.object, scope))
+        trust_file.change(trust_file.set_scope(self.object, scope), described)

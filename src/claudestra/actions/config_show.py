@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ..ops import trust_file
 from .base import ReadOnlyAction
+from .permissions import described
 
 
 class ConfigShow(ReadOnlyAction):
@@ -11,4 +12,4 @@ class ConfigShow(ReadOnlyAction):
 
     def run(self) -> str:
         """The file as claudestra would write it, with names current."""
-        return trust_file.shown()
+        return trust_file.shown(described)

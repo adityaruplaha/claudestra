@@ -442,12 +442,12 @@ def test_every_changing_action_declares_who_may_take_it():
         "open-items add", "open-items update", "open-items delete", "open-items reassign",
         "machine", "permissions", "preferences set", "config migrate",
         "install guard", "install completion", "install login-unit", "install remote-control", "uninstall",
-        "fix the audit", "rotate a staffer in trust.yaml", "purge moved copies", "restore a specialist",
+        "audit --fix", "staff rotate:named-in-trust", "trash purge:moved-copies", "trash restore:own-folder",
     }  # fmt: skip
     # the audit's fixes are each authorized as their own verb; the guard and completion only add; restoring a
     # specialist is no one's by default, only a manager's where trust.yaml allows it
     assert all(
-        R[v] for v in R if v not in ("fix the audit", "install guard", "install completion", "restore a specialist")
+        R[v] for v in R if v not in ("audit --fix", "install guard", "install completion", "trash restore:own-folder")
     )
     assert R["session send"] == {Relation.USER} and R["trash restore"] == {"human", "device"}
 

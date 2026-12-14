@@ -29,7 +29,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      # `claude plugin test` runs the hooks module's tests offline and needs no login. Claude Code is
-      # pinned, and bumped deliberately, since the testing kit the tests import comes with it.
-      - run: npm install -g @anthropic-ai/claude-code@2.1.301
+      # Both checks run offline and need no login. Claude Code is pinned, and bumped deliberately, since the
+      # plugin API's types and the testing kit the tests import come with it.
+      - run: npm install -g @anthropic-ai/claude-code@2.1.346
+      # Type-checks the hooks module and its tests against that Claude Code's types, and reads the module as the
+      # engine will; --strict fails on a type error.
+      - run: claude plugin validate --strict plugin
       - run: claude plugin test plugin

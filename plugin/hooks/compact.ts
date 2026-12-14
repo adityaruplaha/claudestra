@@ -9,7 +9,11 @@
 //   cannot; instead the staffer is told once, at NEAR of the automatic point, to bring its records up to date.
 // `claudestra session compact` asks for a compaction through a request file, which `requested` answers.
 // A request may also ask for the records turn alone, with `compact: false`, after which the session is to be
-// stopped; the plugin answers once that turn has ended.
+// stopped; the plugin answers once that turn has ended. The request and the answer are messages of the protocol
+// in protocol.ts, and `read` takes a request only of that protocol.
+import { type Answer, PROTOCOL, type Request, REQUEST_FIELDS } from './protocol'
+
+export type { Answer, Request }
 
 export const SMALL = 100_000
 export const NEAR = 0.9
@@ -54,15 +58,35 @@ export type Deps = {
   now: () => number
 }
 
-export type Request = {
-  id: string
-  instructions?: string
-  records?: boolean
-  force?: boolean
-  by?: string
-  compact?: boolean // false: the records turn alone, which claudestra stops the session after
+const answer = (id: string, outcome: Answer['outcome'], reason?: string): Answer => ({
+  protocol: PROTOCOL,
+  id,
+  outcome,
+  ...(reason === undefined ? {} : { reason }),
+})
+
+// What a request file holds: the request; the answer to give it without acting, where it is of another protocol
+// or not as this one writes it; or nothing, for a file half written or naming no request.
+export function read(text: string): Request | Answer | undefined {
+  let raw: Record<string, unknown>
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (typeof raw !== 'object' || raw === null || typeof raw.id !== 'string') return undefined
+  if (raw.protocol !== PROTOCOL)
+    return answer(
+      raw.id,
+      'skipped',
+      `this session's plugin speaks protocol ${PROTOCOL} of claudestra's compaction channel, and was asked in ` +
+        `${typeof raw.protocol === 'number' ? `protocol ${raw.protocol}` : 'another'}; restart the session`,
+    )
+  const wrong = Object.entries(REQUEST_FIELDS).filter(([name, type]) => typeof raw[name] !== type)
+  if (wrong.length)
+    return answer(raw.id, 'skipped', `the request is not one of protocol ${PROTOCOL}: ${wrong.map(w => w[0]).join(', ')}`)
+  return raw as Request
 }
-export type Answer = { id: string; outcome: 'compacting' | 'skipped' | 'recording' | 'recorded'; reason?: string }
 
 export class Compaction {
   // A compaction waiting for the turn now running, or about to: the records turn's.
@@ -118,9 +142,7 @@ export class Compaction {
     if (this.recording !== undefined) {
       const id = this.recording
       this.recording = undefined
-      await this.d.answer(
-        aborted ? { id, outcome: 'skipped', reason: 'the records turn was interrupted' } : { id, outcome: 'recorded' },
-      )
+      await this.d.answer(aborted ? answer(id, 'skipped', 'the records turn was interrupted') : answer(id, 'recorded'))
       return // claudestra stops the session now, so nothing else is started
     }
     if (this.pending !== undefined) {
@@ -140,20 +162,20 @@ export class Compaction {
 
   // `claudestra session compact` asked, through its request file.
   async requested(r: Request): Promise<Answer> {
-    if (r.compact === false) {
+    if (!r.compact) {
       this.recording = r.id
       this.d.later(() => void this.d.prompt(stopPrompt(r.by)))
-      return { id: r.id, outcome: 'recording' }
+      return answer(r.id, 'recording')
     }
     const tokens = await this.d.tokens()
     if (!r.force && (tokens ?? 0) < SMALL)
-      return { id: r.id, outcome: 'skipped', reason: `the conversation ${holds(tokens)}; --force compacts it anyway` }
+      return answer(r.id, 'skipped', `the conversation ${holds(tokens)}; --force compacts it anyway`)
     if (r.records && !this.held && (await this.d.isStaffer())) {
       this.hold(`claudestra session compact asked for it${r.by ? `, from ${r.by}` : ''}`, r.instructions)
-      return { id: r.id, outcome: 'compacting' }
+      return answer(r.id, 'compacting')
     }
     // Between turns it compacts at once; while a turn runs, as soon as the turn ends.
     this.d.later(() => void this.run(r.instructions).catch(() => (this.pending = { instructions: r.instructions })))
-    return { id: r.id, outcome: 'compacting' }
+    return answer(r.id, 'compacting')
   }
 }

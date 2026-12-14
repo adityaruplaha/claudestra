@@ -14,7 +14,7 @@ import sys
 import tempfile
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -24,7 +24,7 @@ from typer.testing import CliRunner
 from claudestra import checks, config, layouts, portable, proctree
 from claudestra.caller import SESSION_ENV, Caller, Origin
 from claudestra.claude_fs import ClaudeFS
-from claudestra.cli.prompt import Choice
+from claudestra.cli.prompt import Choice, SwitchColumn, Switched, SwitchRow
 from claudestra.cli.state import Cli, Given
 from claudestra.clock import Clock
 from claudestra.context import Context
@@ -103,8 +103,8 @@ class Brisk(Clock):
 
 @dataclass
 class Asked:
-    """One question the command line asked: its kind (select, select_many, confirm, text, path), its message, and
-    what it offered."""
+    """One question the command line asked: its kind (select, select_many, switches, confirm, text, path), its
+    message, and what it offered."""
 
     kind: str
     message: str
@@ -113,6 +113,8 @@ class Asked:
     current: str | None = None
     checked: frozenset[str] = frozenset()
     default: Any = None
+    switch_columns: list[SwitchColumn] = field(default_factory=list)  # of a table of switches
+    rows: list[SwitchRow] = field(default_factory=list)
 
     @property
     def values(self) -> list[str]:
@@ -160,6 +162,9 @@ class Scripted:
         self, message: str, choices: list[Choice], columns: tuple[str, ...], checked: frozenset[str]
     ) -> list[str] | None:
         return self._ask(Asked("select_many", message, choices, columns, checked=checked))
+
+    def switches(self, message: str, columns: list[SwitchColumn], rows: list[SwitchRow]) -> Switched | None:
+        return self._ask(Asked("switches", message, [], switch_columns=columns, rows=rows))
 
     def confirm(self, message: str, default: bool) -> bool | None:
         return self._ask(Asked("confirm", message, [], default=default))

@@ -53,10 +53,50 @@ class _Strict(Sparse):
 
 
 class Permission(_Strict):
-    """One action's departures from its default rule: relations or kinds it is allowed to, or denied to."""
+    """One rule's departures from its default: relations or kinds it is allowed to, or denied to."""
 
     allow: list[str] = []
     deny: list[str] = []
+
+
+CASE = (
+    ":"  # between a command and a case of it with a rule of its own, in the rule's name: `staff rotate:named-in-trust`
+)
+
+
+class CommandPermissions(Sparse):
+    """What trust.yaml's `permissions` holds under a command: the departures of the command's own rule, and under
+    its own name each case of the command that has a rule of its own, with that rule's."""
+
+    model_config = ConfigDict(extra="allow", frozen=True)
+    __pydantic_extra__: dict[str, Permission] = Field(init=False)
+
+    allow: list[str] = []
+    deny: list[str] = []
+
+
+def rules_of(permissions: dict[str, CommandPermissions]) -> dict[str, Permission]:
+    """The section as one entry for each rule, by the rule's name: the command, or the command and the case."""
+    found: dict[str, Permission] = {}
+    for command, entry in permissions.items():
+        if entry.allow or entry.deny:
+            found[command] = Permission(allow=entry.allow, deny=entry.deny)
+        for case, departures in (entry.model_extra or {}).items():
+            found[f"{command}{CASE}{case}"] = departures
+    return found
+
+
+def permissions_of(rules: dict[str, Permission]) -> dict[str, CommandPermissions]:
+    """The section as it is written, from one entry for each rule: a case under its command, a rule left at its
+    default nowhere."""
+    held: dict[str, dict[str, Any]] = {}
+    for name, departures in rules.items():
+        if not (departures.allow or departures.deny):
+            continue
+        command, _, case = name.partition(CASE)
+        entry = held.setdefault(command, {})
+        entry |= {case: departures} if case else {"allow": departures.allow, "deny": departures.deny}
+    return {command: CommandPermissions(**entry) for command, entry in held.items()}
 
 
 class Session(_Strict):
@@ -93,7 +133,7 @@ class Trust(_Strict):
 
     sessions: dict[SessionId, Session] = {}
     machines: dict[str, Machine] = {}
-    permissions: dict[str, Permission] = {}
+    permissions: dict[str, CommandPermissions] = {}
 
 
 TRUST_WORDING = {
@@ -101,7 +141,8 @@ TRUST_WORDING = {
     "staff file",
     "machines": "must have home and machine_id, ssh only if it accepts connections, autostart as a list of session "
     "IDs, and protected as a list of entries, each with a folder and its tags",
-    "permissions": "must map each action to allow and deny, each a list of relations or kinds",
+    "permissions": "must map each command to allow and deny, each a list of relations or kinds, and each case of it "
+    "with a rule of its own to the same",
 }
 
 

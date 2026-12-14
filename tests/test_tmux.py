@@ -67,10 +67,8 @@ def test_compact_a_stopped_session(home: Home, tmp_path: Path, monkeypatch: pyte
 def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Without claudestra's plugin, /compact is typed into it; with the plugin, the plugin is asked, and
     its refusal is the command's. Either way the session keeps running."""
-    import json
     import threading
 
-    from claudestra.actions import session_compact as compact_action
     from claudestra.actions.steps import wait_for
     from claudestra.ops import compact as compact_ops
     from claudestra.session import Session
@@ -78,7 +76,7 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
     tr = home.transcript(A, home.folder("w"))
     home.staff_file(A, "one", {HERE: "~/w"})
     fake, _ = _compacting_claude(home, tmp_path, tr)
-    monkeypatch.setattr(compact_action, "ANSWER_WAIT", 2.0)
+    monkeypatch.setattr(compact_ops, "ANSWER_WAIT", 2.0)
     home.acting(HUMAN)
     Context.current().claude = str(fake)
     Start(Session(A)).perform()
@@ -90,16 +88,16 @@ def test_compact_a_running_session(home: Home, tmp_path: Path, monkeypatch: pyte
 
     folder = compact_ops.requests()
     folder.mkdir(parents=True)
-    (folder / f"{A}.plugin.json").write_text(json.dumps({"pid": pid}))
+    (folder / f"{A}.plugin.json").write_text(compact_ops.Marker(pid=pid, version="0.0.0").model_dump_json())
 
-    def plugin(outcome: str, reason: str = "") -> threading.Thread:
+    def plugin(outcome: str, reason: str | None = None) -> threading.Thread:
         def answer() -> None:
             while not (req := folder / f"{A}.request.json").exists():
                 time.sleep(0.05)
-            body = json.loads(req.read_text())
-            assert body["records"] is True and body["force"] is False
+            asked = compact_ops.Request.model_validate_json(req.read_text())
+            assert asked.records is True and asked.force is False
             (folder / f"{A}.answer.json").write_text(
-                json.dumps({"id": body["id"], "outcome": outcome, "reason": reason})
+                compact_ops.Answer(id=asked.id, outcome=outcome, reason=reason).model_dump_json()
             )
             if outcome == "compacting":
                 with tr.open("a") as f:
@@ -164,41 +162,47 @@ class _Plugin:
     claudestra writes, as the plugin does: the records turn alone with "recording", then "recorded"; a compaction
     with "compacting", recording the compaction in the transcript."""
 
-    def __init__(self, sid: str, pid: int, tr: Path, version: str = "0.6.0"):
-        import json
+    def __init__(self, sid: str, pid: int, tr: Path):
         import threading
 
         from claudestra.ops import compact as compact_ops
 
+        self.said = compact_ops
         self.folder = compact_ops.requests()
         self.folder.mkdir(parents=True, exist_ok=True)
-        (self.folder / f"{sid}.plugin.json").write_text(json.dumps({"pid": pid, "version": version}))
+        marker = compact_ops.Marker(pid=pid, version="0.0.0")
+        (self.folder / f"{sid}.plugin.json").write_text(marker.model_dump_json())
         self.sid, self.tr, self.asked = sid, tr, []
         self.done = threading.Event()
         self.thread = threading.Thread(target=self._answer, daemon=True)
         self.thread.start()
 
     def _answer(self) -> None:
-        import json
-
         req, ans = self.folder / f"{self.sid}.request.json", self.folder / f"{self.sid}.answer.json"
+
+        def answer(asked, outcome: str) -> None:
+            ans.write_text(self.said.Answer(id=asked.id, outcome=outcome).model_dump_json())
+
         while not self.done.is_set():
             if not req.exists():
                 time.sleep(0.05)
                 continue
-            body = json.loads(req.read_text())
-            if body["id"] in [b["id"] for b in self.asked]:
+            try:
+                asked = self.said.Request.model_validate_json(req.read_text())
+            except (OSError, ValueError):  # taken back, or being written
+                continue
+            if asked.id in [a.id for a in self.asked]:
                 time.sleep(0.05)
                 continue
-            self.asked.append(body)
-            if body.get("compact", True):
-                ans.write_text(json.dumps({"id": body["id"], "outcome": "compacting"}))
+            self.asked.append(asked)
+            if asked.compact:
+                answer(asked, "compacting")
                 with self.tr.open("a") as f:
                     f.write('{"type":"system","subtype":"compact_boundary"}\n')
             else:
-                ans.write_text(json.dumps({"id": body["id"], "outcome": "recording"}))
+                answer(asked, "recording")
                 time.sleep(0.2)
-                ans.write_text(json.dumps({"id": body["id"], "outcome": "recorded"}))
+                answer(asked, "recorded")
 
     def close(self) -> None:
         self.done.set()
@@ -237,7 +241,7 @@ def test_stop_gives_a_running_staffer_its_records_turn_first(
     finally:
         plugin.close()
     assert r.exit_code == 0, r.output
-    assert [b.get("compact", True) for b in plugin.asked] == [False]
+    assert [asked.compact for asked in plugin.asked] == [False]
     assert "brought its records up to date" in r.output and "stopped" in r.output
     assert "compact_boundary" not in tr.read_text() and t.window(A) is None
 
@@ -261,7 +265,7 @@ def test_stop_compacts_after_the_records_turn_when_asked_or_at_every_stop(
         plugin.close()
     assert r.exit_code == 0, r.output
     [asked] = plugin.asked
-    assert asked.get("compact", True) and asked["records"] is True
+    assert asked.compact and asked.records is True
     assert tr.read_text().count("compact_boundary") == 1 and t.window(A) is None
 
 
@@ -287,13 +291,16 @@ def test_stop_refuses_a_staffer_mid_turn_and_force_stops_it_at_once(
     assert not plugin.asked and t.window(A) is None
 
 
-def test_stop_of_a_staffer_whose_plugin_is_too_old_says_its_records_were_not_kept(
+def test_stop_of_a_staffer_whose_plugin_speaks_another_protocol_says_its_records_were_not_kept(
     home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, as_him
 ):
-    """A plugin older than the records turn alone is not asked; the stop goes on, and says so."""
+    """A plugin of another protocol than this claudestra's is not asked; the stop goes on, and says so."""
+    from claudestra.ops import compact as compact_ops
+
     t = home.tmux
     _, tr, pid, _ = _running(home, tmp_path, monkeypatch)
-    plugin = _Plugin(A, pid, tr, version="0.5.1")
+    monkeypatch.setattr(compact_ops, "PROTOCOL", compact_ops.PROTOCOL + 1)
+    plugin = _Plugin(A, pid, tr)  # its marker carries the protocol the messages are defined with
     try:
         r = _stop(home)
     finally:
@@ -316,6 +323,6 @@ def test_restart_gives_its_records_turn_before_it_starts_again(
     finally:
         plugin.close()
     assert r.exit_code == 0, r.output
-    assert [b.get("compact", True) for b in plugin.asked] == [False]
+    assert [asked.compact for asked in plugin.asked] == [False]
     c.refresh()
     assert c.trust.named("one").session == A and t.window(A) is not None

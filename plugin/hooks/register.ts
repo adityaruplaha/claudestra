@@ -5,14 +5,16 @@
 // rules in the user's settings, so it holds whether or not this plugin is enabled; the plugin puts it
 // back at every session's start once the pinned claudestra is installed, and offers no way to leave it out.
 // It also looks after compaction (compact.ts), and answers `claudestra session compact` through the files
-// in claudestra's state folder that ops/compact.py describes; and it offers claudestra's commands as tools
+// in claudestra's state folder that ops/compact.py describes (protocol.ts); and it offers claudestra's commands as tools
 // (tools.ts).
 import type { EngineInterface, Register } from 'claude-code'
-import { type Answer, Compaction, type Deps, type Request } from './compact'
+import { Compaction, type Deps, read } from './compact'
+import { type Marker, PROTOCOL } from './protocol'
+import { VERSION } from './commands'
 import { answer, RUN_MS, type Tool, TOOLS } from './tools'
 
-// The claudestra this plugin pins; a test holds it to plugin.json's version.
-export const VERSION = '0.6.2'
+// The claudestra this plugin pins is the one its tools are built from (commands.ts).
+export { VERSION }
 export const RELEASE = `git+https://github.com/adityaruplaha/claudestra@v${VERSION}`
 
 // A git source given without a version is pinned to this plugin's, so a machine that installs over SSH
@@ -164,6 +166,13 @@ export const deps = ($: EngineInterface, cli: () => string | undefined, sid: () 
   }
 }
 
+const TOOL_PREFIX = 'mcp__claudestra__'
+// A call of a tool as its hook is given it: the tool's name and, beside it, the tool's input.
+type ToolCall = { tool: string } & Record<string, unknown>
+type ToolAnswer = { result: unknown } | { deny: string }
+type ToolHook = ($: EngineInterface, e: ToolCall, next: (e: ToolCall) => Promise<ToolAnswer>) => Promise<ToolAnswer>
+type OnTool = (event: 'tool.run', matcher: { tool: RegExp }, hook: ToolHook) => unknown
+
 export const register: Register = (on, options) => {
   const source = typeof options.source === 'string' && options.source !== '' ? pinned(options.source) : RELEASE
   const autoInstall = options.auto_install === true
@@ -190,29 +199,35 @@ export const register: Register = (on, options) => {
       await preferences(io($), cli) // reminds the user to run setup until every preference is chosen
       const folder = await requests($)
       const id = await sid()
-      const pid = Number((await env()).CLAUDE_PID)
-      await $.fs.write(`${folder}/${id}.plugin.json`, JSON.stringify({ pid, version: VERSION }))
+      const marker: Marker = { protocol: PROTOCOL, pid: Number((await env()).CLAUDE_PID), version: VERSION }
+      await $.fs.write(`${folder}/${id}.plugin.json`, JSON.stringify(marker))
       $.clock.every(POLL_MS, async () => {
-        let r: Request
+        let asked: ReturnType<typeof read>
         try {
-          r = JSON.parse(await $.fs.read(`${folder}/${id}.request.json`))
+          asked = read(await $.fs.read(`${folder}/${id}.request.json`))
         } catch {
           return // no request
         }
-        if (typeof r.id !== 'string' || handled.has(r.id) || compaction === undefined) return
-        handled.add(r.id)
-        const a: Answer = await compaction.requested(r)
+        if (asked === undefined || handled.has(asked.id) || compaction === undefined) return
+        handled.add(asked.id)
+        const a = 'outcome' in asked ? asked : await compaction.requested(asked)
         await $.fs.write(`${folder}/${id}.answer.json`, JSON.stringify(a))
       })
     })
     return started
   })
 
-  for (const t of TOOLS)
-    on('tool.run', { tool: `mcp__claudestra__${t.name}` }, async ($, e) => {
-      if (cli === undefined) return { deny: `claudestra ${VERSION} is not installed; the notice when this session started says how` }
-      return call(io($), cli, t, e as Record<string, unknown>)
-    })
+  // One hook, on claudestra's tools alone, finds the tool by the name the call gives. It matches no other
+  // tool, since a hook that may match a tool changes how that tool's output is carried. The hook's type is
+  // written out: left to work out a matched hook's type over every tool a session has connected, the compiler
+  // gives up where there are some hundreds of them.
+  const tools = new Map(TOOLS.map(t => [t.name, t]))
+  ;(on as unknown as OnTool)('tool.run', { tool: new RegExp(`^${TOOL_PREFIX}`) }, async ($, e, next) => {
+    const t = tools.get(e.tool.slice(TOOL_PREFIX.length))
+    if (t === undefined) return next(e)
+    if (cli === undefined) return { deny: `claudestra ${VERSION} is not installed; the notice when this session started says how` }
+    return call(io($), cli, t, e)
+  })
 
   on('session.compact', async ($, e, next) => {
     if (e.agentId === undefined && e.trigger === 'manual' && compaction !== undefined) {

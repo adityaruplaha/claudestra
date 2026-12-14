@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from claudestra import config, portable
+from claudestra import config, layouts, portable
 from claudestra.actions.config_migrate import ConfigMigrate
 from claudestra.actions.session_summary import Summary
 from claudestra.actions.staff_rotate import Rotate
@@ -46,7 +46,7 @@ def test_a_sessions_tags_are_its_own_and_its_folders(home: Home):
     assert Session(C).tags == {"machine-bound", "no-purge"}
     assert Session(B).tags == {"machine-bound"} and not Session(A).tags
     raw = yaml.safe_load((home.config / "trust.yaml").read_text())
-    assert raw["version"] == 2 and raw["sessions"][C] == {"tags": ["no-purge"]}
+    assert raw["version"] == layouts.TRUST.version and raw["sessions"][C] == {"tags": ["no-purge"]}
     with pytest.raises(Unchanged, match="is tagged machine-bound already"):
         Tags(home.folder("w"), Changed(add=["machine-bound"])).perform()
     Tags(C, Changed(remove=["no-purge"])).perform()
@@ -137,7 +137,7 @@ def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: 
     assert any("protected becomes tags folder-bound, no-trash" in line for line in m.plan().lines)
     m.perform()
     raw = yaml.safe_load((home.config / "trust.yaml").read_text())
-    assert raw["version"] == 2
+    assert raw["version"] == layouts.TRUST.version
     assert raw["machines"][HERE]["protected"] == [{"folder": "~/lab", "tags": ["folder-bound", "no-trash"]}]
     assert raw["permissions"] == {"tags": {"allow": ["device"]}}
     StaffScope(A, Scope.FOLDER).perform()

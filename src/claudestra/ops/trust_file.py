@@ -3,7 +3,8 @@
 Each change is a named edit: a function from what the file holds (`schema.Trust`) to what it holds afterwards,
 touching nothing else. `change` applies one through the file's declaration (config.TRUST), which writes only the
 current layout, so a file in an older one is migrated first, at the user's terminal (`config migrate`), and gives
-back the text before, which `restore` puts back.
+back the text before, which `restore` puts back. Whoever changes the file says what is written beside each rule in
+its `permissions` (actions/permissions.py knows the rules), since every write regenerates the file's comments.
 """
 
 from __future__ import annotations
@@ -12,9 +13,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import config
+from ..config_file import Comment
 from ..context import Context
 from ..errors import Refused
-from ..schema import Machine, Permission, Session, TaggedFolder, Trust
+from ..schema import Machine, Permission, Session, TaggedFolder, Trust, permissions_of, rules_of
 from ..vocabulary import Scope, Tag
 
 Edit = Callable[[Trust], Trust]
@@ -98,18 +100,17 @@ def remove_machine(host: str) -> Edit:
 
 
 def set_permissions(changes: dict[str, Permission]) -> Edit:
-    """Each action's departures from its default rule become the ones given, in its place or at the end; an
-    action given none has its default rule again."""
+    """Each rule's departures from its default become the ones given, by the rule's name (a command, or a command
+    and a case of it); a rule given none has its default again."""
 
     def edit(trust: Trust) -> Trust:
-        permissions = trust.permissions | changes
-        return trust.model_copy(update={"permissions": {k: v for k, v in permissions.items() if v.allow or v.deny}})
+        return trust.model_copy(update={"permissions": permissions_of(rules_of(trust.permissions) | changes)})
 
     return edit
 
 
 def reset_permissions() -> Edit:
-    """Every action has its default rule again."""
+    """Every rule has its default again."""
     return lambda trust: trust.model_copy(update={"permissions": {}})
 
 
@@ -133,11 +134,18 @@ def rename_session(old: str, new: str) -> Edit:
 # --- applying them to this machine's file ----------------------------------------------------------------------------
 
 
-def change(edit: Edit) -> str | None:
-    """Apply `edit` to trust.yaml and write it back, each session ID followed by its current name; returns the
-    text before, for `restore` (None if there was no file)."""
+def comments(rules: Comment) -> Comment:
+    """What is written beside a key of a config file: what `rules` says of a rule of trust.yaml's `permissions`,
+    by its name, or a session's current name, by its ID."""
     c = Context.current()
-    return config.TRUST.change(c.trust.trust_file, edit, c.name_of)
+    return lambda key: rules(key) or c.name_of(key)
+
+
+def change(edit: Edit, rules: Comment) -> str | None:
+    """Apply `edit` to trust.yaml and write it back, each session ID followed by its current name and each rule
+    in `permissions` under what `rules` says of it; returns the text before, for `restore` (None if there was no
+    file)."""
+    return config.TRUST.change(Context.current().trust.trust_file, edit, comments(rules))
 
 
 def restore(before: str | None) -> None:
@@ -145,10 +153,10 @@ def restore(before: str | None) -> None:
     config.TRUST.restore(Context.current().trust.trust_file, before)
 
 
-def shown() -> str:
-    """trust.yaml as claudestra would write it now, from what it reads of it, with names current."""
+def shown(rules: Comment) -> str:
+    """trust.yaml as claudestra would write it now, from what it reads of it, with its comments current."""
     c = Context.current()
     read = config.TRUST.read(c.trust.trust_file)
     if read.value is None:
         raise Refused("; ".join(read.errors))
-    return config.TRUST.text(read.value, c.name_of)
+    return config.TRUST.text(read.value, comments(rules))

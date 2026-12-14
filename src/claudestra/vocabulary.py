@@ -42,6 +42,19 @@ class Kind(StrEnum):
         """How trust.yaml's `permissions` section names it."""
         return _KIND_SLUGS[self]
 
+    @property
+    def meaning(self) -> str:
+        """What it is, in a line, for whoever reads trust.yaml's `permissions` section."""
+        return _KIND_MEANING[self]
+
+
+_KIND_MEANING = {
+    Kind.HUMAN: "the user, at a terminal with no Claude session in between",
+    Kind.DEVICE: "a device scope: a machine's top manager",
+    Kind.FOLDER: "a manager: a staffer with folder scope",
+    Kind.UNSCOPED: "a session with no scope",
+    Kind.LOGIN: "claudestra's login unit",
+}
 
 _KIND_SLUGS = {
     Kind.HUMAN: "user",
@@ -79,11 +92,30 @@ class Relation(StrEnum):
         acts on itself and no rule allows no relation."""
         return None if self in (Relation.SELF, Relation.NONE) else self.value
 
+    @property
+    def meaning(self) -> str:
+        """What it is, in a line, for whoever reads trust.yaml's `permissions` section."""
+        return _RELATION_MEANING[self]
+
     @classmethod
     def named(cls) -> list[Relation]:
         """The relations a rule can be written in, in the order they are listed."""
         return [r for r in cls if r.slug is not None]
 
+
+_RELATION_MEANING = {
+    Relation.USER: "the user, at a terminal with no Claude session in between",
+    Relation.MANAGER: "a manager (folder scope), over a specialist in its folder",
+    Relation.D_MANAGER: "a device scope, over a manager",
+    Relation.D_UNMANAGED: "a device scope, over a specialist no manager holds",
+    Relation.D_MANAGED: "a device scope, over a specialist under a manager",
+    Relation.D_DEVICE: "a device scope, over another device scope",
+    Relation.D_VISITOR: "a device scope, over a staffer that lives on another machine",
+    Relation.D_OTHER: "a device scope, over a session not on the staff",
+    Relation.LOGIN_AUTOSTART: "claudestra's login unit, over a staffer it starts at login",
+    Relation.SELF: "a session, over itself",
+    Relation.NONE: "none of these",
+}
 
 _RELATION_PROSE = {
     Relation.USER: "user",
@@ -171,6 +203,15 @@ class Outcome(StrEnum):
     WOULD_STOP = "would stop"
     STOPPED = "stopped"
     FAILED = "failed"  # the action raised before it was done
+
+
+class Reply(StrEnum):
+    """What a session's plugin answers a request for a compaction or a records turn with (ops/compact.py)."""
+
+    COMPACTING = "compacting"  # it compacts the session, after the records turn where one was asked for
+    SKIPPED = "skipped"  # it does not, for the reason it gives
+    RECORDING = "recording"  # the records turn alone has begun
+    RECORDED = "recorded"  # and has ended
 
 
 class Mark(StrEnum):

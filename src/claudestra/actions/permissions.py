@@ -24,7 +24,7 @@ from ..caller import Caller, filed_under, transcript_problem
 from ..context import Context
 from ..errors import Refused
 from ..portable import given_folder
-from ..schema import Permission
+from ..schema import CASE, Permission
 from ..vocabulary import Kind, Relation, Scope, Tag
 
 
@@ -198,7 +198,7 @@ SESSION_GRANTABLE = frozenset(Relation.named()) - {Relation.USER, Relation.LOGIN
 
 
 def overrides(verb: str) -> tuple[frozenset[str], frozenset[str]]:
-    """What trust.yaml's `permissions` adds to the verb's rule and takes from it, as slugs."""
+    """What trust.yaml's `permissions` adds to the rule of that name and takes from it, as slugs."""
     o = Context.current().trust.permissions.get(verb, Permission())
     return frozenset(o.allow), frozenset(o.deny)
 
@@ -279,21 +279,27 @@ class Anyone:
 
 @dataclass(frozen=True)
 class SubRule:
-    """A rule an action applies in place of its own where a condition holds: rotating a staffer that trust.yaml
+    """A rule an action applies in place of its own in one case of its command: rotating a staffer that trust.yaml
     names is not rotating any other. The action declares it among its `sub_rules`, and `Action.authorize` applies
-    the first whose condition holds. It has a row of its own in trust.yaml's `permissions`, under `key`."""
+    the first whose condition holds. trust.yaml's `permissions` holds it under its command, by its `key`, and a
+    command names it as the two together (`name`)."""
 
     parent: str  # the verb of the action it is a rule of
-    key: str  # its name in trust.yaml's `permissions`, which a config already written depends on
-    label: str  # what it covers, in plain words, as `claudestra permissions list` shows it
+    key: str  # the case's short name, which a config already written depends on
+    label: str  # the case in plain words, read after the command: "staff rotate, <label>"
     rule: Relations | Kinds
     when: Callable[[Any], bool]  # its condition, asked of the action: a function named for what it asks
+
+    @property
+    def name(self) -> str:
+        """What names the rule: in `permissions allow`, in a refusal and in `permissions list`."""
+        return f"{self.parent}{CASE}{self.key}"
 
     def applies(self, action) -> bool:
         return self.when(action)
 
     def require(self, action) -> None:
-        self.rule.require(action, self.key)
+        self.rule.require(action, self.name)
 
 
 def changing() -> list[type]:
@@ -314,20 +320,41 @@ def changing() -> list[type]:
 
 
 def sub_rules() -> dict[str, SubRule]:
-    """Every sub-rule the actions declare, by its key."""
-    return {sub.key: sub for cls in changing() for sub in cls.sub_rules}
+    """Every sub-rule the actions declare, by its name."""
+    return {sub.name: sub for cls in changing() for sub in cls.sub_rules}
 
 
 def matrix() -> dict[str, Rule]:
     """Every action that changes something, by verb, with the rule it declares, and every sub-rule an action
-    declares, by its key. Two actions under one verb are one rule: they declare the same one."""
+    declares, by its name, which puts it after its command. Two actions under one verb are one rule: they declare
+    the same one."""
     found: dict[str, Rule] = {}
     for cls in changing():
         if found.setdefault(cls.verb, cls.who) is not cls.who:
             raise TypeError(f"{cls.__name__} declares another rule for {cls.verb!r} than the action it shares it with")
-    for key, sub in sub_rules().items():
-        found[key] = sub.rule
+    for name, sub in sub_rules().items():
+        found[name] = sub.rule
     return dict(sorted(found.items()))
+
+
+def default_slugs(rule: Rule) -> set[str]:
+    """Who a rule allows before the config changes it, as slugs."""
+    if isinstance(rule, Relations):
+        return {r.slug for r in rule.allowed if r.slug is not None}
+    if isinstance(rule, Kinds):
+        return {k.slug for k in rule.kinds}
+    return set()
+
+
+def described(name: str) -> str | None:
+    """What trust.yaml says above a rule in its `permissions`: for a sub-rule the case it covers, and for every
+    rule who may run it by default. None for anything that names no rule."""
+    rule = matrix().get(name)
+    if rule is None:
+        return None
+    sub = sub_rules().get(name)
+    case = f"{sub.parent}, {sub.label}. " if sub else ""
+    return f"{case}By default: {', '.join(sorted(default_slugs(rule))) or 'no one'}."
 
 
 def grantable_slugs(rule: Rule) -> tuple[set[str], set[str]]:
@@ -342,14 +369,15 @@ def grantable_slugs(rule: Rule) -> tuple[set[str], set[str]]:
 
 
 def permission_problems(permissions: dict[str, Permission]) -> list[str]:
-    """What in trust.yaml's `permissions` claudestra cannot apply: an action it does not know, a relation the
-    rule cannot be given or have taken, and the user taken from anything. Such an entry is ignored."""
+    """What in trust.yaml's `permissions`, given by each rule's name, claudestra cannot apply: a rule it does not
+    know, a relation the rule cannot be given or have taken, and the user taken from anything. Such an entry is
+    ignored."""
     rules = matrix()
     out = []
     for verb, entry in permissions.items():
         rule = rules.get(verb)
         if rule is None:
-            out.append(f"trust.yaml: permissions: {verb}: no such action; `claudestra permissions list` lists them")
+            out.append(f"trust.yaml: permissions: {verb}: no such rule; `claudestra permissions list` lists them")
             continue
         may_add, may_take = grantable_slugs(rule)
         for slug in entry.allow:

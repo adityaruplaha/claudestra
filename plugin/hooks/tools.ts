@@ -1,13 +1,19 @@
 // claudestra's commands as tools the model calls, `mcp__claudestra__<name>`, each running the CLI, which
-// stays the one implementation (docs/architecture.md §10): typed arguments, and a tool each that permission rules can
+// stays the one implementation (docs/architecture.md §1): typed arguments, and a tool each that permission rules can
 // allow or deny on its own. The reading tools print the command's JSON. Every command a session may run is a
 // tool; what is the user's alone (purging the trash, preferences, permissions, machines, migrating the
 // config) and what needs a terminal (attach, setup) stay on the command line, where claudestra refuses a
-// session anyway. The tools sessions use most go in the prompt's tool list (`deferred: false`); the rest wait
-// behind ToolSearch, so a session that never uses claudestra pays little for them.
+// session anyway (ABSENT). The tools sessions use most go in the prompt's tool list (`deferred: false`); the rest
+// wait behind ToolSearch, so a session that never uses claudestra pays little for them.
+//
+// A tool is built from the command line's own description of its command (commands.ts): each input's flag, its
+// place among the arguments, its type and its choices are the command's, and what is written here is only what
+// the command line cannot say: the tool's name, what the model is told, and which of the command's parameters
+// it offers. A tool that names a parameter its command lacks, or leaves one unaccounted for, fails as it is built.
 //
 // Arguments become argv, never a shell line, and every value a person or model gives follows `--` or an
 // option, so none can pose as an option.
+import { type Command, COMMANDS, GLOBAL, type Parameter } from './commands'
 
 type Input = Record<string, unknown>
 
@@ -26,573 +32,651 @@ export const RUN_MS = 120_000
 export const LONG_MS = 600_000
 const LONG_S = 540 // what a waiting tool gives the CLI at most, leaving time to stop or start after
 
-const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
-const opt = (flag: string, v: unknown): string[] => (str(v) === undefined ? [] : [flag, str(v)!])
-const flag = (name: string, v: unknown): string[] => (v === true ? [name] : [])
-const positional = (v: unknown): string[] => (str(v) === undefined ? [] : ['--', str(v)!])
-const positionals = (...vs: unknown[]): string[] => {
-  const given = vs.flatMap(v => (Array.isArray(v) ? v : [v])).filter(v => str(v) !== undefined) as string[]
-  return given.length ? ['--', ...given] : []
+// What the model is told of an input, beyond what its parameter says.
+type Told = {
+  description?: string
+  enum?: string[] // the values a parameter takes, where the command line checks them itself and names no choices
+  minItems?: number
 }
-const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
-const numOpt = (flag: string, v: unknown): string[] => (num(v) === undefined ? [] : [flag, String(num(v))])
-// A wait the CLI is given, never past what the hooks module lets it run.
-const waitFor = (v: unknown): string[] => ['--timeout', String(Math.min(num(v) ?? LONG_S, LONG_S))]
 
-const SESSION = {
-  type: 'string',
+// An input: one of its command's parameters, under the input's own name unless `parameter` names another.
+type Given = Told & {
+  parameter?: string
+  one?: boolean // a single value, for a parameter that takes many
+  empty?: boolean // an empty string is a value too
+}
+
+// A tool as it is written here; `build` makes the Tool from it and its command.
+type Spec = {
+  name: string
+  command: string // the words that run it
+  description: string
+  // read: its JSON, where the command has a JSON form. change: it changes something, so no question is asked,
+  // and `dry_run` says what it would do. text: its output as the command prints it.
+  kind: 'read' | 'change' | 'text'
+  changedBy?: string[] // for a read: the inputs that, given, make it a change
+  always?: string[] // flags of the command the tool always passes
+  waits?: boolean // it waits on a session: the command's --timeout is given, inside what the hooks module allows
+  inputs?: Record<string, Given>
+  required?: string[]
+  without?: Record<string, string> // the command's parameters it does not offer, each with why
+  deferred?: boolean
+  reports?: boolean
+}
+
+const SESSION: Given = {
   description: "A session: a staffer's name, a full session ID or an 8+ character prefix, or a title.",
 }
-const SESSIONS = { type: 'array', items: SESSION, minItems: 1, description: 'One or more sessions.' }
-const STAFFER = { type: 'string', description: "A staffer: its name, or its session's ID or an 8+ character prefix." }
-const FOLDER = { type: 'string', description: 'A folder, absolute or starting with ~.' }
-const TIMEOUT = { type: 'number', description: `Seconds to wait, at most ${LONG_S}.` }
-const ITEM = { type: 'string', description: "An open item's ULID, or its last 6 or more characters." }
-const STATE = { type: 'string', enum: ['open', 'waiting', 'blocked'] }
-const EFFORT = { type: 'string', enum: ['low', 'medium', 'high', 'xhigh', 'max'] }
-const WAITING_ON = { type: 'string', description: "user, upstream, a staffer's name, or none." }
-const object = (properties: Record<string, unknown>, required: string[] = []) => ({
-  type: 'object',
-  properties,
-  required,
-  additionalProperties: false,
-})
+const SESSIONS: Given = {
+  description: "One or more sessions: each a staffer's name, a full session ID or an 8+ character prefix, or a title.",
+  minItems: 1,
+}
+const STAFFER: Given = { description: "A staffer: its name, or its session's ID or an 8+ character prefix." }
+const FOLDER: Given = { description: 'A folder, absolute or starting with ~.' }
+const TIMEOUT: Given = { description: `Seconds to wait, at most ${LONG_S}.` }
+const ITEM: Given = { description: "An open item's ULID, or its last 6 or more characters." }
+const STATE: Given = { enum: ['open', 'waiting', 'blocked'] }
+const WAITING_ON: Given = { description: "user, upstream, a staffer's name, or none." }
+const RECENT: Given = { description: 'Refuse one whose session was written within this many minutes; 10 unless given.' }
+const DRY_RUN = 'dry_run'
+const CLAUDE = { claude: "which claude a session runs is the user's to say" }
 
-export const TOOLS: Tool[] = [
+// The commands with no tool, each with why.
+const USERS = "the user's alone"
+const TERMINAL = 'needs a terminal'
+const PLUGINS = 'the plugin runs it itself when a session starts'
+export const ABSENT: Record<string, string> = {
+  help: 'the tools describe themselves',
+  version: 'the plugin asks for the version itself',
+  autostart: "the login unit's",
+  setup: TERMINAL,
+  uninstall: USERS,
+  'session attach': TERMINAL,
+  'session send': USERS,
+  'session fetch': USERS,
+  'trash purge': USERS,
+  'machine add': USERS,
+  'machine remove': USERS,
+  'permissions allow': USERS,
+  'permissions deny': USERS,
+  'permissions edit': USERS,
+  'permissions reset': USERS,
+  'preferences set': USERS,
+  'config migrate': USERS,
+  'install login-unit': USERS,
+  'install guard': PLUGINS,
+  'install remote-control': USERS,
+  'install completion': PLUGINS,
+}
+
+const SPECS: Spec[] = [
   {
     name: 'whoami',
+    command: 'whoami',
+    kind: 'read',
     deferred: false,
     description:
       'Who claudestra takes this session to be, as the process chain shows it: its kind (device or folder ' +
       'scope, a specialist, or a session off the staff), who manages it, and what it may start, stop, type ' +
       'into, rename, move and dismiss. JSON.',
-    inputSchema: object({}),
-    argv: () => ['whoami', '--json'],
+    without: { chain: 'the JSON always holds the chain' },
   },
   {
     name: 'show',
+    command: 'session show',
+    kind: 'read',
     deferred: false,
     description: 'One session in full: its names, staff file, scope, folder, state, runs and jobs. JSON.',
-    inputSchema: object({ session: SESSION }, ['session']),
-    argv: i => ['session', 'show', '--json', ...positional(i.session)],
+    inputs: { session: SESSION },
+    required: ['session'],
   },
   {
     name: 'summary',
+    command: 'session summary',
+    kind: 'read',
     deferred: false,
     description:
       'Whether a session is finished: the prompts the user typed, a count of what other sessions relayed, ' +
       'its subagents and compactions, and its last reply. JSON.',
-    inputSchema: object(
-      { session: SESSION, reply_chars: { type: 'number', description: 'How much of its last reply to show.' } },
-      ['session'],
-    ),
-    argv: i => ['session', 'summary', '--json', ...numOpt('--reply-chars', i.reply_chars), ...positional(i.session)],
+    inputs: {
+      session: { ...SESSION, parameter: 'sessions', one: true },
+      reply_chars: { description: 'How much of its last reply to show.' },
+    },
+    required: ['session'],
   },
   {
     name: 'session_list',
+    command: 'session list',
+    kind: 'read',
     deferred: false,
     description: 'Every session on this machine, staffers first, then running ones: state, folder, last active. JSON.',
-    inputSchema: object({}),
-    argv: () => ['session', 'list', '--json'],
   },
   {
     name: 'staff_list',
+    command: 'staff list',
+    kind: 'read',
     deferred: false,
     description:
       "The staff on every machine: each staffer's name, session, scope, the machine it lives on and its folder. JSON.",
-    inputSchema: object({
-      scope: { type: 'string', description: 'device, folder, or both, comma-separated.' },
-      resident: { type: 'boolean', description: 'Those living on this machine.' },
-      non_resident: { type: 'boolean', description: 'Those living on another machine with a folder here.' },
-      visitors: { type: 'boolean', description: 'Those from another machine with no folder here.' },
-      tree: { type: 'boolean', description: 'Who manages whom on this machine.' },
-    }),
-    argv: i => [
-      'staff',
-      'list',
-      '--json',
-      ...opt('--scope', i.scope),
-      ...flag('--resident', i.resident),
-      ...flag('--non-resident', i.non_resident),
-      ...flag('--visitors', i.visitors),
-      ...flag('--tree', i.tree),
-    ],
+    inputs: {
+      scope: { description: 'device, folder, or both, comma-separated.' },
+      resident: { description: 'Those living on this machine.' },
+      non_resident: { description: 'Those living on another machine with a folder here.' },
+      visitors: { description: 'Those from another machine with no folder here.' },
+      tree: { description: 'Who manages whom on this machine.' },
+    },
   },
   {
     name: 'open_items_list',
+    command: 'open-items list',
+    kind: 'read',
     deferred: false,
     description:
       "A project's open items: a manager's own, or those a specialist holds; with no session, this " +
       "session's. `all` lists every manager's, which the user asks for only as 'across everything'. JSON.",
-    inputSchema: object({ session: SESSION, all: { type: 'boolean' }, waiting_on: WAITING_ON }),
-    argv: i => [
-      'open-items',
-      'list',
-      '--json',
-      ...flag('--all', i.all),
-      ...opt('--waiting-on', i.waiting_on),
-      ...positional(i.session),
-    ],
+    inputs: { all: { parameter: 'everything' }, waiting_on: WAITING_ON, session: SESSION },
   },
   {
     name: 'permissions',
+    command: 'permissions list',
+    kind: 'read',
     deferred: false,
     description:
       'Who may take each action that changes something, as the rules stand: on a session, by the ' +
       "caller's relation to it; otherwise, by the caller's kind. JSON.",
-    inputSchema: object({}),
-    argv: () => ['permissions', 'list', '--json'],
   },
   {
     name: 'open_items_add',
+    command: 'open-items add',
+    kind: 'change',
     deferred: false,
     description:
       "Add an open item to a manager's project: this manager's own, or with `manager`, one this session may " +
       'add to. An item is a summary and a pointer; the detail stays where `where` says.',
-    inputSchema: object(
-      {
-        title: { type: 'string', description: 'What is open, in a line.' },
-        description: { type: 'string' },
-        state: STATE,
-        waiting_on: WAITING_ON,
-        held_by: { type: 'string', description: 'The specialist in the project holding it.' },
-        where: { type: 'string', description: 'Where the project tracks it in detail.' },
-        manager: { type: 'string', description: 'The manager whose project it is; this session, for a manager.' },
-      },
-      ['title'],
-    ),
-    argv: i => [
-      'open-items',
-      'add',
-      '--yes',
-      ...opt('--description', i.description),
-      ...opt('--state', i.state),
-      ...opt('--waiting-on', i.waiting_on),
-      ...opt('--held-by', i.held_by),
-      ...opt('--where', i.where),
-      ...opt('--manager', i.manager),
-      ...positional(i.title),
-    ],
+    inputs: {
+      title: { description: 'What is open, in a line.' },
+      description: {},
+      state: STATE,
+      waiting_on: WAITING_ON,
+      held_by: { description: 'The specialist in the project holding it.' },
+      where: { description: 'Where the project tracks it in detail.' },
+      manager: { description: 'The manager whose project it is; this session, for a manager.' },
+    },
+    required: ['title'],
   },
   {
     name: 'open_items_update',
+    command: 'open-items update',
+    kind: 'change',
     deferred: false,
     description: "Change an open item's title, description, state, what it waits on, or where it is tracked.",
-    inputSchema: object(
-      {
-        item: ITEM,
-        title: { type: 'string' },
-        description: { type: 'string' },
-        state: STATE,
-        waiting_on: WAITING_ON,
-        where: { type: 'string' },
-      },
-      ['item'],
-    ),
-    argv: i => [
-      'open-items',
-      'update',
-      '--yes',
-      ...opt('--title', i.title),
-      ...opt('--description', i.description),
-      ...opt('--state', i.state),
-      ...opt('--waiting-on', i.waiting_on),
-      ...opt('--where', i.where),
-      ...positional(i.item),
-    ],
+    inputs: { item: ITEM, title: {}, description: {}, state: STATE, waiting_on: WAITING_ON, where: {} },
+    required: ['item'],
   },
   {
     name: 'open_items_delete',
+    command: 'open-items delete',
+    kind: 'change',
     deferred: false,
     description: 'Delete an open item, once its manager has checked the work is done.',
-    inputSchema: object({ item: ITEM }, ['item']),
-    argv: i => ['open-items', 'delete', '--yes', ...positional(i.item)],
+    inputs: { item: ITEM },
+    required: ['item'],
   },
   // Behind ToolSearch from here on.
   {
     name: 'doctor',
-    description:
-      "Check the facts about Claude Code that claudestra relies on, or only the checks named; `deep` reads " +
-      'every transcript. JSON.',
-    inputSchema: object({ names: { type: 'array', items: { type: 'string' } }, deep: { type: 'boolean' } }),
-    argv: i => ['doctor', '--json', ...flag('--deep', i.deep), ...positionals(i.names)],
+    command: 'doctor',
+    kind: 'read',
     reports: true,
+    description:
+      'Check the facts about Claude Code that claudestra relies on, or only the checks named; `deep` reads ' +
+      'every transcript. JSON.',
+    inputs: { names: {}, deep: {} },
   },
   {
     name: 'audit',
+    command: 'audit',
+    kind: 'read',
+    changedBy: ['fix'],
+    reports: true,
     description:
       "What is out of order in claudestra's records and Claude Code's, or only the reports named; `fix` " +
       'fixes what claudestra can fix safely.',
-    inputSchema: object({ reports: { type: 'array', items: { type: 'string' } }, fix: { type: 'boolean' } }),
-    argv: i => [
-      'audit',
-      ...(i.fix === true ? ['--yes', '--fix'] : ['--json']),
-      ...positionals(i.reports),
-    ],
-    reports: true,
+    inputs: { reports: {}, fix: {} },
   },
   {
     name: 'log',
-    description: "What claudestra has done, newest last, or only what it did to one session. JSON.",
-    inputSchema: object({ session: SESSION, last: { type: 'number', description: 'How many entries.' } }),
-    argv: i => ['log', '--json', ...numOpt('--last', i.last), ...positional(i.session)],
+    command: 'log',
+    kind: 'read',
+    description: 'What claudestra has done, newest last, or only what it did to one session. JSON.',
+    inputs: { session: SESSION, last: { description: 'How many entries.' } },
   },
   {
     name: 'session_start',
+    command: 'session start',
+    kind: 'change',
     description:
       "Start (resume) stopped sessions in claudestra's tmux, from the folders they are filed under. A staffer " +
       'with a rotation pending is not resumed: its start carries the rotation out.',
-    inputSchema: object(
-      { sessions: SESSIONS, effort: { ...EFFORT, description: 'How hard they think from this start on; default: as before.' } },
-      ['sessions'],
-    ),
-    argv: i => ['session', 'start', '--yes', ...opt('--effort', i.effort), ...positionals(i.sessions)],
+    inputs: {
+      sessions: SESSIONS,
+      effort: { description: 'How hard they think from this start on; default: as before.' },
+    },
+    required: ['sessions'],
+    without: CLAUDE,
   },
   {
     name: 'session_stop',
+    command: 'session stop',
+    kind: 'change',
+    waits: true,
     description:
       "Stop sessions running in claudestra's tmux, keeping their conversations. A running staffer first brings " +
       'its records up to date in a turn of its own; `compact` compacts it after that turn (the default where the ' +
       "user's `compact-when` is `every-stop`). One in the middle of a turn is refused: `session_wait` for it " +
       'first; `force` stops it at once with no records turn.',
-    inputSchema: object({ sessions: SESSIONS, compact: { type: 'boolean' }, force: { type: 'boolean' } }, ['sessions']),
-    argv: i => [
-      'session', 'stop', '--yes', ...waitFor(undefined), ...flag('--compact', i.compact), ...flag('--force', i.force),
-      ...positionals(i.sessions),
-    ],
-    timeoutMs: LONG_MS,
+    inputs: { sessions: SESSIONS, compact: {}, force: {} },
+    required: ['sessions'],
   },
   {
     name: 'session_restart',
+    command: 'session restart',
+    kind: 'change',
+    waits: true,
     description:
       "Stop and start sessions in claudestra's tmux; the stop is `session_stop`'s, records turn included. A staffer " +
       'with a rotation pending starts its new session instead of resuming. `outdated` adds every running staffer on ' +
       'an older Claude Code than a start would run, except one whose session was written within `recent_minutes` ' +
       '(10 unless given), which may be in use; give `sessions`, `outdated` or both.',
-    inputSchema: object({
+    inputs: {
       sessions: SESSIONS,
-      compact: { type: 'boolean' },
-      force: { type: 'boolean' },
-      outdated: { type: 'boolean' },
-      recent_minutes: { type: 'number' },
-      effort: { ...EFFORT, description: 'How hard they think from this start on; default: as before.' },
-    }),
-    argv: i => [
-      'session', 'restart', '--yes', ...waitFor(undefined), ...flag('--compact', i.compact), ...flag('--force', i.force),
-      ...flag('--outdated', i.outdated), ...numOpt('--recent-minutes', i.recent_minutes), ...opt('--effort', i.effort),
-      ...positionals(i.sessions),
-    ],
-    timeoutMs: LONG_MS,
+      compact: {},
+      force: {},
+      outdated: {},
+      recent_minutes: {},
+      effort: { description: 'How hard they think from this start on; default: as before.' },
+    },
+    without: CLAUDE,
   },
   {
     name: 'session_type',
+    command: 'session type',
+    kind: 'change',
     description:
       "Type text into an idle session running in claudestra's tmux, as if at its prompt; brief a running " +
       'staffer by message instead, and use this for one that no message reaches.',
-    inputSchema: object({ session: SESSION, text: { type: 'string' } }, ['session', 'text']),
-    argv: i => ['session', 'type', '--yes', ...positionals(i.session, i.text)],
+    inputs: { session: SESSION, text: {} },
+    required: ['session', 'text'],
   },
   {
     name: 'session_peek',
+    command: 'session peek',
+    kind: 'read',
     description: "The end of a running session's screen, as lines: often a question or prompt waiting on the user. JSON.",
-    inputSchema: object({ session: SESSION, lines: { type: 'number' } }, ['session']),
-    argv: i => ['session', 'peek', '--json', ...numOpt('--lines', i.lines), ...positional(i.session)],
+    inputs: { session: SESSION, lines: {} },
+    required: ['session'],
   },
   {
     name: 'session_wait',
+    command: 'session wait',
+    kind: 'text',
+    waits: true,
     description: `Wait until sessions are idle or stopped, for at most \`timeout\` seconds (${LONG_S} at most).`,
-    inputSchema: object({ sessions: SESSIONS, timeout: TIMEOUT }, ['sessions']),
-    argv: i => ['session', 'wait', ...waitFor(i.timeout), ...positionals(i.sessions)],
-    timeoutMs: LONG_MS,
+    inputs: { sessions: SESSIONS, timeout: TIMEOUT },
+    required: ['sessions'],
   },
   {
     name: 'session_compact',
+    command: 'session compact',
+    kind: 'change',
+    waits: true,
     description:
       "Compact a session: a running staffer through claudestra's plugin, which has it bring its records up to " +
       'date first; a stopped one is resumed only to compact it, which costs its context twice. `force` ' +
       'compacts however little it holds.',
-    inputSchema: object(
-      { session: SESSION, instructions: { type: 'string' }, timeout: TIMEOUT, force: { type: 'boolean' } },
-      ['session'],
-    ),
-    argv: i => [
-      'session',
-      'compact',
-      '--yes',
-      ...waitFor(i.timeout),
-      ...flag('--force', i.force),
-      ...positionals(i.session, i.instructions),
-    ],
-    timeoutMs: LONG_MS,
+    inputs: { session: SESSION, instructions: {}, timeout: TIMEOUT, force: {} },
+    required: ['session'],
+    without: CLAUDE,
   },
   {
     name: 'session_spawn',
+    command: 'session spawn',
+    kind: 'change',
+    always: ['--staff'], // a session's spawn is always hired
     description:
-      "Start a new session in a folder, hired as a specialist: give its staff name, what it works on, and " +
+      'Start a new session in a folder, hired as a specialist: give its staff name, what it works on, and ' +
       'its first prompt.',
-    inputSchema: object(
-      {
-        folder: FOLDER,
-        name: { type: 'string', description: 'Its staff name.' },
-        description: { type: 'string', description: 'What it works on.' },
-        prompt: { type: 'string', description: 'Its first prompt: the brief.' },
-        model: { type: 'string', description: "The model it runs on, as claude --model takes it; default: claude's." },
-        effort: { ...EFFORT, description: "How hard it thinks, as claude --effort takes it; default: claude's." },
-      },
-      ['folder', 'name', 'description', 'prompt'],
-    ),
-    argv: i => [
-      'session',
-      'spawn',
-      '--yes',
-      '--staff',
-      ...opt('--name', i.name),
-      ...opt('--description', i.description),
-      ...opt('--prompt', i.prompt),
-      ...opt('--model', i.model),
-      ...opt('--effort', i.effort),
-      ...positional(i.folder),
-    ],
+    inputs: {
+      folder: FOLDER,
+      name: { description: 'Its staff name.' },
+      description: { description: 'What it works on.' },
+      prompt: { description: 'Its first prompt: the brief.' },
+      model: { description: "The model it runs on, as claude --model takes it; default: claude's." },
+      effort: { description: "How hard it thinks, as claude --effort takes it; default: claude's." },
+    },
+    required: ['folder', 'name', 'description', 'prompt'],
+    without: CLAUDE,
   },
   {
     name: 'session_rename',
+    command: 'session rename',
+    kind: 'change',
     description: "Rename a session; a staffer's staff file follows.",
-    inputSchema: object({ session: SESSION, name: { type: 'string' } }, ['session', 'name']),
-    argv: i => ['session', 'rename', '--yes', ...positionals(i.session, i.name)],
+    inputs: { session: SESSION, name: {} },
+    required: ['session', 'name'],
   },
   {
     name: 'session_move',
+    command: 'session move',
+    kind: 'change',
     description:
-      "Move a stopped session to another folder on this machine, rewriting where Claude Code files it; " +
+      'Move a stopped session to another folder on this machine, rewriting where Claude Code files it; ' +
       "`copy_memory` copies the project's memory too, adding only.",
-    inputSchema: object(
-      {
-        session: SESSION,
-        folder: FOLDER,
-        exact: { type: 'boolean', description: 'Rewrite only paths equal to its folder, not those beneath.' },
-        copy_memory: { type: 'boolean' },
-      },
-      ['session', 'folder'],
-    ),
-    argv: i => [
-      'session',
-      'move',
-      '--yes',
-      ...flag('--exact', i.exact),
-      ...flag('--copy-memory', i.copy_memory),
-      ...positionals(i.session, i.folder),
-    ],
+    inputs: {
+      session: SESSION,
+      folder: FOLDER,
+      from: { parameter: 'src', description: 'The folder it is filed under, where that cannot be told without it.' },
+      exact: { description: 'Rewrite only paths equal to its folder, not those beneath.' },
+      copy_memory: {},
+    },
+    required: ['session', 'folder'],
   },
   {
     name: 'staff_hire',
+    command: 'staff hire',
+    kind: 'change',
     description: 'Put a session on the staff, with a staff name, its folder and what it works on.',
-    inputSchema: object(
-      { session: SESSION, name: { type: 'string' }, folder: FOLDER, description: { type: 'string' } },
-      ['session', 'name', 'description'],
-    ),
-    argv: i => [
-      'staff',
-      'hire',
-      '--yes',
-      ...opt('--name', i.name),
-      ...opt('--folder', i.folder),
-      ...opt('--description', i.description),
-      ...positional(i.session),
-    ],
+    inputs: { session: SESSION, name: {}, folder: FOLDER, description: {} },
+    required: ['session', 'name', 'description'],
   },
   {
     name: 'staff_dismiss',
+    command: 'staff dismiss',
+    kind: 'change',
     description: 'Take a stopped staffer off the staff; its session and conversation are kept.',
-    inputSchema: object({ staffer: STAFFER }, ['staffer']),
-    argv: i => ['staff', 'dismiss', '--yes', ...positional(i.staffer)],
+    inputs: { staffer: STAFFER },
+    required: ['staffer'],
   },
   {
     name: 'staff_rotate',
+    command: 'staff rotate',
+    kind: 'change',
     description:
       'Log a rotation for a stopped staffer, which its next start carries out: a new session takes its place, ' +
       'keeping its staff entry, scope and autostart, and the old one goes to the trash. Give the brief (where its ' +
       'work stands) and why, for its history; logging again replaces it, and `cancel` drops it. A running ' +
       'staffer is refused: stop it first.',
-    inputSchema: object(
-      {
-        staffer: STAFFER,
-        prompt: { type: 'string' },
-        reason: { type: 'string' },
-        cancel: { type: 'boolean' },
-        model: { type: 'string', description: "The model its new session runs on; default: claude's." },
-        effort: { ...EFFORT, description: "How hard its new session thinks; default: claude's." },
-      },
-      ['staffer'],
-    ),
-    argv: i => [
-      'staff',
-      'rotate',
-      '--yes',
-      ...opt('--prompt', i.prompt),
-      ...opt('--reason', i.reason),
-      ...opt('--model', i.model),
-      ...opt('--effort', i.effort),
-      ...flag('--cancel', i.cancel),
-      ...positional(i.staffer),
-    ],
+    inputs: {
+      staffer: STAFFER,
+      prompt: {},
+      reason: {},
+      model: { description: "The model its new session runs on; default: claude's." },
+      effort: { description: "How hard its new session thinks; default: claude's." },
+      cancel: {},
+      recent_minutes: RECENT,
+    },
+    required: ['staffer'],
   },
   {
     name: 'staff_describe',
+    command: 'staff describe',
+    kind: 'change',
     description: 'Change what a staffer works on, as its staff file says.',
-    inputSchema: object({ staffer: STAFFER, description: { type: 'string' } }, ['staffer', 'description']),
-    argv: i => ['staff', 'describe', '--yes', ...positionals(i.staffer, i.description)],
+    inputs: { staffer: STAFFER, description: {} },
+    required: ['staffer', 'description'],
   },
   {
     name: 'staff_scope',
+    command: 'staff scope',
+    kind: 'read',
+    changedBy: ['value'],
     description:
       "A staffer's scope, or with `value` a change to it (device, folder or none), where the user has delegated it.",
-    inputSchema: object({ staffer: STAFFER, value: { type: 'string', enum: ['device', 'folder', 'none'] } }, ['staffer']),
-    argv: i => ['staff', 'scope', str(i.value) ? '--yes' : '--json', ...positionals(i.staffer, i.value)],
+    inputs: { staffer: STAFFER, value: { enum: ['device', 'folder', 'none'] } },
+    required: ['staffer'],
   },
   {
     name: 'staff_autostart',
+    command: 'staff autostart',
+    kind: 'read',
+    changedBy: ['value'],
     description:
       'Whether a staffer starts at login, or with `value` (on or off) a change to it, where the user has delegated it.',
-    inputSchema: object(
-      { staffer: STAFFER, value: { type: 'string', enum: ['on', 'off'] }, machine: { type: 'string' } },
-      ['staffer'],
-    ),
-    argv: i => [
-      'staff',
-      'autostart',
-      str(i.value) ? '--yes' : '--json',
-      ...opt('--machine', i.machine),
-      ...positionals(i.staffer, i.value),
-    ],
+    inputs: { staffer: STAFFER, value: { enum: ['on', 'off'] }, machine: {} },
+    required: ['staffer'],
   },
   {
     name: 'staff_history_list',
+    command: 'staff history list',
+    kind: 'read',
     description: 'The sessions a staffer had before, oldest first, with when and why each was given up. JSON.',
-    inputSchema: object({ staffer: STAFFER }, ['staffer']),
-    argv: i => ['staff', 'history', 'list', '--json', ...positional(i.staffer)],
+    inputs: { staffer: STAFFER },
+    required: ['staffer'],
   },
   {
     name: 'staff_history_add',
+    command: 'staff history add',
+    kind: 'change',
     description: "Record a session a staffer gave up, as a spawn and a dismissal leave it, in the staffer's history.",
-    inputSchema: object(
-      { staffer: STAFFER, session: SESSION, at: { type: 'string' }, reason: { type: 'string' } },
-      ['staffer', 'session'],
-    ),
-    argv: i => [
-      'staff',
-      'history',
-      'add',
-      '--yes',
-      ...opt('--at', i.at),
-      ...opt('--reason', i.reason),
-      ...positionals(i.staffer, i.session),
-    ],
+    inputs: { staffer: STAFFER, session: SESSION, at: {}, reason: {} },
+    required: ['staffer', 'session'],
   },
   {
     name: 'staff_local_folder_assign',
+    command: 'staff local-folder assign',
+    kind: 'change',
     description: 'Give a staffer that lives on another machine a folder on this one.',
-    inputSchema: object({ staffer: STAFFER, folder: FOLDER }, ['staffer', 'folder']),
-    argv: i => ['staff', 'local-folder', 'assign', '--yes', ...positionals(i.staffer, i.folder)],
+    inputs: { staffer: STAFFER, folder: FOLDER },
+    required: ['staffer', 'folder'],
   },
   {
     name: 'staff_local_folder_remove',
+    command: 'staff local-folder remove',
+    kind: 'change',
     description: "Take away a staffer's folder on this machine, where it lives on another.",
-    inputSchema: object({ staffer: STAFFER }, ['staffer']),
-    argv: i => ['staff', 'local-folder', 'remove', '--yes', ...positional(i.staffer)],
+    inputs: { staffer: STAFFER },
+    required: ['staffer'],
   },
   {
     name: 'staff_local_folder_list_missing',
+    command: 'staff local-folder list-missing',
+    kind: 'read',
     description: 'The staffers from other machines with no folder on this one. JSON.',
-    inputSchema: object({}),
-    argv: () => ['staff', 'local-folder', 'list-missing', '--json'],
   },
   {
     name: 'tags',
+    command: 'tags',
+    kind: 'read',
+    changedBy: ['add', 'remove', 'set'],
     description:
       'What is tagged (machine-bound, folder-bound, no-trash, no-purge), or with `targets` and one of add, ' +
       "remove or set (comma-separated tags), a change to folders' or sessions' tags, where the user allows it.",
-    inputSchema: object({
-      targets: { type: 'array', items: { type: 'string' } },
-      add: { type: 'string' },
-      remove: { type: 'string' },
-      set: { type: 'string' },
-      folder: { type: 'boolean', description: 'Take the targets as folders.' },
-      session: { type: 'boolean', description: 'Take the targets as sessions.' },
-    }),
-    argv: i => [
-      'tags',
-      ...(str(i.add) ?? str(i.remove) ?? (typeof i.set === 'string' ? i.set : undefined)) === undefined
-        ? ['--json']
-        : ['--yes'],
-      ...opt('--add', i.add),
-      ...opt('--remove', i.remove),
-      ...(typeof i.set === 'string' ? ['--set', i.set] : []),
-      ...flag('--folder', i.folder),
-      ...flag('--session', i.session),
-      ...positionals(i.targets),
-    ],
+    inputs: {
+      targets: {},
+      add: {},
+      remove: {},
+      set: { parameter: 'set_', empty: true },
+      folder: { description: 'Take the targets as folders.' },
+      session: { description: 'Take the targets as sessions.' },
+      machine: { description: 'The machine whose folders they are, as trust.yaml names it; default: this one.' },
+    },
   },
   {
     name: 'open_items_get',
+    command: 'open-items get',
+    kind: 'read',
     description: 'One open item in full. JSON.',
-    inputSchema: object({ item: ITEM }, ['item']),
-    argv: i => ['open-items', 'get', '--json', ...positional(i.item)],
+    inputs: { item: ITEM },
+    required: ['item'],
   },
   {
     name: 'open_items_search',
-    description: "Open items whose title or description holds the text: this session's project's, or with `all` every one. JSON.",
-    inputSchema: object({ text: { type: 'string' }, session: SESSION, all: { type: 'boolean' } }, ['text']),
-    argv: i => ['open-items', 'search', '--json', ...flag('--all', i.all), ...positionals(i.text, i.session)],
+    command: 'open-items search',
+    kind: 'read',
+    description:
+      "Open items whose title or description holds the text: this session's project's, or with `all` every one. JSON.",
+    inputs: { text: {}, session: SESSION, all: { parameter: 'everything' } },
+    required: ['text'],
   },
   {
     name: 'open_items_reassign',
+    command: 'open-items reassign',
+    kind: 'change',
     description: "Move an open item to another manager's project, or to a specialist in it.",
-    inputSchema: object({ item: ITEM, to: { type: 'string', description: 'A manager or specialist.' } }, ['item', 'to']),
-    argv: i => ['open-items', 'reassign', '--yes', ...positionals(i.item, i.to)],
+    inputs: { item: ITEM, to: { description: 'A manager or specialist.' } },
+    required: ['item', 'to'],
   },
   {
     name: 'trash_list',
+    command: 'trash list',
+    kind: 'read',
     description: "claudestra's trash: each entry, when it was trashed and why. JSON.",
-    inputSchema: object({}),
-    argv: () => ['trash', 'list', '--json'],
   },
   {
     name: 'trash_add',
+    command: 'trash add',
+    kind: 'change',
     description: 'Move stopped sessions off the staff to the trash, where trash_restore finds them.',
-    inputSchema: object({ sessions: SESSIONS }, ['sessions']),
-    argv: i => ['trash', 'add', '--yes', ...positionals(i.sessions)],
+    inputs: { sessions: SESSIONS, recent_minutes: RECENT },
+    required: ['sessions'],
   },
   {
     name: 'trash_restore',
+    command: 'trash restore',
+    kind: 'change',
     description: 'Put a trashed session back where it was.',
-    inputSchema: object({ entry: { type: 'string', description: 'A trash entry, as trash_list names it.' } }, ['entry']),
-    argv: i => ['trash', 'restore', '--yes', ...positional(i.entry)],
+    inputs: { entry: { description: 'A trash entry, as trash_list names it.' } },
+    required: ['entry'],
   },
   {
     name: 'machine_list',
+    command: 'machine list',
+    kind: 'read',
     description: "The machines in claudestra's config, and the staffers living on each. JSON.",
-    inputSchema: object({}),
-    argv: () => ['machine', 'list', '--json'],
   },
   {
     name: 'preferences_list',
-    description: "The user's choices about how sessions work for them; follow them, and ask where one is not chosen. JSON.",
-    inputSchema: object({}),
-    argv: () => ['preferences', 'list', '--json'],
+    command: 'preferences list',
+    kind: 'read',
+    description:
+      "The user's choices about how sessions work for them; follow them, and ask where one is not chosen. JSON.",
   },
   {
     name: 'config_show',
+    command: 'config show',
+    kind: 'read',
     description: 'trust.yaml as claudestra reads it.',
-    inputSchema: object({}),
-    argv: () => ['config', 'show'],
   },
   {
     name: 'config_check',
-    description: "trust.yaml, the staff files and the preferences, checked against this machine. JSON.",
-    inputSchema: object({}),
-    argv: () => ['config', 'check', '--json'],
+    command: 'config check',
+    kind: 'read',
+    description: 'trust.yaml, the staff files and the preferences, checked against this machine. JSON.',
   },
 ]
+
+const text = (v: unknown, empty = false): string | undefined =>
+  typeof v === 'string' && (empty || v !== '') ? v : undefined
+const count = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
+
+// An input's value as the words it adds to the command line, none where it is not given: an option with its flag,
+// an argument bare, to follow `--`.
+function words(p: Parameter, g: Given, v: unknown): string[] {
+  const flag = p.flags?.[0]
+  if (p.type === 'boolean') return v === true && flag !== undefined ? [flag] : []
+  const one = (x: unknown) => (p.type === 'string' ? text(x, g.empty) : count(x) === undefined ? undefined : String(x))
+  const given = (p.many && !g.one && Array.isArray(v) ? v : [v]).map(one).filter(x => x !== undefined) as string[]
+  return flag === undefined ? given : given.flatMap(x => [flag, x])
+}
+
+function property(p: Parameter, g: Given): Record<string, unknown> {
+  const told: Record<string, unknown> = {}
+  if (g.description !== undefined) told.description = g.description
+  const choices = p.choices ?? g.enum
+  if (p.many && !g.one)
+    return { type: 'array', items: { type: 'string' }, ...(g.minItems ? { minItems: g.minItems } : {}), ...told }
+  return {
+    type: p.type === 'string' ? 'string' : p.type === 'boolean' ? 'boolean' : 'number',
+    ...(choices ? { enum: choices } : {}),
+    ...told,
+  }
+}
+
+// The tool a spec and its command make, or an error naming what in the spec the command line does not bear out.
+export function build(spec: Spec, commands: Command[] = COMMANDS): Tool {
+  const wrong = (what: string) => new Error(`the tool ${spec.name}: ${what}`)
+  const command = commands.find(c => c.path.join(' ') === spec.command)
+  if (command === undefined) throw wrong(`no command \`${spec.command}\``)
+  const parameter = (name: string) => {
+    const p = command.parameters.find(p => p.name === name)
+    if (p === undefined) throw wrong(`\`${spec.command}\` has no parameter ${name}`)
+    return p
+  }
+  const inputs = Object.entries(spec.inputs ?? {}).map(([name, g]) => ({ name, g, p: parameter(g.parameter ?? name) }))
+  for (const { name, g, p } of inputs) {
+    if (g.enum !== undefined && p.choices !== undefined) throw wrong(`${name} restates the choices its parameter names`)
+    if (g.one && !p.many) throw wrong(`${name} is one of a parameter that takes one anyway`)
+  }
+  const always = (spec.always ?? []).map(flag => {
+    const p = command.parameters.find(p => p.type === 'boolean' && p.flags?.includes(flag))
+    if (p === undefined) throw wrong(`\`${spec.command}\` has no flag ${flag}`)
+    return p.name
+  })
+  Object.keys(spec.without ?? {}).forEach(parameter)
+  const timeout = spec.waits ? parameter('timeout') : undefined
+  const accounted = new Set([
+    ...inputs.map(i => i.p.name),
+    ...always,
+    ...Object.keys(spec.without ?? {}),
+    ...(timeout ? [timeout.name] : []),
+  ])
+  const stray = command.parameters.filter(p => !accounted.has(p.name)).map(p => p.name)
+  if (stray.length) throw wrong(`\`${spec.command}\` also takes ${stray.join(', ')}; offer each, or say why not`)
+  for (const name of [...(spec.required ?? []), ...(spec.changedBy ?? [])])
+    if (!inputs.some(i => i.name === name)) throw wrong(`${name} is not one of its inputs`)
+  if (spec.kind === 'read' && !command.json && spec.changedBy) throw wrong('a command with no JSON form changes nothing')
+
+  const changers = inputs.filter(i => spec.changedBy?.includes(i.name))
+  const mayChange = spec.kind === 'change' || changers.length > 0
+  if (mayChange && DRY_RUN in (spec.inputs ?? {})) throw wrong(`${DRY_RUN} is every changing tool's`)
+  const options = inputs.filter(i => i.p.kind === 'option' && i.p !== timeout)
+  const positional = command.parameters.filter(p => p.kind === 'argument').flatMap(p => inputs.filter(i => i.p === p))
+  const properties = Object.fromEntries(inputs.map(i => [i.name, property(i.p, i.g)]))
+  if (mayChange) properties[DRY_RUN] = { type: 'boolean', description: 'Say what it would do, and change nothing.' }
+
+  return {
+    name: spec.name,
+    description: spec.description,
+    inputSchema: { type: 'object', properties, required: spec.required ?? [], additionalProperties: false },
+    argv: input => {
+      const changes = spec.kind === 'change' || changers.some(i => words(i.p, i.g, input[i.name]).length > 0)
+      const how = changes
+        ? [GLOBAL.yes[0]!, ...(input[DRY_RUN] === true ? [GLOBAL.dry[0]!] : [])]
+        : spec.kind === 'read' && command.json
+          ? [GLOBAL.json[0]!]
+          : []
+      // A wait the CLI is given, never past what the hooks module lets it run.
+      const wait = timeout ? [timeout.flags![0]!, String(Math.min(count(input.timeout) ?? LONG_S, LONG_S))] : []
+      const after = positional.flatMap(i => words(i.p, i.g, input[i.name]))
+      return [
+        ...command.path,
+        ...how,
+        ...(spec.always ?? []),
+        ...wait,
+        ...options.flatMap(i => words(i.p, i.g, input[i.name])),
+        ...(after.length ? ['--', ...after] : []),
+      ]
+    },
+    ...(spec.deferred === undefined ? {} : { deferred: spec.deferred }),
+    ...(spec.reports ? { reports: true } : {}),
+    ...(spec.waits ? { timeoutMs: LONG_MS } : {}),
+  }
+}
+
+export const TOOLS: Tool[] = SPECS.map(spec => build(spec))
+// The command each tool runs, by the tool's name.
+export const COMMAND_OF: Record<string, string> = Object.fromEntries(SPECS.map(s => [s.name, s.command]))
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
 

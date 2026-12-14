@@ -7,8 +7,9 @@ which `files` lists; a trash entry's manifest lives beside what was trashed. `lo
 files into the `Trust` the rest of claudestra asks.
 
 trust.yaml is written in claudestra's own layout: its version, machines, then sessions, each session ID followed by
-a comment with the session's current name, then the permissions that differ from the defaults. The comments are
-generated on every write, so they never go stale, and a comment written by hand does not survive the next change.
+a comment with the session's current name, then the permissions that differ from the defaults, under comments that
+say what the section means and what each rule in it covers. The comments are generated on every write, so they
+never go stale, and a comment written by hand does not survive the next change.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from . import layouts, preferences, schema
 from .claude_fs import UUID
 from .config_file import Comment, ConfigFile, in_its_folder
 from .trust import MachineConf, Protection, StaffFile, Trust, expand
-from .vocabulary import Scope, Tag
+from .vocabulary import Kind, Relation, Scope, Tag
 
 TRUST_FILE = "trust.yaml"
 PREFERENCES_FILE = "preferences.yaml"
@@ -44,12 +45,15 @@ def _flow(values: list[str]) -> str:
     return f"[{', '.join(_q(v) for v in values)}]"
 
 
-def trust_text(data: dict[str, Any], name_of: Comment) -> str:
-    """trust.yaml's body, each session ID followed by the name `name_of` gives it, where it gives one."""
+def trust_text(data: dict[str, Any], comment: Comment) -> str:
+    """trust.yaml's body, with what `comment` gives for each session ID (its name) after it, and for each rule in
+    `permissions`, by the rule's name (what it covers and its default), above it."""
+
+    def said(key: str) -> str:
+        return (comment(key) or "").replace("\n", " ").strip()
 
     def named(sid: str) -> str:
-        name = (name_of(sid) or "").replace("\n", " ").strip()
-        return f" # {name}" if name else ""
+        return f" # {name}" if (name := said(sid)) else ""
 
     out = [f"version: {data['version']}", ""]
     if machines := data.get("machines"):
@@ -79,11 +83,44 @@ def trust_text(data: dict[str, Any], name_of: Comment) -> str:
                 out.append(f"    tags: {_flow(entry['tags'])}")
         out.append("")
     if permissions := data.get("permissions"):
-        out.append("permissions:")
-        for verb, entry in permissions.items():
-            out.append(f"  {_q(str(verb))}:")
-            out += [f"    {k}: {_flow(entry[k])}" for k in ("allow", "deny") if entry.get(k)]
+        out += [*PERMISSIONS_NOTE, "permissions:"]
+        for command, entry in permissions.items():
+            out += _rule(command, entry, said(str(command)), "  ")
+            for case, departures in entry.items():
+                if case not in DEPARTURES:
+                    out += _rule(case, departures, said(f"{command}{schema.CASE}{case}"), "    ")
     return "\n".join(out).rstrip() + "\n"
+
+
+DEPARTURES = ("allow", "deny")
+
+
+def _rule(key: str, entry: dict[str, Any], note: str | None, indent: str) -> list[str]:
+    """A rule's departures under its key, below the comment that says what the rule covers and its default."""
+    return [
+        *([f"{indent}# {note}"] if note else []),
+        f"{indent}{_q(key)}:",
+        *(f"{indent}  {k}: {_flow(entry[k])}" for k in DEPARTURES if entry.get(k)),
+    ]
+
+
+def _names(named: list[tuple[str, str]]) -> list[str]:
+    width = max(len(name) for name, _ in named)
+    return [f"#   {name:<{width}}  {meaning}" for name, meaning in named]
+
+
+# What the `permissions` section is, written above it for whoever reads the file.
+PERMISSIONS_NOTE = [
+    "# Who may run what, where the user has changed it. Each command has a default rule, which `claudestra",
+    "# permissions list` shows; this section holds only the differences. Under a command, `allow` lists who may",
+    "# run it besides its default, and `deny` who may not although the default lets them. A name indented under a",
+    "# command is one case of it that has a rule of its own. The user may run everything, always.",
+    "#",
+    "# For a command on a session, who is the caller's relation to that session:",
+    *_names([(r.value, r.meaning) for r in Relation.named() if r is not Relation.USER]),
+    "# For any other command, who is the kind of caller:",
+    *_names([(k.slug, k.meaning) for k in Kind if k is not Kind.HUMAN]),
+]
 
 
 TRUST = ConfigFile(
@@ -91,7 +128,8 @@ TRUST = ConfigFile(
     model=schema.Trust,
     header=(
         "# Written by claudestra; change it with its commands (`staff scope`, `staff autostart`, `tags`, `machine`,\n"
-        "# `permissions`). The comment after each session ID is that session's name, regenerated on every change.\n"
+        "# `permissions`). Every comment is regenerated on every change: the one after a session ID is that session's\n"
+        "# name.\n"
         "\n"
     ),
     wording=schema.TRUST_WORDING,
@@ -178,7 +216,7 @@ def load(host: str, home: Path, config: Path) -> Trust:
     protected: list[Protection] = []
     protected_raw: dict[str, list[tuple[str, frozenset[Tag]]]] = {}
     machines: dict[str, MachineConf] = {}
-    permissions: dict[str, schema.Permission] = {}
+    permissions: dict[str, schema.Permission] = {}  # by each rule's name
     session_tags: dict[str, frozenset[Tag]] = {}
     if trust_file.is_file():
         read = TRUST.read(trust_file)
@@ -197,7 +235,7 @@ def load(host: str, home: Path, config: Path) -> Trust:
                 protected_raw[h] = folders
                 if h.lower() == host.lower():
                     protected = [Protection(expand(f, home), f, tags) for f, tags in folders]
-            permissions = dict(said.permissions)
+            permissions = schema.rules_of(said.permissions)
     else:
         warnings.append(f"no {trust_file}: no session may act on another; the user can, from a terminal")
 

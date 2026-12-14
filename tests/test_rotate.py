@@ -182,7 +182,7 @@ def test_rotating_a_manager_moves_its_scope_and_autostart_at_autostart_and_its_s
     c = home.acting(HUMAN)
     trust_with(home, {A: "folder", dev: "device"}, [A])
     c = home.acting(Caller("device", dev, "dev", 1))
-    with pytest.raises(Refused, match="may not run rotate a staffer"):  # a device scope, over a manager
+    with pytest.raises(Refused, match="may not run staff rotate:named-in-trust"):  # a device scope, over a manager
         Rotate(staffer(A), prompt="b", reason="r").perform()
     c = home.acting(Caller("folder", A, "mgr"))  # with no transcript, no folder it is known to manage
     with pytest.raises(Refused, match="itself"):  # and, calling, it is running, which is refused before this is
@@ -207,7 +207,7 @@ def test_a_specialist_that_starts_at_login_is_the_users_to_rotate(home: Home):
     home.acting(HUMAN)
     trust_with(home, {A: "folder"}, [B])
     home.acting(Caller("folder", A, "mgr", 1, folder=top))
-    with pytest.raises(Refused, match="rotate a staffer in trust.yaml needs one of: user"):
+    with pytest.raises(Refused, match="staff rotate:named-in-trust needs one of: user"):
         Rotate(staffer(B), prompt="b", reason="r").perform()
 
 

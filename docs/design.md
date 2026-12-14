@@ -87,8 +87,8 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 | session send | ✅ | | | | | | | | |
 | staff scope | ✅ | | | | | | | | |
 | staff autostart | ✅ | | | | | | | | |
-| rotate a staffer in trust.yaml | ✅ | | | | | | | | |
-| restore a specialist | | | | | | | | | |
+| staff rotate:named-in-trust | ✅ | | | | | | | | |
+| trash restore:own-folder | | | | | | | | | |
 | open-items add | ✅ | | | | | | | | |
 | open-items update | ✅ | | | | | | | | |
 | open-items delete | ✅ | | | | | | | | |
@@ -101,9 +101,9 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 - `fix-name`, `staff describe`, and `staff history add` also allow the staffer itself.
 - The `open-items` actions apply to the manager that owns the item, and allow that manager and you. Managers cannot change each other's items, even when one reports to the other.
 - For `staff hire` and `session spawn`, the columns give the relation the caller would have to the new staffer.
-- Rotating a staffer that has a scope or starts at login changes `trust.yaml`, so it follows the `rotate a staffer in trust.yaml` rule instead of the `staff rotate` rule.
+- Rotating a staffer that has a scope or starts at login changes `trust.yaml`, so it follows the `staff rotate:named-in-trust` rule instead of the `staff rotate` rule.
 - `staff rotate` only logs a rotation, for a stopped staffer; its next start carries it out, so who may rotate is settled when the rotation is logged, and whoever starts the staffer needs only the `session start` rule.
-- `restore a specialist` is the rule `trash restore` applies to a manager, based on the folder the trashed session worked in. By default it allows no one.
+- `trash restore:own-folder` is the rule `trash restore` applies to a manager, based on the folder the trashed session worked in. By default it allows no one.
 - Only you can start, stop, or rename a session that is not on the staff.
 
 **Actions on anything else:**
@@ -111,7 +111,7 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 | Action | Who |
 | :--- | :--- |
 | trash restore | the user, or a device scope |
-| session attach, session fetch, trash purge, purge moved copies, preferences set, uninstall | the user |
+| session attach, session fetch, trash purge, trash purge:moved-copies, preferences set, uninstall | the user |
 | install login-unit, install remote-control | the user |
 | tags, machine, permissions, config migrate | the user |
 
@@ -142,10 +142,10 @@ The config has limits, so that no session can extend its own reach or act on the
 | :--- | :--- |
 | staff scope | D: manager, D: unmanaged, D: managed (folder scope only) |
 | staff autostart | D: manager, D: unmanaged, D: managed |
-| rotate a staffer in trust.yaml | D: manager, D: unmanaged, D: managed |
+| staff rotate:named-in-trust | D: manager, D: unmanaged, D: managed |
 | tags | a device scope (adding only) |
-| purge moved copies | a device scope |
-| restore a specialist | Manager |
+| trash purge:moved-copies | a device scope |
+| trash restore:own-folder | Manager |
 
 - **Fixed:** the config cannot change restricted mode, the rule that sessions cannot act on themselves, the `permissions` section itself, giving or taking away device scope, `machine`, `config migrate`, removing a tag, or `session attach`, `session fetch`, `session send`, `install login-unit`, `install remote-control`, `uninstall`, and `preferences set`.
 

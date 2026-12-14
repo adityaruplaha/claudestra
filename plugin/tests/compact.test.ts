@@ -2,7 +2,8 @@
 // context is refused once, the plugin never compacts on its own, an automatic compaction is never held but noted
 // ahead of time, and a request from `claudestra session compact` is answered.
 import { expect, test } from 'claude-code/testing'
-import { type Answer, Compaction, type Deps, HELD, NEAR, REPEAT_MS, SMALL } from '../hooks/compact'
+import { type Answer, Compaction, type Deps, HELD, NEAR, read, REPEAT_MS, type Request, SMALL } from '../hooks/compact'
+import { PROTOCOL } from '../hooks/protocol'
 
 function standIns(o: { tokens?: number; point?: number; staffer?: boolean; busy?: boolean } = {}) {
   const s = {
@@ -33,6 +34,17 @@ function standIns(o: { tokens?: number; point?: number; staffer?: boolean; busy?
   }
   return { s, d }
 }
+
+// A request as claudestra writes one: every field, with what a test says of it.
+const request = (said: Partial<Request> & { id: string }): Request => ({
+  protocol: PROTOCOL,
+  instructions: '',
+  records: false,
+  force: false,
+  by: 'the user, at a terminal',
+  compact: true,
+  ...said,
+})
 
 const settle = async () => {
   for (let i = 0; i < 5; i++) await Promise.resolve() // what the stand-ins left running
@@ -98,7 +110,7 @@ test('however large its context, a staffer is never compacted by the plugin on i
 
 test('near the automatic point the staffer is told once, and told again after the next compaction', async () => {
   const { s, d } = standIns({ tokens: 0, point: 400_000 })
-  const c = new Compaction(d, 0)
+  const c = new Compaction(d)
   s.tokens = NEAR * 400_000 - 1
   await c.turnEnded(false)
   expect(s.notes).toEqual([])
@@ -115,17 +127,18 @@ test('near the automatic point the staffer is told once, and told again after th
 test("claudestra's request is refused for a small context unless forced", async () => {
   const { s, d } = standIns({ tokens: 40_000 })
   const c = new Compaction(d)
-  const a = await c.requested({ id: 'r1', records: true })
+  const a = await c.requested(request({ id: 'r1', records: true }))
   expect(a.outcome).toBe('skipped')
   expect(a.reason).toContain('40K')
-  expect((await c.requested({ id: 'r2', force: true })).outcome).toBe('compacting')
-  expect(s.compacted).toEqual([undefined])
+  expect((await c.requested(request({ id: 'r2', force: true }))).outcome).toBe('compacting')
+  expect(s.compacted).toEqual([''])
 })
 
 test("claudestra's request has the records brought up to date first, when it asks", async () => {
   const { s, d } = standIns({ tokens: 200_000 })
   const c = new Compaction(d)
-  expect(await c.requested({ id: 'r1', records: true, instructions: 'x', by: 'its manager' })).toEqual({
+  expect(await c.requested(request({ id: 'r1', records: true, instructions: 'x', by: 'its manager' }))).toEqual({
+    protocol: PROTOCOL,
     id: 'r1',
     outcome: 'compacting',
   })
@@ -138,7 +151,7 @@ test("claudestra's request has the records brought up to date first, when it ask
 test("claudestra's request on a busy session compacts when the turn ends", async () => {
   const { s, d } = standIns({ tokens: 200_000, busy: true })
   const c = new Compaction(d)
-  await c.requested({ id: 'r1', instructions: 'y' })
+  await c.requested(request({ id: 'r1', instructions: 'y' }))
   await settle()
   expect(s.compacted).toEqual([])
   s.busy = false
@@ -167,7 +180,8 @@ test('just after a compaction, the context is not known, and the refusal says so
 test("a request for the records turn alone is answered again when the turn ends", async () => {
   const { s, d } = standIns({ tokens: 40_000 })
   const c = new Compaction(d)
-  expect(await c.requested({ id: 'r1', records: true, compact: false, by: 'its manager' })).toEqual({
+  expect(await c.requested(request({ id: 'r1', records: true, compact: false, by: 'its manager' }))).toEqual({
+    protocol: PROTOCOL,
     id: 'r1',
     outcome: 'recording',
   })
@@ -175,15 +189,29 @@ test("a request for the records turn alone is answered again when the turn ends"
   expect(s.prompts[0]).toContain('open items')
   await c.turnEnded(false)
   await settle()
-  expect(s.answers).toEqual([{ id: 'r1', outcome: 'recorded' }])
+  expect(s.answers).toEqual([{ protocol: PROTOCOL, id: 'r1', outcome: 'recorded' }])
   expect(s.compacted).toEqual([])
 })
 
 test("an interrupted records turn before a stop is reported, not taken as done", async () => {
   const { s, d } = standIns({ tokens: 400_000 })
   const c = new Compaction(d)
-  await c.requested({ id: 'r1', compact: false })
+  await c.requested(request({ id: 'r1', compact: false }))
   await c.turnEnded(true)
-  expect(s.answers).toEqual([{ id: 'r1', outcome: 'skipped', reason: 'the records turn was interrupted' }])
+  expect(s.answers).toEqual([{ protocol: PROTOCOL, id: 'r1', outcome: 'skipped', reason: 'the records turn was interrupted' }])
   expect(s.prompts).toHaveLength(1) // and no compaction's records turn follows
+})
+
+test("a request file is taken as a request only when it is one of the plugin's protocol", () => {
+  const asked = request({ id: 'r1', records: true })
+  expect(read(JSON.stringify(asked))).toEqual(asked)
+  expect(read(JSON.stringify(asked).slice(0, 20))).toBeUndefined() // half written
+  expect(read(JSON.stringify({ records: true }))).toBeUndefined() // names no request
+  // Another protocol's, or with a field this one does not write so: answered, and not acted on.
+  expect(read(JSON.stringify({ ...asked, protocol: PROTOCOL + 1 }))).toMatchObject({ id: 'r1', outcome: 'skipped' })
+  expect(read(JSON.stringify({ id: 'r1', records: true }))).toMatchObject({ id: 'r1', outcome: 'skipped' })
+  expect(read(JSON.stringify({ ...asked, force: 'yes' }))).toMatchObject({
+    outcome: 'skipped',
+    reason: expect.stringContaining('force'),
+  })
 })

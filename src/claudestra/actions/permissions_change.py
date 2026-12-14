@@ -8,21 +8,13 @@ from __future__ import annotations
 from ..errors import Refused, Unchanged
 from ..ops import trust_file
 from ..plan import Plan
-from ..schema import Permission
+from ..schema import CASE, Permission
 from ..vocabulary import Kind, Relation
 from .base import Action
-from .permissions import Kinds, Relations, grantable_slugs, matrix
+from .permissions import Kinds, default_slugs, described, grantable_slugs, matrix
 
 MODES = ("allow", "deny", "reset")
 UNSET = Permission()  # an action whose rule trust.yaml leaves at its default
-
-
-def default_slugs(rule) -> set[str]:
-    if isinstance(rule, Relations):
-        return {r.slug for r in rule.allowed if r.slug is not None}
-    if isinstance(rule, Kinds):
-        return {k.slug for k in rule.kinds}
-    return set()
 
 
 class ChangePermissions(Action):
@@ -46,7 +38,10 @@ class ChangePermissions(Action):
             return
         rule = matrix().get(self.key)
         if rule is None:
-            raise Refused(f"no action {self.key!r}; `claudestra permissions list` lists them")
+            raise Refused(
+                f"no rule {self.key!r}; `claudestra permissions list` lists them, a command by its words and a case "
+                f"of it with a rule of its own as the command, `{CASE}` and the case"
+            )
         if self.key == self.verb:
             raise Refused("who may change the permissions is fixed: the user")
         entry = current.get(self.key, UNSET)
@@ -81,18 +76,17 @@ class ChangePermissions(Action):
                 )
 
     def plan(self) -> Plan:
-        """The facts are the action's departures from its default once the change is made; none where every
-        permission goes back to its default."""
+        """What changes for the one relation or kind named, or for all of them. What the rule holds about any
+        other is not part of the plan, so several changes to one rule are planned together and made in turn."""
         if self.key is None:
             return Plan.of(["trust.yaml: every permission back to its default"])
         entry = self.context.trust.permissions.get(self.key, UNSET)
-        after = self.after(entry)
         if self.mode == "reset":
             what = f"{self.slug} on {self.key}" if self.slug else self.key
-            return Plan.of([f"trust.yaml: {what} back to the default"], after)
+            return Plan.of([f"trust.yaml: {what} back to the default"])
         if self.slug in (entry.deny if self.mode == "allow" else entry.allow):
-            return Plan.of([f"trust.yaml: {self.key}: {self.slug} back to the default, which {self.mode}s it"], after)
-        return Plan.of([f"trust.yaml: {self.key}: {self.mode} {self.slug}, unlike the default"], after)
+            return Plan.of([f"trust.yaml: {self.key}: {self.slug} back to the default, which {self.mode}s it"])
+        return Plan.of([f"trust.yaml: {self.key}: {self.mode} {self.slug}, unlike the default"])
 
     def after(self, entry: Permission) -> Permission:
         """The action's departures from its default once this change is made to `entry`, the ones it has now:
@@ -110,5 +104,6 @@ class ChangePermissions(Action):
         if self.key is None:
             edit = trust_file.reset_permissions()
         else:
-            edit = trust_file.set_permissions({self.key: plan.facts})
-        trust_file.change(edit)
+            entry = self.context.trust.permissions.get(self.key, UNSET)
+            edit = trust_file.set_permissions({self.key: self.after(entry)})
+        trust_file.change(edit, described)

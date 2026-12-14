@@ -14,7 +14,7 @@ from ..plan import Plan
 from ..trust import tilde
 from ..vocabulary import Kind, Tag
 from .base import Action
-from .permissions import Kinds, on_this_machine, require_kind
+from .permissions import Kinds, described, on_this_machine, require_kind
 
 
 @dataclass(frozen=True)
@@ -120,4 +120,4 @@ class Tags(Action):
             edit = trust_file.set_folder_tags(host, written, list(after))
         else:
             edit = trust_file.set_session_tags(self.object, list(after))
-        trust_file.change(edit)
+        trust_file.change(edit, described)

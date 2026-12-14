@@ -2,7 +2,7 @@
 than some days, left behind when their session moved to another machine (to any, or to the ones given), or a
 staffer's old session that its rotation trashed. The
 user's; purging only copies left behind by a move, for a device scope the user allows it in trust.yaml's
-`permissions` (`purge moved copies`), since the session lives on elsewhere."""
+`permissions` (`trash purge:moved-copies`), since the session lives on elsewhere."""
 
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ class Purge(Action):
     sub_rules = (
         SubRule(
             verb,
-            key="purge moved copies",
-            label="purge moved copies",
+            key="moved-copies",
+            label="of only the copies a move to another machine left behind",
             rule=Kinds(frozenset({Kind.HUMAN}), frozenset({Kind.DEVICE})),
             when=only_moved_copies,
         ),

@@ -43,7 +43,7 @@ from ..session import Staffer
 from ..trust import tilde
 from ..vocabulary import Kind, Relation, Tag
 from .base import SessionAction
-from .permissions import Relations, SubRule, on_this_machine, require_user_if_tagged
+from .permissions import Relations, SubRule, described, on_this_machine, require_user_if_tagged
 from .steps import Step
 
 
@@ -63,8 +63,8 @@ WHO = Relations(frozenset({Relation.USER, Relation.MANAGER, Relation.D_UNMANAGED
 SUB_RULES = (
     SubRule(
         "staff rotate",
-        key="rotate a staffer in trust.yaml",
-        label="rotate a staffer in trust.yaml",
+        key="named-in-trust",
+        label="of a staffer with a scope, autostart or tags of its own",
         rule=Relations(
             frozenset({Relation.USER}),
             frozenset({Relation.D_MANAGER, Relation.D_UNMANAGED, Relation.D_MANAGED}),
@@ -315,7 +315,7 @@ class TakingOver(Step):
         undo.push("its open items", lambda: items_ops.follow(config, new, old))
         c.refresh()
         if named:
-            trust = trust_file.change(trust_file.rename_session(old, new))
+            trust = trust_file.change(trust_file.rename_session(old, new), described)
             undo.push("trust.yaml", lambda: trust_file.restore(trust))
         # Pushed before the new session is begun, so that it is the first thing put back if it is.
         undo.push(f"the new session {new}", lambda: gone(new))

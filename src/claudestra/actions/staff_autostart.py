@@ -9,7 +9,7 @@ from ..plan import Plan
 from ..session import Session
 from ..vocabulary import Relation
 from .base import Action
-from .permissions import Relations, on_this_machine
+from .permissions import Relations, described, on_this_machine
 
 
 class StaffAutostart(Action):
@@ -64,4 +64,4 @@ class StaffAutostart(Action):
 
     def apply(self, plan: Plan) -> None:
         host, add = plan.facts
-        trust_file.change(trust_file.set_autostart(host, self.object, add))
+        trust_file.change(trust_file.set_autostart(host, self.object, add), described)

@@ -118,7 +118,34 @@ def _trust_1_to_2(raw: dict) -> list[str]:
     return out
 
 
-TRUST = Layout("trust.yaml", "trust", 2, {1: _trust_1_to_2})
+# Version 3 writes a rule that covers one case of a command under that command, by the case's short name, and names
+# the rule of `audit --fix` as it is typed; version 2 wrote each as a phrase of its own. Version 2's names, and
+# where each rule is written since: the command, and the case under it.
+V2_RULES = {
+    "rotate a staffer in trust.yaml": ("staff rotate", "named-in-trust"),
+    "purge moved copies": ("trash purge", "moved-copies"),
+    "restore a specialist": ("trash restore", "own-folder"),
+    "fix the audit": ("audit --fix", None),
+}
+
+
+def _trust_2_to_3(raw: dict) -> list[str]:
+    """A rule written as a phrase goes under its command, by its case's name."""
+    out = []
+    perms = raw.get("permissions") or {}
+    for old, (command, case) in V2_RULES.items():
+        if old not in perms:
+            continue
+        entry = perms.pop(old) or {}
+        if case is None:
+            perms[command] = entry
+        else:
+            perms[command] = {**(perms.get(command) or {}), case: entry}
+        out.append(f"permissions: {old} becomes {command}{f': {case}' if case else ''}")
+    return out
+
+
+TRUST = Layout("trust.yaml", "trust", 3, {1: _trust_1_to_2, 2: _trust_2_to_3})
 
 
 # --- preferences.yaml --------------------------------------------------------------------------------------------

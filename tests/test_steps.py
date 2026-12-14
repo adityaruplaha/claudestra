@@ -137,13 +137,14 @@ def test_steps_stop_at_the_first_that_fails_and_one_left_in_place_says_how_far_i
 
 def test_a_sub_rule_is_declared_on_its_action_with_its_key_its_label_and_its_condition():
     rules, subs = perm.matrix(), perm.sub_rules()
-    assert {key: sub.parent for key, sub in subs.items()} == {
-        "rotate a staffer in trust.yaml": "staff rotate",
-        "purge moved copies": "trash purge",
-        "restore a specialist": "trash restore",
+    assert {name: (sub.parent, sub.key) for name, sub in subs.items()} == {
+        "staff rotate:named-in-trust": ("staff rotate", "named-in-trust"),
+        "trash purge:moved-copies": ("trash purge", "moved-copies"),
+        "trash restore:own-folder": ("trash restore", "own-folder"),
     }
-    for key, sub in subs.items():
-        assert rules[key] is sub.rule and sub.parent in rules and sub.label
+    for name, sub in subs.items():
+        assert rules[name] is sub.rule and sub.parent in rules and sub.label
+        assert list(rules)[list(rules).index(sub.parent) + 1] == name  # listed after its command
         assert sub.when.__name__ != "<lambda>"  # a condition has a name
         assert any(sub in cls.sub_rules and cls.verb == sub.parent for cls in perm.changing())
 
@@ -160,7 +161,7 @@ def test_rotating_a_staffer_that_trust_names_follows_the_trust_rule_to_log_a_rot
     Tags(C, Changed(add=["no-purge"])).perform()
     home.acting(manager)
     for action in (Rotate(Staffer(C), prompt="b", reason="r", recent_minutes=0), CancelRotation(Staffer(C))):
-        with pytest.raises(Refused, match="rotate a staffer in trust.yaml needs one of: user"):
+        with pytest.raises(Refused, match="staff rotate:named-in-trust needs one of: user"):
             action.perform()
 
 

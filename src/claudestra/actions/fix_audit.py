@@ -20,7 +20,7 @@ from .steps import Part, Steps
 
 
 class FixAudit(Action):
-    verb = "fix the audit"
+    verb = "audit --fix"
     who = Anyone("each fix is authorized as its own verb")
     needs: list[str] = []
 

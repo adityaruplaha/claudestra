@@ -6,6 +6,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -508,15 +509,65 @@ def test_stale_compaction_files_are_pruned(home, tmp_path):
 # --- small things every operation leans on -----------------------------------------------------------
 
 
-@pytest.mark.parametrize("version, alone", [("0.5.1", False), ("0.5.2", True), ("0.7.0rc1", True), ("nonsense", False)])
-def test_the_records_turn_alone_is_for_a_plugin_new_enough_whatever_its_version_looks_like(
-    home: Home, version: str, alone: bool
-):
+def test_a_plugin_counts_as_loaded_only_in_its_own_run_and_speaking_this_protocol(home: Home):
+    """The marker is the plugin's word that it is loaded: for the process it names, and in the protocol its
+    messages carry. Anything else in its place reads as no plugin."""
     home.setup()
     folder = compact_ops.requests()
     folder.mkdir(parents=True)
-    (folder / f"{A}.plugin.json").write_text(json.dumps({"pid": 7, "version": version}))
-    assert compact_ops.records_alone(A, 7) is alone
+    marker = folder / f"{A}.plugin.json"
+    mine = compact_ops.Marker(pid=7, version="1.2.3")
+    marker.write_text(mine.model_dump_json())
+    assert compact_ops.speaks(A, 7) and not compact_ops.speaks(A, 8)
+    for other in (
+        mine.model_copy(update={"protocol": compact_ops.PROTOCOL + 1}).model_dump_json(),
+        json.dumps({"pid": 7, "version": "1.2.3"}),  # no protocol named
+        json.dumps({"protocol": compact_ops.PROTOCOL, "pid": "7"}),  # not a marker
+        "{",  # half written
+    ):
+        marker.write_text(other)
+        assert not compact_ops.speaks(A, 7)
+
+
+def test_a_request_is_answered_under_its_id_or_refused_once_the_wait_is_over(home: Home, monkeypatch):
+    """Asking writes one request, takes it back whatever came of it, and gives the answer under its id; an answer
+    to another request, or none in time, is no answer."""
+    import threading
+
+    home.setup()
+    home.acting(HUMAN)
+    folder = compact_ops.requests()
+    monkeypatch.setattr(compact_ops, "ANSWER_WAIT", 2.0)
+
+    def plugin(answer_as) -> threading.Thread:
+        def run() -> None:
+            while not (asked := folder / f"{A}.request.json").exists():
+                time.sleep(0.01)
+            request = compact_ops.Request.model_validate_json(asked.read_text())
+            assert (request.records, request.force, request.compact, request.by) == (
+                True,
+                False,
+                True,
+                HUMAN.describe(),
+            )
+            said = compact_ops.Answer(id=answer_as(request.id), outcome="skipped", reason="too small")
+            (folder / f"{A}.answer.json").write_text(said.model_dump_json())
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        return thread
+
+    answering = plugin(lambda rid: rid)
+    answer = compact_ops.ask(A, "", records=True, force=False)
+    answering.join()
+    assert (answer.outcome, answer.reason) == ("skipped", "too small")
+    assert not (folder / f"{A}.request.json").exists()
+
+    answering = plugin(lambda rid: "another")
+    with pytest.raises(compact_ops.Unanswered, match="did not answer in 2s"):
+        compact_ops.ask(A, "", records=True, force=False)
+    answering.join()
+    assert not (folder / f"{A}.request.json").exists()
 
 
 @pytest.mark.parametrize("variable", ["XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME"])

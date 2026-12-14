@@ -13,7 +13,7 @@ from ..ops import trust_file
 from ..plan import Plan
 from ..vocabulary import Kind
 from .base import Action
-from .permissions import Kinds
+from .permissions import Kinds, described
 
 
 class ChangeMachine(Action):
@@ -68,4 +68,4 @@ class ChangeMachine(Action):
 
     def apply(self, plan: Plan) -> None:
         edit = trust_file.add_machine(self.host, *plan.facts) if self.add else trust_file.remove_machine(self.host)
-        trust_file.change(edit)
+        trust_file.change(edit, described)

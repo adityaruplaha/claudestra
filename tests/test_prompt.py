@@ -1,19 +1,23 @@
-"""The questions a person is asked at a terminal: the lists, driven as Textual's own harness drives an app (keys and
-the mouse, with no terminal), and the yes/no and typed-text questions, fed their answers on standard input."""
+"""The questions a person is asked at a terminal: the lists, the table of switches and the folder, driven as
+Textual's own harness drives an app (keys and the mouse, with no terminal), and the yes/no and typed-text questions,
+fed their answers on standard input."""
 
 from __future__ import annotations
 
 import asyncio
 import io
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 import pytest
+import typer
 from rich.text import Text
+from textual.coordinate import Coordinate
 from textual.pilot import Pilot
-from textual.widgets import OptionList, Static
+from textual.widgets import DataTable, Input, OptionList, Static
 
 from claudestra.cli import prompt
-from claudestra.cli.prompt import pickers
+from claudestra.cli.prompt import folders, pickers, tables
 
 from conftest import Home
 
@@ -160,8 +164,6 @@ def test_typed_text_is_as_typed_and_enter_alone_gives_the_default(typed, tmp_pat
     typed("a new name\n\n\n")
     assert terminal.text("New name:", "old") == "a new name"
     assert terminal.text("New name:", "old") == "old" and terminal.text("New name:", "") == ""
-    typed("\n")
-    assert terminal.path("Which folder?", tmp_path) == str(tmp_path)
     typed("")
     assert terminal.text("New name:", "old") is None
 
@@ -175,3 +177,210 @@ def test_a_question_left_unanswered_ends_the_command_and_a_yes_or_no_is_a_no(hom
     with pytest.raises(prompt.Cancelled):
         prompt.select("Which?", CHOICES, "a session")
     assert prompt.confirm("Go ahead?") is False
+
+
+# --- a table of switches ------------------------------------------------------------------------------
+
+SWITCH_COLUMNS = [
+    prompt.SwitchColumn("user", "user", "the user"),
+    prompt.SwitchColumn("manager", "manager", "a manager"),
+    prompt.SwitchColumn("kind:device", "any\ndevice", "a device scope"),
+]
+SWITCH_ROWS = [
+    prompt.SwitchRow(
+        "stop",
+        "stop",
+        "session stop",
+        {"user": prompt.Switch(True, True, fixed=True), "manager": prompt.Switch(False, True)},
+    ),
+    prompt.SwitchRow(
+        "tags",
+        "tags",
+        "tags",
+        {"user": prompt.Switch(True, True, fixed=True), "kind:device": prompt.Switch(False, False)},
+    ),
+    prompt.SwitchRow("audit", "audit --fix", "audit --fix", {}),
+]
+
+
+def switched(drive: Callable[[Pilot, tables.Switches], Awaitable[None]]) -> tuple[prompt.Switched | None, list]:
+    """What the table answers once `drive` has pressed its keys, and its cells as they stood then, row by row."""
+
+    async def run() -> tuple[prompt.Switched | None, list]:
+        table = tables.Switches("Who may?", SWITCH_COLUMNS, SWITCH_ROWS)
+        async with table.run_test(size=(100, 30)) as pilot:
+            await drive(pilot, table)
+            await pilot.pause()
+            cells = table.query_one(DataTable)
+            rows = [
+                [str(cells.get_cell_at(Coordinate(r, c))).strip() for c in range(len(SWITCH_COLUMNS))]
+                for r in range(len(SWITCH_ROWS))
+            ]
+            await pilot.press("enter")
+            await pilot.pause()
+        return table.return_value, rows
+
+    return asyncio.run(run())
+
+
+def said(table: tables.Switches) -> str:
+    return str(table.query_one("#about", Static).render())
+
+
+def test_a_table_of_switches_shows_each_as_it_stands_against_its_default_and_enter_alone_changes_none():
+    async def nothing(pilot: Pilot, table: tables.Switches) -> None:
+        assert said(table) == "session stop, the user: allowed, the default; cannot be changed"
+
+    answer, rows = switched(nothing)
+    assert answer == {}
+    assert rows == [["yes", "no*", ""], ["yes", "", "-"], ["", "", ""]]
+
+
+def test_space_changes_the_switch_under_the_cursor_and_marks_it_and_again_puts_it_back():
+    async def changing(pilot: Pilot, table: tables.Switches) -> None:
+        await pilot.press("right", "space")
+        assert said(table) == "session stop, a manager: allowed, the default"
+        await pilot.press("down", "right", "space", "space", "space")
+        assert said(table) == "tags, a device scope: allowed, unlike the default"
+        assert "2 changes" in str(table.query_one("#hint", Static).render())
+
+    answer, rows = switched(changing)
+    assert answer == {("stop", "manager"): True, ("tags", "kind:device"): True}
+    assert rows == [["yes", "▸yes", ""], ["yes", "", "▸yes*"], ["", "", ""]]
+
+    async def and_back(pilot: Pilot, table: tables.Switches) -> None:
+        await pilot.press("right", "space", "space")
+
+    assert switched(and_back) == ({}, [["yes", "no*", ""], ["yes", "", "-"], ["", "", ""]])
+
+
+def test_a_switch_that_cannot_change_and_a_cell_with_none_stay_as_they_are():
+    async def refused(pilot: Pilot, table: tables.Switches) -> None:
+        await pilot.press("space")
+        assert said(table) == "session stop, the user: cannot be changed"
+        await pilot.press("down", "right", "space")
+        assert said(table) == "tags, a manager: nothing to change here"
+        await pilot.press("down", "space")
+
+    assert switched(refused)[0] == {}
+    assert tables.cell(prompt.Switch(True, True, fixed=True), True).style == "dim"
+    assert tables.cell(prompt.Switch(False, False, fixed=True), False).plain.strip() == "·"
+
+
+def test_a_click_changes_the_switch_clicked():
+    async def clicking(pilot: Pilot, table: tables.Switches) -> None:
+        cells = table.query_one(DataTable)
+        at = {
+            (r, c): (x, y)
+            for y in range(cells.size.height)
+            for x in range(cells.size.width)
+            if (meta := cells.get_style_at(x, y).meta).get("row", -1) >= 0
+            and (c := meta.get("column", -1)) >= 0
+            and (r := meta["row"]) >= 0
+        }
+        await pilot.click(DataTable, offset=at[0, 1])
+        await pilot.click(DataTable, offset=at[1, 2])
+        await pilot.click(DataTable, offset=at[1, 0])  # the user's, which cannot change
+
+    assert switched(clicking)[0] == {("stop", "manager"): True, ("tags", "kind:device"): True}
+
+
+@pytest.mark.parametrize("key", ["escape", "ctrl+c"])
+def test_escape_leaves_a_table_of_switches_as_it_was(key: str):
+    async def run() -> prompt.Switched | None:
+        table = tables.Switches("Who may?", SWITCH_COLUMNS, SWITCH_ROWS)
+        async with table.run_test() as pilot:
+            await pilot.press("right", "space", key)
+        return table.return_value
+
+    assert asyncio.run(run()) is None
+
+
+def test_a_table_of_switches_is_shown_only_at_a_terminal_and_one_left_unanswered_ends_the_command(home: Home, capsys):
+    with pytest.raises(typer.Exit):
+        prompt.switches("Who may?", SWITCH_COLUMNS, SWITCH_ROWS, "run `this` in its place")
+    assert "only at a terminal; run `this` in its place" in capsys.readouterr().err
+    home.prompter.terminal = True
+    home.prompter.answer(None, {("stop", "manager"): True})
+    with pytest.raises(prompt.Cancelled):
+        prompt.switches("Who may?", SWITCH_COLUMNS, SWITCH_ROWS, "run `this` in its place")
+    assert prompt.switches("Who may?", SWITCH_COLUMNS, SWITCH_ROWS, "run `this`") == {("stop", "manager"): True}
+
+
+# --- a folder ---------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def tree(tmp_path):
+    top = tmp_path / "top"
+    for name in ("Documents/Tools", "Documents/notes", "Downloads", "music", ".cache"):
+        (top / name).mkdir(parents=True)
+    (top / "Dockerfile").write_text("")
+    return top
+
+
+def folder(start, drive: Callable[[Pilot, folders.FolderPicker], Awaitable[None]]) -> str | None:
+    async def run() -> str | None:
+        picker = folders.FolderPicker("Which folder?", start)
+        async with picker.run_test() as pilot:
+            await settled(pilot, picker)
+            await drive(pilot, picker)
+            await pilot.press("enter")
+        return picker.return_value
+
+    return asyncio.run(run())
+
+
+async def settled(pilot: Pilot, picker: folders.FolderPicker) -> None:
+    """Once the folders of what is typed are listed, which happens off the app's own thread."""
+    await pilot.pause()
+    tree = picker.query_one(folders.Folders)
+    for _ in range(200):
+        if tree.root.data.loaded and tree.root.data.path == Path(tree.path):
+            break
+        await pilot.pause(0.01)
+    await pilot.pause()
+
+
+def listed(picker: folders.FolderPicker) -> list[str]:
+    return [str(node.label) for node in picker.query_one(folders.Folders).root.children]
+
+
+def test_enter_alone_gives_the_folder_it_begins_in_and_a_path_is_given_as_typed(tree):
+    async def nothing(pilot: Pilot, picker: folders.FolderPicker) -> None:
+        assert listed(picker) == ["Documents", "Downloads", "music"]  # folders only, and none that is hidden
+
+    assert folder(tree, nothing) == str(tree)
+
+    async def typing(pilot: Pilot, picker: folders.FolderPicker) -> None:
+        await pilot.press(*"new/one")
+
+    assert folder(tree, typing) == f"{tree}/new/one"  # one that is not there yet may be given
+
+
+def test_what_is_typed_narrows_the_folders_and_tab_takes_the_one_pointed_at(tree):
+    async def completing(pilot: Pilot, picker: folders.FolderPicker) -> None:
+        await pilot.press("d", "o")
+        await settled(pilot, picker)
+        assert listed(picker) == ["Documents", "Downloads"]
+        await pilot.press("down", "down", "tab")  # the second of them
+        await settled(pilot, picker)
+        assert picker.query_one(Input).value == f"{tree}/Downloads/" and listed(picker) == []
+        await pilot.press(*["backspace"] * len("ownloads/"), "o", "c", "tab")  # the first listed, with no pointer
+        await settled(pilot, picker)
+        assert listed(picker) == ["notes", "Tools"]
+        await pilot.press("t", "tab")
+        await settled(pilot, picker)
+
+    assert folder(tree, completing) == f"{tree}/Documents/Tools"
+
+
+def test_a_dot_typed_lists_the_hidden_folders_and_escape_leaves_the_question_unanswered(tree):
+    async def hidden(pilot: Pilot, picker: folders.FolderPicker) -> None:
+        await pilot.press(".")
+        await settled(pilot, picker)
+        assert listed(picker) == [".cache"]
+        await pilot.press("escape")
+
+    assert folder(tree, hidden) is None
+    assert folders.split("~/x/Do") == (Path.home() / "x", "Do") and folders.split("/Do") == (Path("/"), "Do")

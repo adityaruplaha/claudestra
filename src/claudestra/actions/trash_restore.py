@@ -1,6 +1,6 @@
 """`claudestra trash restore`: put a trashed session back where it came from. The user's and a device scope's;
 a manager's, for a session that worked in its folder, where the user allows it in trust.yaml's `permissions`
-(`restore a specialist`)."""
+(`trash restore:own-folder`)."""
 
 from __future__ import annotations
 
@@ -15,22 +15,26 @@ from ..vocabulary import Kind, Relation
 from .base import Action
 from .permissions import ByFolder, Kinds, SubRule
 
-SPECIALIST = "restore a specialist"
-# A manager, over a session that worked in its folder, where the config allows it; no one, by default.
-BY_ITS_MANAGER = ByFolder(frozenset(), frozenset({Relation.MANAGER}))
-
 
 def by_a_manager_the_config_allows(action: Restore) -> bool:
     """Whether a folder scope asks, and the config lets a manager restore."""
-    return action.subject.kind == Kind.FOLDER and bool(BY_ITS_MANAGER.effective(SPECIALIST))
+    return action.subject.kind == Kind.FOLDER and bool(OWN_FOLDER.rule.effective(OWN_FOLDER.name))
+
+
+# A manager, over a session that worked in its folder, where the config allows it; no one, by default.
+OWN_FOLDER = SubRule(
+    "trash restore",
+    key="own-folder",
+    label="by a manager, of a session that worked in its folder",
+    rule=ByFolder(frozenset(), frozenset({Relation.MANAGER})),
+    when=by_a_manager_the_config_allows,
+)
 
 
 class Restore(Action):
     verb = "trash restore"
     who = Kinds(frozenset({Kind.HUMAN, Kind.DEVICE}))
-    sub_rules = (
-        SubRule(verb, key=SPECIALIST, label=SPECIALIST, rule=BY_ITS_MANAGER, when=by_a_manager_the_config_allows),
-    )
+    sub_rules = (OWN_FOLDER,)
     needs: list[str] = []
 
     def __init__(self, entry: str):

@@ -20,12 +20,12 @@ from pydantic import BaseModel
 from .. import config
 from ..config_file import ConfigFile, Read
 from ..errors import Refused, Unchanged
-from ..ops import migrate
+from ..ops import migrate, trust_file
 from ..ops.common import Logged, Undo
 from ..plan import Plan
 from ..vocabulary import Kind
 from .base import Action
-from .permissions import Kinds
+from .permissions import Kinds, described
 
 
 @dataclass(frozen=True)
@@ -109,12 +109,12 @@ class ConfigMigrate(Action):
         return Plan.of(lines, tuple((d.path, d.read.text) for d in self.due))
 
     def apply(self, plan: Plan) -> None:
-        c = self.context
+        comment = trust_file.comments(described)
         due = {d.path: d for d in self.due}
         with Undo() as undo:  # everything is migrated or nothing is
             for path, _ in plan.facts:
                 d = due[path]
-                before, _ = d.kind.migrate(d.path, c.name_of)
+                before, _ = d.kind.migrate(d.path, comment)
                 undo.push(d.label, lambda d=d, before=before: d.kind.restore(d.path, before))
 
     def logged(self, plan: Plan, result: None) -> Logged:

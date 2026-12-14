@@ -1,7 +1,8 @@
-// claudestra's tools build the CLI's argv from typed input, with every given value behind `--` or an option,
-// and answer with the CLI's output or the reason it refused.
+// claudestra's tools are built from the command line's description of itself, build the CLI's argv from typed
+// input, with every given value behind `--` or an option, and answer with the CLI's output or the reason it refused.
 import { expect, test } from 'claude-code/testing'
-import { answer, LONG_MS, TOOLS } from '../hooks/tools'
+import { type Command, COMMANDS } from '../hooks/commands'
+import { ABSENT, answer, build, COMMAND_OF, LONG_MS, TOOLS } from '../hooks/tools'
 
 const tool = (name: string) => TOOLS.find(t => t.name === name)!
 
@@ -117,4 +118,82 @@ test('several values all follow --, and tags lists unless given a change', () =>
     '--',
     '~/w',
   ])
+})
+
+test('every command is a tool, or is named with why it is not', () => {
+  const commands = COMMANDS.map(c => c.path.join(' '))
+  const tools = Object.values(COMMAND_OF)
+  expect(commands.filter(c => !tools.includes(c) && !(c in ABSENT))).toEqual([])
+  expect(Object.keys(ABSENT).filter(c => !commands.includes(c) || tools.includes(c))).toEqual([])
+})
+
+test("a tool takes its inputs' flags, types and choices from its command", () => {
+  const restart = tool('session_restart').inputSchema.properties as Record<string, Record<string, unknown>>
+  const command = COMMANDS.find(c => c.path.join(' ') === 'session restart')!
+  expect(restart.effort!.enum).toEqual(command.parameters.find(p => p.name === 'effort')!.choices)
+  expect(restart.recent_minutes!.type).toBe('number')
+  expect(restart.sessions).toMatchObject({ type: 'array', items: { type: 'string' } })
+  expect(tool('session_move').argv({ session: 'a', folder: '~/w', from: '~/v' })).toEqual([
+    'session',
+    'move',
+    '--yes',
+    '--from',
+    '~/v',
+    '--',
+    'a',
+    '~/w',
+  ])
+})
+
+test('a tool that does not fit its command is refused as it is built', () => {
+  const command: Command = {
+    path: ['thing', 'change'],
+    help: '',
+    json: true,
+    parameters: [
+      { name: 'thing', kind: 'argument', type: 'string', many: false, required: false, help: '' },
+      { name: 'size', kind: 'option', type: 'integer', many: false, required: false, help: '', flags: ['--size'] },
+    ],
+  }
+  const spec = { name: 'thing_change', command: 'thing change', description: '', kind: 'change' as const }
+  const made = (more: object) => () => build({ ...spec, ...more }, [command])
+  expect(made({ inputs: { thing: {}, size: {} } })().argv({ thing: 'a', size: 2 })).toEqual([
+    'thing',
+    'change',
+    '--yes',
+    '--size',
+    '2',
+    '--',
+    'a',
+  ])
+  // An option the command takes and the tool neither offers nor leaves out for a reason.
+  expect(made({ inputs: { thing: {} } })).toThrow('also takes size')
+  expect(made({ inputs: { thing: {} }, without: { size: 'never needed' } })).not.toThrow()
+  // An input, a flag or a required name the command does not have.
+  expect(made({ inputs: { thing: {}, size: {}, colour: {} } })).toThrow('no parameter colour')
+  expect(made({ inputs: { thing: {}, size: {} }, always: ['--loud'] })).toThrow('no flag --loud')
+  expect(made({ inputs: { thing: {}, size: {} }, required: ['colour'] })).toThrow('colour is not one of its inputs')
+  expect(() => build({ ...spec, command: 'thing remove' }, [command])).toThrow('no command')
+})
+
+test('a tool that changes something can say what it would do instead, and a reading one cannot', () => {
+  expect(tool('trash_add').argv({ sessions: ['a'], dry_run: true })).toEqual([
+    'trash',
+    'add',
+    '--yes',
+    '--dry-run',
+    '--',
+    'a',
+  ])
+  expect(tool('staff_scope').argv({ staffer: 'a', dry_run: true })).toEqual(['staff', 'scope', '--json', '--', 'a'])
+  expect(tool('staff_scope').argv({ staffer: 'a', value: 'folder', dry_run: true })).toEqual([
+    'staff',
+    'scope',
+    '--yes',
+    '--dry-run',
+    '--',
+    'a',
+    'folder',
+  ])
+  expect(Object.keys(tool('session_list').inputSchema.properties as object)).toEqual([])
 })

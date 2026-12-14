@@ -30,7 +30,7 @@ Each time a session starts, the plugin does the following in the background; the
 
 ## Tools
 
-The plugin offers every claudestra command a session may run as a tool, each running the CLI and named after the command, such as `session_stop` or `staff_rotate`. They appear as `mcp__claudestra__<name>`, so permission rules can allow or deny each one; claudestra applies its own rules to every call, as it does on the command line. The ten sessions use most (`whoami`, `show`, `summary`, `session_list`, `staff_list`, `open_items_list`, `permissions`, and adding, updating and deleting open items) are in every session's tool list; the rest wait behind Claude Code's tool search, so a session that never uses claudestra pays little for them. What is the user's alone, such as purging the trash or setting preferences, and what needs a terminal, such as `session attach` and `setup`, stays on the command line.
+The plugin offers every claudestra command a session may run as a tool, each running the CLI and named after the command, such as `session_stop` or `staff_rotate` (`show` and `summary` are `session show` and `session summary`, and `permissions` is `permissions list`). Each tool takes the command's own arguments and options, from the description of its commands that claudestra writes into the plugin, and one that changes something takes `dry_run`, which shows its plan and changes nothing. They appear as `mcp__claudestra__<name>`, so permission rules can allow or deny each one; claudestra applies its own rules to every call, as it does on the command line. The ten sessions use most (`whoami`, `show`, `summary`, `session_list`, `staff_list`, `open_items_list`, `permissions`, and adding, updating and deleting open items) are in every session's tool list; the rest wait behind Claude Code's tool search, so a session that never uses claudestra pays little for them. What is the user's alone, such as purging the trash or setting preferences, and what needs a terminal, such as `session attach` and `setup`, stays on the command line.
 
 ## Compaction
 
@@ -42,7 +42,7 @@ For a session on claudestra's staff, the plugin also looks after compaction, so 
 
 The plugin never compacts a staffer on its own; Claude Code's automatic compaction keeps a busy staffer's context in bounds.
 
-`claudestra session compact` reaches a running session through the plugin, using files in claudestra's state folder, `~/.local/state/claudestra/compact/`.
+`claudestra session compact` reaches a running session through the plugin, using files in claudestra's state folder, `~/.local/state/claudestra/compact/`. Each file names the protocol it is written in, and a plugin and a claudestra of different protocols do not take each other's: the session is then compacted by typing `/compact` into it, and stopped without its records turn, which the stop says.
 
 claudestra reads Claude Code's own files on your machine, the session transcripts among them, to list, summarise, move and audit sessions; it reads them only there and only when one of its commands is run. The plugin sends nothing anywhere. Its only network access is uv fetching the pinned release from GitHub, with `auto_install` on.
 

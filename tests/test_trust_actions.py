@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from claudestra import layouts
 from claudestra.actions.machine import ChangeMachine
 from claudestra.actions.staff_autostart import StaffAutostart
 from claudestra.errors import Refused
@@ -44,7 +45,7 @@ def test_trust_machine_remove(home: Home):
 def test_trust_machine_add_describes_this_machine_with_its_own_id(home: Home):
     home.acting(HUMAN)
     ChangeMachine(add=False).perform()  # the last machine: what is left is the header and the version
-    assert yaml.safe_load((home.config / "trust.yaml").read_text()) == {"version": 2}
+    assert yaml.safe_load((home.config / "trust.yaml").read_text()) == {"version": layouts.TRUST.version}
     add = ChangeMachine(add=True, ssh="u@here")
     add.perform()
     assert machines(home)[HERE]["ssh"] == "u@here" and machines(home)[HERE]["home"] == str(home.home)

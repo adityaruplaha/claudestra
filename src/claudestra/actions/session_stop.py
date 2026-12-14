@@ -5,8 +5,8 @@ A running staffer is first given a turn of its own, through claudestra's plugin,
 whatever comes next, a resume or a rotation, finds them current. Compacted at its stop (`--compact`, or every stop
 where the user's `compact-when` is `every-stop`), it is compacted through `session compact` instead, whose
 compaction comes after the same records turn. A staffer in the middle of a turn is refused, since its records turn
-could not start; `force` stops it at once, with neither. One whose plugin is missing, or older than the records turn
-alone, is stopped with a note that its records were not brought up to date: the turn is there to keep records, not
+could not start; `force` stops it at once, with neither. One whose plugin is missing, or speaks another protocol
+than this claudestra, is stopped with a note that its records were not brought up to date: the turn is there to keep records, not
 to guard the stop. A session off the staff is stopped as it is. Given `recent_minutes`, as `session restart
 --outdated` gives it, a session whose transcript was written that recently is refused, as one in use.
 
@@ -27,12 +27,11 @@ from ..ops.common import Logged, Undo, refuse_if_recent
 from ..plan import Plan, note
 from ..runners import StopPlan, StopResult, planned, sentence
 from ..runners import tmux as runner
-from ..vocabulary import Relation
+from ..vocabulary import Relation, Reply
 from .base import SessionAction
 from .permissions import Relations
-from .steps import POLL, Part, Step, Steps, Wait, wait_for
+from .steps import Part, Step, Steps, Wait, wait_for
 
-ANSWER_WAIT = 30.0  # seconds for the plugin to take up the request
 SETTLE_WAIT = 30.0  # seconds for its status to read idle once the turn has ended
 
 
@@ -52,24 +51,17 @@ class RecordsTurn(Step):
 
     def apply(self, plan: Plan, undo: Undo) -> str:
         c, sid = Context.current(), self.session.id
-        rid = compact_ops.ask(sid, "", True, True, c.subject.describe(), compact=False)
-        got: dict = {}
+        asked = compact_ops.ask(sid, "", True, True, compact=False)
+        ended = (Reply.RECORDED, Reply.SKIPPED)
 
-        def answered(*outcomes: str):
-            def check() -> bool:
-                got.clear()
-                got.update(compact_ops.answer(sid, rid) or {})
-                return got.get("outcome") in outcomes
+        def latest() -> compact_ops.Answer | None:
+            answer = compact_ops.answer(sid, asked.id)
+            return answer if answer is not None and answer.outcome in ended else None
 
-            return check
-
-        taken = c.clock.wait_until(answered("recording", "recorded", "skipped"), ANSWER_WAIT, POLL)
-        compact_ops.withdraw(sid)
-        if not taken:
-            raise Refused(f"claudestra's plugin in {sid} did not answer in {ANSWER_WAIT:g}s")
-        wait_for("the records turn to end", answered("recorded", "skipped"), self.timeout)
-        if got.get("outcome") != "recorded":
-            raise Refused(f"{sid} did not bring its records up to date: {got.get('reason') or 'no reason given'}")
+        wait_for("the records turn to end", latest, self.timeout)
+        answer = latest()
+        if answer.outcome != Reply.RECORDED:
+            raise Refused(f"{sid} did not bring its records up to date: {answer.reason or 'no reason given'}")
         return f"{c.name_of(sid) or sid} brought its records up to date"
 
 
@@ -147,7 +139,7 @@ class Stop(SessionAction):
             self.first = "compact"
             self._compaction().check()
         else:
-            self.first = "records" if compact_ops.records_alone(s.id, pid) else "unrecorded"
+            self.first = "records" if compact_ops.speaks(s.id, pid) else "unrecorded"
 
     def _compaction(self):
         from .session_compact import Compact  # it stops sessions itself, through this action
@@ -172,8 +164,8 @@ class Stop(SessionAction):
     @property
     def unrecorded(self) -> str:
         return (
-            f"claudestra's plugin in {self.label!r} is missing or older than "
-            f"{compact_ops.RECORDS_ALONE}, so its records are not brought up to date first"
+            f"claudestra's plugin in {self.label!r} is missing or is another claudestra's, so its records are not "
+            "brought up to date first"
         )
 
     def authorize(self) -> None:

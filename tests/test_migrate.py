@@ -172,3 +172,29 @@ def test_doctor_warns_while_another_machine_has_left_no_record(home: Home):
     c.refresh()
     [r] = doctor(c, ["config-sync"])
     assert r.status == checks.NA
+
+
+def test_a_rule_written_as_a_phrase_is_moved_under_its_command_beside_what_the_command_holds(home: Home):
+    """Version 3 of trust.yaml: each rule that covers one case of a command is read under that command, by the
+    case's name, with the command's own departures kept, and is written so once migrated."""
+    home.transcript(A, home.folder("w"))
+    home.staff_file(A, "mgr", {HERE: "~/w"})
+    held = {old: {"allow": ["device"]} for old in layouts.V2_RULES}
+    held["staff rotate"] = {"deny": ["manager"]}
+    up, changed = layouts.TRUST.upgrade({"version": 2, "permissions": held})
+    assert len(changed) == len(layouts.V2_RULES) and not set(layouts.V2_RULES) & set(up["permissions"])
+    for command, case in layouts.V2_RULES.values():
+        assert (up["permissions"][command][case] if case else up["permissions"][command]) == {"allow": ["device"]}
+    assert up["permissions"]["staff rotate"]["deny"] == ["manager"]
+
+    machines = {HERE: {"home": str(home.home), "machine_id": machine_id()}}
+    home.trust(yaml.safe_dump({"version": 2, "machines": machines, "permissions": held}))
+    home.acting(HUMAN)
+    read = Context.current().trust.permissions
+    assert read["trash purge:moved-copies"].allow == ["device"] and read["staff rotate"].deny == ["manager"]
+    migrated = run(app, ["config", "migrate", "-y"])
+    assert migrated.exit_code == 0, migrated.output
+    assert "permissions: purge moved copies becomes trash purge: moved-copies" in migrated.output
+    raw = yaml.safe_load((home.config / "trust.yaml").read_text())
+    assert raw["version"] == 3 and raw["permissions"]["trash purge"] == {"moved-copies": {"allow": ["device"]}}
+    assert raw["permissions"]["staff rotate"] == {"deny": ["manager"], "named-in-trust": {"allow": ["device"]}}
