@@ -22,10 +22,11 @@ from ..context import Context
 from ..errors import Refused
 from ..model import SessionRecord, stores
 from ..transport import Transport
-from ..trust import MachineConf, Trust, expand, machine_problem, set_staff_folder
+from ..trust import MachineConf, Trust, expand, machine_problem
 from ..vocabulary import Transfer
 from . import memory as memory_ops
 from . import rewrite
+from . import staff as staff_ops
 from . import trash as trash_ops
 from .common import (
     Journal,
@@ -234,7 +235,7 @@ def send(
         if staging.exists():
             remove_tree(staging)
     if s.staff_file and dest_folder:
-        set_staff_folder(s.staff_file.file, t.hostname, Path(dest), t.home)
+        staff_ops.set_folder(s.staff_file.file, t.hostname, Path(dest), t.home)
     if plan.memory:
         _send_memory(fs, t, s.session_id, plan.memory)
     moved = LogEntry(

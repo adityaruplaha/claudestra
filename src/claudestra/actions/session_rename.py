@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from ..errors import Refused
 from ..ops import rename as rename_ops
+from ..ops import staff as staff_ops
 from ..ops.common import log, refuse_if_running
 from ..runners import tmux as runner
-from ..trust import set_staff_name
 from ..vocabulary import Relation
 from .base import FS_CHECKS, SessionAction
 from .permissions import Relations
@@ -65,7 +65,7 @@ class Rename(SessionAction):
         title = s.transcript.parent / s.id / "custom-title.json"
         runner.rename_in_window(c.fs, c.tmux, s.id, title, self.window, self.new)
         if st:
-            set_staff_name(st.staff_file.file, self.new)
+            staff_ops.set_name(st.staff_file.file, self.new)
         log(self.subject, "rename", s.id, f"{self.old!r} -> {self.new!r} (typed into {self.window.id})")
 
     def undo(self) -> None:
@@ -78,5 +78,5 @@ class Rename(SessionAction):
         self.run()
         self.context.refresh()
         if staff_name is not None and (st := self.staffer) is not None:
-            set_staff_name(st.staff_file.file, staff_name)
+            staff_ops.set_name(st.staff_file.file, staff_name)
             self.context.refresh()

@@ -20,7 +20,7 @@ from typing import ClassVar
 import pytest
 from typer.testing import CliRunner
 
-from claudestra import checks, portable, proctree
+from claudestra import checks, config, layouts, portable, proctree
 from claudestra.caller import SESSION_ENV, Caller, Origin
 from claudestra.claude_fs import ClaudeFS
 from claudestra.cli import ui
@@ -34,9 +34,8 @@ from claudestra.portable import slug
 from claudestra.runners import tmux as runner
 from claudestra.runners.tmux import Tmux
 from claudestra.transport import Transport, helper_reply, helper_script
-from claudestra.trust import VERSION, MachineConf, Trust
-from claudestra.trust import load as load_trust
-from claudestra.vocabulary import Kind
+from claudestra.trust import MachineConf, Trust
+from claudestra.vocabulary import Kind, Scope
 
 A = "aaaaaaaa-1111-4111-8111-111111111111"
 B = "bbbbbbbb-2222-4222-8222-222222222222"
@@ -172,7 +171,9 @@ class Home:
 
     def trust(self, text: str) -> None:
         """trust.yaml as given, in the current layout unless the text names its version."""
-        (self.config / "trust.yaml").write_text(text if text.startswith("version:") else f"version: {VERSION}\n{text}")
+        (self.config / "trust.yaml").write_text(
+            text if text.startswith("version:") else f"version: {layouts.TRUST.version}\n{text}"
+        )
 
     def this_machine(self, scopes: dict[str, str] | None = None) -> None:
         """trust.yaml describing this machine, and the sessions given a scope."""
@@ -269,13 +270,9 @@ class Home:
             self.this_machine(scopes)
         if caller.kind == Kind.DEVICE and not (self.config / "staff.d" / f"{caller.session}.yaml").exists():
             self.staff_file(caller.session, caller.name or "device", {HERE: str(self.home)})  # a scope is a staffer's
-        if caller.kind in (Kind.DEVICE, Kind.FOLDER):
-
-            def scoped(raw: dict) -> None:
-                raw.setdefault("sessions", {}).setdefault(caller.session, {})["scope"] = str(caller.kind)
-
-            if load_trust(HERE, self.home, self.config).scope(caller.session) != caller.kind:
-                trust_file.change(file, scoped, lambda sid: None)
+        scoped = caller.kind in (Kind.DEVICE, Kind.FOLDER)
+        if scoped and config.load(HERE, self.home, self.config).scope(caller.session) != caller.kind:
+            config.TRUST.change(file, trust_file.set_scope(caller.session, Scope(caller.kind)))
         self.caller = caller
         c = self.context()
         if caller.session:

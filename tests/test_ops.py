@@ -19,6 +19,7 @@ from claudestra.ops import move as move_ops
 from claudestra.ops import rewrite, transfer
 from claudestra.ops import trash as trash_ops
 from claudestra.portable import slug
+from claudestra.schema import Manifest
 
 from conftest import HOST, HUMAN, A, B, C, Home, aged, far_side
 
@@ -252,10 +253,10 @@ def test_purge_takes_the_entries_named_or_every_one_the_filters_pass(home: Home)
         pick(older_than_days=0.5, moved=True)
     with pytest.raises(Refused, match="no trash entry"):
         pick(names=("zzzzzzzzzz",))
-    assert trash_ops.why(portable.read_manifest(went)) == "moved to Far by send"
-    assert trash_ops.why(portable.read_manifest(older)) == "moved to Other by fetch"
-    assert trash_ops.why({"reason": "failed send"}) == "failed send" and trash_ops.why(None) is None
-    assert trash_ops.removed_at(None) is None and trash_ops.removed_at({"removed_at": "x"}) is None
+    assert trash_ops.why(trash_ops.manifest(went)) == "moved to Far by send"
+    assert trash_ops.why(trash_ops.manifest(older)) == "moved to Other by fetch"
+    assert trash_ops.why(Manifest(reason="failed send")) == "failed send" and trash_ops.why(None) is None
+    assert trash_ops.removed_at(None) is None and trash_ops.removed_at(Manifest(removed_at="x")) is None
 
 
 def test_trash_failing_part_way_then_restore(home: Home, monkeypatch: pytest.MonkeyPatch):
@@ -325,15 +326,15 @@ def test_send_then_fetch_round_trip(home: Home, tmp_path: Path):
     assert plan.cwd_changes and landed.exists() and not tr.exists()
     assert json.loads(landed.read_text())["cwd"] == str(far_home / "dest")
     [(_, left)] = trash_ops.entries(fs)  # the copy left here records where the session went
-    assert left["moved_to"] == lt.hostname and trash_ops.moved_to(left) == lt.hostname
+    assert left.moved_to == lt.hostname and trash_ops.moved_to(left) == lt.hostname
     assert trash_ops.why(left) == f"moved to {lt.hostname} by send"
 
     fs, t, _ = home.setup()
     transfer.fetch(fs, HOST, machines, t, HUMAN, A, lt, None, home.home / "work", t.staff[0].folders, False)
     assert json.loads(tr.read_text())["cwd"] == str(home.home / "work") and not landed.exists()
     [far_entry] = (far_home / ".claude" / portable.TRASH).iterdir()  # and the one a fetch leaves there
-    assert portable.read_manifest(far_entry)["moved_to"] == HOST
-    assert trash_ops.why(portable.read_manifest(far_entry)) == f"moved to {HOST} by fetch"
+    assert trash_ops.manifest(far_entry).moved_to == HOST
+    assert trash_ops.why(trash_ops.manifest(far_entry)) == f"moved to {HOST} by fetch"
 
 
 def test_send_and_fetch_copy_memory_only_when_asked_adding_what_is_missing(home: Home, tmp_path: Path):

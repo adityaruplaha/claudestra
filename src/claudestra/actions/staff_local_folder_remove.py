@@ -5,8 +5,9 @@ staff file then names that machine's folder too, so that it keeps one. Whose it 
 from __future__ import annotations
 
 from ..errors import Refused, Unchanged
+from ..ops import staff as staff_ops
 from ..ops.common import log
-from ..trust import tilde, update_staff_file
+from ..trust import tilde
 from .base import SessionAction
 from .staff_local_folder_assign import AssignLocalFolder
 
@@ -21,7 +22,7 @@ class RemoveLocalFolder(SessionAction):
 
     def __init__(self, staffer):
         super().__init__(staffer)
-        self.old: dict | None = None
+        self.before: str | None = None
 
     @property
     def staffer(self):
@@ -40,12 +41,10 @@ class RemoveLocalFolder(SessionAction):
 
     def run(self) -> None:
         st, host = self.staffer, self.context.machine.hostname
-        self.old, gone = dict(st.staff_file.folders), st.staff_file.folder
-        kept = {h: f for h, f in self.old.items() if str(h).lower() != host.lower()}
-        update_staff_file(st.staff_file.file, lambda raw: raw.__setitem__("folder", kept))
+        gone = st.staff_file.folder
+        self.before = staff_ops.remove_folder(st.staff_file.file, host)
         log(self.subject, "local-folder remove", st.id, tilde(gone, self.context.fs.home))
 
     def undo(self) -> None:
-        old = self.old
-        update_staff_file(self.staffer.staff_file.file, lambda raw: raw.__setitem__("folder", old))
+        staff_ops.restore(self.staffer.staff_file.file, self.before)
         self.context.refresh()

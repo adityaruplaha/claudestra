@@ -92,31 +92,26 @@ class ChangePermissions(Action):
             return [f"trust.yaml: {self.key}: {self.slug} back to the default, which {self.mode}s it"]
         return [f"trust.yaml: {self.key}: {self.mode} {self.slug}, unlike the default"]
 
+    def after(self, entry: Permission) -> Permission:
+        """The action's departures from its default once this change is made to `entry`, the ones it has now:
+        all gone, the one about `slug` gone, or `slug` allowed or denied, which takes back the opposite where that
+        is what differs."""
+        slug, mode = self.slug, self.mode
+        if slug is None:
+            return UNSET
+        others = {"allow": [x for x in entry.allow if x != slug], "deny": [x for x in entry.deny if x != slug]}
+        if mode == "reset" or slug in (entry.deny if mode == "allow" else entry.allow):
+            return Permission(**others)
+        return Permission(**others | {mode: [*getattr(entry, mode), slug]})
+
     def run(self) -> None:
-        c, key, slug, mode = self.context, self.key, self.slug, self.mode
-
-        def edit(raw: dict) -> None:
-            perms = raw.setdefault("permissions", {}) or {}
-            raw["permissions"] = perms
-            if key is None:
-                perms.clear()
-                return
-            entry = perms.setdefault(key, {})
-            if mode == "reset":
-                if slug is None:
-                    perms.pop(key)
-                else:
-                    for k in ("allow", "deny"):
-                        entry[k] = [x for x in entry.get(k, []) if x != slug]
-                return
-            opposite = "deny" if mode == "allow" else "allow"
-            if slug in entry.get(opposite, []):
-                entry[opposite] = [x for x in entry[opposite] if x != slug]
-            else:
-                entry.setdefault(mode, []).append(slug)
-
-        self.before = trust_file.change(c.trust.trust_file, edit, c.name_of)
+        if self.key is None:
+            edit = trust_file.reset_permissions()
+        else:
+            entry = self.context.trust.permissions.get(self.key, UNSET)
+            edit = trust_file.set_permissions({self.key: self.after(entry)})
+        self.before = trust_file.change(edit)
 
     def undo(self) -> None:
-        trust_file.restore(self.context.trust.trust_file, self.before)
+        trust_file.restore(self.before)
         self.context.refresh()

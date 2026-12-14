@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from dataclasses import asdict
 
+from .. import config
 from ..caller import transcript_problem
 from ..claude_fs import ClaudeFS
 from ..model import Model, SessionRecord
-from ..trust import VERSION, StaffFile, Trust, tilde
-from . import metrics
-from . import staff as staff_ops
+from ..trust import StaffFile, Trust, tilde
+from . import metrics, open_items, preferences
 
 
 def session_info(fs: ClaudeFS, trust: Trust, m: Model, s: SessionRecord, host: str, state: str) -> dict:
@@ -73,11 +73,10 @@ def _grown(fs: ClaudeFS, s: SessionRecord) -> dict:
 
 
 def config_report(fs: ClaudeFS, trust: Trust, host: str) -> tuple[list[str], list[str]]:
-    """(problems, warnings) in trust.yaml and staff.d/ against this machine."""
-    from . import preferences
-
+    """(problems, warnings) in the config folder against this machine."""
     problems, warnings = list(trust.errors), list(trust.warnings)
     warnings += preferences.problems(trust.config)
+    problems += open_items.problems(trust.config)
     for a in trust.staff:
         if a.folder is None:
             continue
@@ -91,15 +90,20 @@ def config_report(fs: ClaudeFS, trust: Trust, host: str) -> tuple[list[str], lis
             (warnings if elsewhere else problems).append(
                 f"{where}: {why}" + (", so it lives on another machine or nowhere" if elsewhere else "")
             )
-    for sf in staff_ops.unwritten(trust.staff):
-        warnings.append(
-            f"staff.d/{sf.file.name} ({sf.name}): not written by claudestra; the user has claudestra rewrite it with "
-            "`claudestra config migrate`"
-        )
-    if trust.version < VERSION:
-        warnings.append(
-            f"trust.yaml is version {trust.version}; the user brings it up to date with `claudestra config migrate`"
-        )
+    files = [(kind, path, kind.read(path)) for kind, path in config.files(trust.config)]
+    for kind, path, read in files:
+        if read.value is not None and kind.foreign(read):
+            sf = trust.staff_file(path.stem)
+            warnings.append(
+                f"{kind.label(path)}{f' ({sf.name})' if sf else ''}: not written by claudestra; the user has "
+                "claudestra rewrite it with `claudestra config migrate`"
+            )
+    for kind, path, read in files:
+        if kind.outdated(read):
+            warnings.append(
+                f"{kind.label(path)} is version {read.version}; the user brings it up to date with "
+                "`claudestra config migrate`"
+            )
     warnings += [
         f"trust.yaml: tagged folder {p.folder} does not exist on {host}"
         for p in trust.protected

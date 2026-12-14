@@ -45,7 +45,7 @@ class Purge(Action):
         out = []
         for e in self.doomed:
             mf = manifests.get(e)
-            title = (mf or {}).get("title") or ("-" if mf else "(no manifest)")
+            title = (mf.title or "-") if mf else "(no manifest)"
             reason = trash_ops.why(mf)
             out.append(f"delete {e.name}  {title}" + (f"  ({reason})" if reason else ""))
         return out

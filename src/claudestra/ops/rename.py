@@ -17,7 +17,8 @@ from ..claude_fs import ClaudeFS
 from ..errors import Refused
 from ..model import SessionRecord
 from ..portable import atomic_write_text
-from ..trust import Trust, set_staff_name
+from ..trust import Trust
+from . import staff as staff_ops
 from .common import log, refuse_if_running
 
 MAX_NAME = 120
@@ -62,5 +63,5 @@ def write(fs: ClaudeFS, caller: Caller, s: SessionRecord, name: str) -> None:
         json.dumps({"customTitle": name}, ensure_ascii=False, separators=(",", ":")),
     )
     if s.staff_file:
-        set_staff_name(s.staff_file.file, name)
+        staff_ops.set_name(s.staff_file.file, name)
     log(caller, "rename", sid, f"{s.name!r} -> {name!r}")

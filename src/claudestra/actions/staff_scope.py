@@ -57,16 +57,8 @@ class StaffScope(Action):
         return [f"trust.yaml: {who} gets {self.scope} scope" + (f", was {was}" if was else "")]
 
     def run(self) -> None:
-        def edit(raw: dict) -> None:
-            entry = raw["sessions"].setdefault(self.object, {})
-            if self.scope is None:
-                entry.pop("scope")  # its tags, if any, stay
-            else:
-                entry["scope"] = self.scope
-
-        c = self.context
-        self.before = trust_file.change(c.trust.trust_file, edit, c.name_of)
+        self.before = trust_file.change(trust_file.set_scope(self.object, self.scope))
 
     def undo(self) -> None:
-        trust_file.restore(self.context.trust.trust_file, self.before)
+        trust_file.restore(self.before)
         self.context.refresh()

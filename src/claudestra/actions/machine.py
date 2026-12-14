@@ -63,20 +63,12 @@ class ChangeMachine(Action):
         return [f"trust.yaml: {self.host}, home {self.home}, machine ID {self.machine_id}{ssh}"]
 
     def run(self) -> None:
-        c = self.context
-
-        def edit(raw: dict) -> None:
-            if not self.add:
-                key = next(k for k in raw["machines"] if str(k).lower() == self.host.lower())
-                del raw["machines"][key]
-                return
-            entry = {"home": str(self.home), "machine_id": self.machine_id}
-            if self.ssh:
-                entry["ssh"] = self.ssh
-            raw["machines"][self.host] = entry
-
-        self.before = trust_file.change(c.trust.trust_file, edit, c.name_of)
+        if self.add:
+            edit = trust_file.add_machine(self.host, self.home, self.machine_id, self.ssh)
+        else:
+            edit = trust_file.remove_machine(self.host)
+        self.before = trust_file.change(edit)
 
     def undo(self) -> None:
-        trust_file.restore(self.context.trust.trust_file, self.before)
+        trust_file.restore(self.before)
         self.context.refresh()

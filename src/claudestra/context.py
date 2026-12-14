@@ -21,6 +21,7 @@ from typing import ClassVar
 from .caller import Caller, Origin, identify
 from .claude_fs import ClaudeFS
 from .clock import Clock
+from .config import load
 from .errors import Refused
 from .model import Machine, Model, build
 from .paths import CONFIG_ENV, Paths
@@ -28,7 +29,7 @@ from .proctree import ClaudeProc
 from .runners.tmux import Tmux
 from .schema import CLAUDE_DEFAULTS, LaunchSettings
 from .transport import SSHTransport, Transport
-from .trust import MachineConf, Trust, load, tilde
+from .trust import MachineConf, Trust, tilde
 from .vocabulary import Scope
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..errors import Refused
 from ..ops import open_items as items_ops
 from ..ops.common import log
+from ..schema import OpenItem
 from ..vocabulary import ItemState, Relation
 from .base import SessionAction
 from .permissions import Relations
@@ -21,7 +22,7 @@ class OpenItemAdd(SessionAction):
     def __init__(self, owner, fields: dict):
         super().__init__(owner)
         self.fields = fields
-        self.item: dict | None = None
+        self.item: OpenItem | None = None
         self.before: str | None = None
 
     def check(self) -> None:
@@ -41,25 +42,25 @@ class OpenItemAdd(SessionAction):
             if sf is None or not items_ops.in_project(c.trust, self.session.id, sf.session, c.model.sessions):
                 raise Refused(f"{held!r} is not a specialist in the project of {self.label!r}")
             held = sf.session
-        self.item = {
-            "id": self.item["id"] if self.item else items_ops.new_id(),
-            "title": title,
-            "description": (f.get("description") or "").strip(),
-            "state": state,
-            "waiting_on": items_ops.resolve_wait(c.trust, f.get("waiting_on")),
-            "held_by": held or None,
-            "where": (f.get("where") or "").strip(),
-        }
+        self.item = OpenItem(
+            id=self.item.id if self.item else items_ops.new_id(),
+            title=title,
+            description=(f.get("description") or "").strip(),
+            state=ItemState(state),
+            waiting_on=items_ops.resolve_wait(c.trust, f.get("waiting_on")),
+            held_by=held or None,
+            where=(f.get("where") or "").strip(),
+        )
 
     def describe(self) -> list[str]:
-        return [f"add to the open items of {self.label!r}: {self.item['id'][-items_ops.SHORT :]} {self.item['title']}"]
+        return [f"add to the open items of {self.label!r}: {self.item.id[-items_ops.SHORT :]} {self.item.title}"]
 
     def run(self) -> str:
         c = self.context
         items = items_ops.read(c.trust.config, self.session.id)
         self.before = items_ops.write(c.trust.config, self.session.id, [*items, self.item])
-        log(self.subject, "open-items add", self.session.id, f"{self.item['id']} {self.item['title']!r}")
-        return self.item["id"]
+        log(self.subject, "open-items add", self.session.id, f"{self.item.id} {self.item.title!r}")
+        return self.item.id
 
     def undo(self) -> None:
         items_ops.restore(self.context.trust.config, self.session.id, self.before)

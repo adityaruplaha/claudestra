@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from claudestra import trust as trust_mod
+from claudestra import config
 from claudestra.caller import Caller
 from claudestra.cli import app, setup, ui
 from claudestra.context import Context
@@ -77,7 +77,7 @@ def test_setup_walks_every_step_and_installs_into_the_fixture(home: Home, as_him
     terminal["select"] = lambda message: A if message.startswith("Which session manages") else None
     r = run(app, ["setup"])
     assert r.exit_code == 0, r.output
-    t = trust_mod.load(HERE, home.home, home.config)
+    t = config.load(HERE, home.home, home.config)
     assert t.scope(A) == "device" and t.autostart(HERE) == [A]
     assert not guard.missing(Context.current().fs, home.config)
     assert home.paths.unit.is_file() and ["systemctl", "--user", "enable", unit.UNIT] in no_real_login_unit.ran
@@ -139,7 +139,7 @@ def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_h
     r = run(app, ["setup"])
     assert r.exit_code == 0, r.output
     assert "refused" not in r.output
-    t = trust_mod.load(HERE, home.home, home.config)
+    t = config.load(HERE, home.home, home.config)
     assert t.machines[HERE.lower()].ssh == "u@here"
     assert t.scope(A) == "device" and t.autostart(HERE) == [A]
     assert home.paths.unit.is_file() and ["systemctl", "--user", "enable", unit.UNIT] in no_real_login_unit.ran

@@ -36,8 +36,8 @@ class Restore(Action):
         """A manager may restore a session that worked in its folder, where the config allows it."""
         c = self.context
         _, mf = trash_ops.find_entry(c.fs, self.object)
-        sid = str(mf.get("session_id"))
-        transcripts = [Path(mv["to"]) for mv in mf.get("moves", []) if str(mv.get("from", "")).endswith(".jsonl")]
+        sid = mf.session_id
+        transcripts = [Path(mv.to) for mv in mf.moves if mv.origin.endswith(".jsonl")]
         cwd = next((w for t in transcripts if t.is_file() and (w := c.fs.first_cwd(t))), None)
         if cwd is None:
             raise Refused(f"the trash entry for {sid} does not say which folder it worked in")

@@ -14,20 +14,15 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Collection
 from pathlib import Path
 
-import yaml
-
-from .. import layouts
-from ..claude_fs import UUID
+from .. import config
 from ..errors import Refused
-from ..portable import atomic_write_text
+from ..schema import OpenItem, OpenItems
 from ..trust import StaffFile, Trust
 from ..vocabulary import Awaited
 
-DIR = "open-items.d"
-FIELDS = ("id", "title", "description", "state", "waiting_on", "held_by", "where")
-HEADER = "# Written by `claudestra open-items`; change it with that command.\n"
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 SHORT = 8  # the characters of a ULID a table shows: its last, since its first are the time it was made
 MIN_TOKEN = 6  # the fewest characters of a ULID's end that name an item
@@ -47,79 +42,75 @@ def made_at(ulid: str) -> float:
     return ms / 1000
 
 
-def path(config: Path, sid: str) -> Path:
-    return config / DIR / f"{sid}.yaml"
+def path(config_dir: Path, sid: str) -> Path:
+    return config_dir / config.OPEN_ITEMS_DIR / f"{sid}.yaml"
 
 
-def read(config: Path, sid: str) -> list[dict]:
-    p = path(config, sid)
-    if not p.is_file():
+def read(config_dir: Path, sid: str) -> list[OpenItem]:
+    """A manager's items; none where it has no file. A file that does not read is refused, saying why."""
+    held = config.OPEN_ITEMS.read(path(config_dir, sid))
+    if held.text is None:
         return []
-    raw = yaml.safe_load(p.read_text()) or {}
-    if isinstance(raw, dict):
-        raw, _ = layouts.OPEN_ITEMS.upgrade(raw, str(p))  # a newer layout is refused, naming the update
-    items = raw.get("items") if isinstance(raw, dict) else None
-    if not isinstance(items, list) or not all(isinstance(i, dict) and isinstance(i.get("id"), str) for i in items):
-        raise Refused(f"{p} is not a list of items under `items`; fix it by hand first")
-    return items
+    if held.value is None:
+        raise Refused("; ".join(held.errors))
+    return held.value.items
 
 
-def every(config: Path) -> dict[str, list[dict]]:
-    """Every manager's items, by the session ID its file is named by."""
-    d = config / DIR
-    files = sorted(f for f in d.glob("*.yaml") if UUID.match(f.stem)) if d.is_dir() else []
-    return {f.stem: read(config, f.stem) for f in files}
+def _files(config_dir: Path) -> list[Path]:
+    return [f for kind, f in config.files(config_dir) if kind is config.OPEN_ITEMS]
 
 
-def write(config: Path, sid: str, items: list[dict]) -> str | None:
-    """Write a manager's items, oldest first, leaving out empty fields; no items, no file. Returns the text
-    before, for `restore` (None if there was no file)."""
-    p = path(config, sid)
+def every(config_dir: Path) -> dict[str, list[OpenItem]]:
+    """Every manager's items, by the session ID its file is named by. A file that does not read costs only its
+    own items, and `problems` says why."""
+    found = {f.stem: config.OPEN_ITEMS.read(f).value for f in _files(config_dir)}
+    return {sid: held.items for sid, held in found.items() if held is not None}
+
+
+def problems(config_dir: Path) -> list[str]:
+    """What does not read in the managers' files, a line each: `claudestra config check` reports them."""
+    return [line for f in _files(config_dir) for line in config.OPEN_ITEMS.read(f).errors]
+
+
+def write(config_dir: Path, sid: str, items: list[OpenItem]) -> str | None:
+    """Write a manager's items, oldest first; no items, no file. Returns the text before, for `restore` (None if
+    there was no file)."""
+    p = path(config_dir, sid)
+    if items:
+        return config.OPEN_ITEMS.write(p, OpenItems(items=sorted(items, key=lambda i: i.id)))
     before = p.read_text() if p.is_file() else None
-    if not items:
-        if before is not None:
-            p.unlink()
-        return before
-    tidy = [{k: i[k] for k in FIELDS if i.get(k) not in (None, "")} for i in sorted(items, key=lambda i: i["id"])]
-    p.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(p, HEADER + yaml.safe_dump({"items": tidy}, sort_keys=False, allow_unicode=True, width=100))
+    p.unlink(missing_ok=True)
     return before
 
 
-def restore(config: Path, sid: str, before: str | None) -> None:
-    p = path(config, sid)
-    if before is None:
-        if p.exists():
-            p.unlink()
-    else:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(p, before)
+def restore(config_dir: Path, sid: str, before: str | None) -> None:
+    config.OPEN_ITEMS.restore(path(config_dir, sid), before)
 
 
-def find(config: Path, token: str) -> tuple[str, dict]:
+def find(config_dir: Path, token: str) -> tuple[str, OpenItem]:
     """The item a ULID, or a unique ending of it of MIN_TOKEN or more characters, names, with its owner."""
     t = token.strip().upper()
     if len(t) < MIN_TOKEN:
         raise Refused(f"give an item's ULID, or the last {MIN_TOKEN} or more characters of it")
-    hits = [(sid, i) for sid, items in every(config).items() for i in items if i["id"].endswith(t)]
+    hits = [(sid, i) for sid, items in every(config_dir).items() for i in items if i.id.endswith(t)]
     if not hits:
         raise Refused(f"no open item's ULID ends {t}")
     if len(hits) > 1:
-        raise Refused(f"{t} ends {len(hits)} items' ULIDs: {', '.join(i['id'] for _, i in hits)}")
+        raise Refused(f"{t} ends {len(hits)} items' ULIDs: {', '.join(i.id for _, i in hits)}")
     return hits[0]
 
 
-def follow(config: Path, old: str, new: str) -> None:
+def follow(config_dir: Path, old: str, new: str) -> None:
     """A rotated manager's items go with it: its file is renamed to the new session's ID (and back, for an undo).
     A rotate runs on the machine the manager lives on, which is the one that writes the file."""
-    if (p := path(config, old)).exists():
-        dst = path(config, new)
+    if (p := path(config_dir, old)).exists():
+        dst = path(config_dir, new)
         if dst.exists():
             raise Refused(f"{dst} exists already")
         p.rename(dst)
 
 
-def owner_problem(trust: Trust, sessions, sid: str) -> str | None:
+def owner_problem(trust: Trust, sessions: Collection[str], sid: str) -> str | None:
     """Why the session cannot hold open items written here, if it cannot: only a manager holds them (a folder
     or device scope), and its file is written only on the machine it lives on."""
     sf = trust.staff_file(sid)
@@ -136,14 +127,14 @@ def owner_problem(trust: Trust, sessions, sid: str) -> str | None:
 # --- the projects items belong to -------------------------------------------------------------------
 
 
-def manager_of(trust: Trust, sf: StaffFile, here) -> StaffFile | None:
+def manager_of(trust: Trust, sf: StaffFile, here: Collection[str]) -> StaffFile | None:
     """The manager whose project a specialist's work is: its nearest folder manager on the machine it lives on,
     or with none, that machine's device scope (`Trust.boss`). A sub-manager's project is its own, so the nearest
     is the one. `here` is the sessions with a transcript on this machine."""
     return trust.boss(sf, here)
 
 
-def in_project(trust: Trust, owner: str, sid: str, here) -> bool:
+def in_project(trust: Trust, owner: str, sid: str, here: Collection[str]) -> bool:
     """Whether the staffer `sid` is a specialist in manager `owner`'s project, here."""
     sf = trust.staffer_now(sid)
     if sf is None or trust.scope(sf.session) is not None or sf.folder is None:

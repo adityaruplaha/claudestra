@@ -13,11 +13,12 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import portable
+from .. import config, portable
 from ..caller import Caller
 from ..claude_fs import ClaudeFS
 from ..errors import Refused
 from ..model import SessionRecord, stores
+from ..schema import Manifest
 from ..trust import Trust
 from ..vocabulary import Tag, Transfer
 from .common import (
@@ -90,18 +91,24 @@ def apply(
     return entry
 
 
-def entries(fs: ClaudeFS) -> list[tuple[Path, dict | None]]:
+def manifest(entry: Path) -> Manifest | None:
+    """A trash entry's manifest, or None where it has none that reads."""
+    file = entry / portable.MANIFEST
+    return config.MANIFEST.read(file).value if file.is_file() else None
+
+
+def entries(fs: ClaudeFS) -> list[tuple[Path, Manifest | None]]:
     d = trash_dir(fs)
-    return [(e, portable.read_manifest(e)) for e in sorted(d.iterdir()) if e.is_dir()] if d.is_dir() else []
+    return [(e, manifest(e)) for e in sorted(d.iterdir()) if e.is_dir()] if d.is_dir() else []
 
 
-def find_entry(fs: ClaudeFS, token: str) -> tuple[Path, dict]:
+def find_entry(fs: ClaudeFS, token: str) -> tuple[Path, Manifest]:
     if len(token) < 8:
         raise Refused("give a trash entry's name, or 8 or more characters of its session ID")
     hits = [
         (e, mf)
         for e, mf in entries(fs)
-        if mf and (e.name == token or e.name.endswith(token) or str(mf.get("session_id", "")).startswith(token))
+        if mf and (e.name == token or e.name.endswith(token) or mf.session_id.startswith(token))
     ]
     if not hits:
         raise Refused(f"no trash entry with a manifest matches {token!r}")
@@ -114,79 +121,80 @@ def restore(fs: ClaudeFS, caller: Caller, token: str, dry: bool) -> list[str]:
     """Move an entry's stores back. The manifest is updated after each move, so a restore that fails
     part way can be run again, and what is already back is skipped."""
     entry, mf = find_entry(fs, token)
-    sid = str(mf.get("session_id"))
-    pending = [mv for mv in mf.get("moves", []) if not (Path(mv["from"]).exists() and not Path(mv["to"]).exists())]
-    back = [Path(mv["from"]) for mv in mf.get("moves", []) if mv not in pending]
+    sid = mf.session_id
+    pending = [mv for mv in mf.moves if not (Path(mv.origin).exists() and not Path(mv.to).exists())]
+    back = [Path(mv.origin) for mv in mf.moves if mv not in pending]
     if elsewhere := [p for p in fs.projects.glob(f"*/{sid}.jsonl") if p not in back]:
         raise Refused(f"{sid} has a transcript again at {elsewhere[0]}; restoring would give it two homes")
     for mv in pending:
-        src, dst = Path(mv["to"]), Path(mv["from"])
+        src, dst = Path(mv.to), Path(mv.origin)
         if not (src.exists() or src.is_symlink()):
             raise Refused(f"missing from the trash: {src}")
         if dst.exists() or dst.is_symlink():
             raise Refused(f"{dst} already exists; refusing to overwrite it")
         guard(fs, dst)
     if dry:
-        return [f"would restore {mv['from']}" for mv in pending]
-    for mv in list(pending):
-        move_path(Path(mv["to"]), Path(mv["from"]))
-        mf["moves"] = [m for m in mf["moves"] if m is not mv]
-        portable.write_manifest(entry, mf)
+        return [f"would restore {mv.origin}" for mv in pending]
+    left = mf.moves
+    for mv in pending:
+        move_path(Path(mv.to), Path(mv.origin))
+        left = [m for m in left if m is not mv]
+        config.MANIFEST.write(entry / portable.MANIFEST, mf.model_copy(update={"moves": left}))
     (entry / portable.MANIFEST).unlink()
     for d in sorted((p for p in entry.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
         d.rmdir()  # only the emptied scaffolding; anything left makes this fail
     entry.rmdir()
     log(caller, "restore", sid, entry.name)
-    return [f"restored {mv['from']}" for mv in pending]
+    return [f"restored {mv.origin}" for mv in pending]
 
 
-def moved_to(manifest: dict | None) -> str | None:
+def moved_to(manifest: Manifest | None) -> str | None:
     """The machine a trashed copy's session went on to, for the copy a send or a fetch leaves behind: as the
     manifest records it, or as the reason written before manifests recorded it says."""
     if not manifest:
         return None
-    if host := manifest.get("moved_to"):
-        return str(host)
-    m = re.fullmatch(r"(?:sent to|fetched by) (\S+)", str(manifest.get("reason") or ""))
+    if manifest.moved_to:
+        return manifest.moved_to
+    m = re.fullmatch(r"(?:sent to|fetched by) (\S+)", manifest.reason or "")
     return m.group(1) if m else None
 
 
-def moved_by(manifest: dict | None) -> Transfer | None:
+def moved_by(manifest: Manifest | None) -> Transfer | None:
     """Which command moved a trashed copy's session on, a send from here or a fetch from there: as the manifest
     records it, or as the reason written before manifests recorded it says."""
     if not manifest:
         return None
-    if (how := manifest.get("moved_by")) in Transfer:
-        return Transfer(how)
-    m = re.match(r"(sent to|fetched by) ", str(manifest.get("reason") or ""))
+    if manifest.moved_by in Transfer:
+        return Transfer(manifest.moved_by)
+    m = re.match(r"(sent to|fetched by) ", manifest.reason or "")
     return {"sent to": Transfer.SEND, "fetched by": Transfer.FETCH}[m.group(1)] if m else None
 
 
-def rotated_to(manifest: dict | None) -> str | None:
+def rotated_to(manifest: Manifest | None) -> str | None:
     """The session that took a rotated staffer's place, for the old session its rotation trashed: as the manifest
     records it, or as the reason written before manifests recorded it says."""
     if not manifest:
         return None
-    if new := manifest.get("rotated_to"):
-        return str(new)
-    m = re.fullmatch(r"rotated to (\S+)", str(manifest.get("reason") or ""))
+    if manifest.rotated_to:
+        return manifest.rotated_to
+    m = re.fullmatch(r"rotated to (\S+)", manifest.reason or "")
     return m.group(1) if m else None
 
 
-def why(manifest: dict | None) -> str | None:
+def why(manifest: Manifest | None) -> str | None:
     """Why the entry is in the trash, when something other than `trash add` put it there: for a copy left behind,
     the machine its session moved to and whether a send from here or a fetch from there moved it."""
     if host := moved_to(manifest):
         how = moved_by(manifest)
         return f"moved to {host}" + (f" by {how}" if how else "")
-    return str((manifest or {}).get("reason") or "") or None
+    return (manifest.reason if manifest else None) or None
 
 
-def removed_at(manifest: dict | None) -> str | None:
+def removed_at(manifest: Manifest | None) -> str | None:
     """When the entry was trashed, in local time to the minute, as the manifest records it."""
     try:
-        at = _dt.datetime.fromisoformat(str((manifest or {})["removed_at"]))
-    except (KeyError, ValueError):
+        at = _dt.datetime.fromisoformat((manifest.removed_at if manifest else None) or "")
+    except ValueError:
         return None
     return at.astimezone().strftime("%Y-%m-%d %H:%M")
 
@@ -225,7 +233,7 @@ def purgeable(fs: ClaudeFS, choice: Choice) -> list[Path]:
     return [
         e
         for e, mf in entries(fs)
-        if Tag.NO_PURGE not in (mf or {}).get("tags", ())  # deleted only when named
+        if Tag.NO_PURGE not in (mf.tags if mf else ())  # deleted only when named
         and (choice.older_than_days is None or e.stat().st_mtime < cutoff)
         and (not (choice.moved or to) or (host := moved_to(mf)) is not None and (not to or host.lower() in to))
         and (not choice.rotated or rotated_to(mf) is not None)

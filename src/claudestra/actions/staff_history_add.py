@@ -61,10 +61,9 @@ class StaffHistoryAdd(SessionAction):
 
     def run(self) -> None:
         sf = self.staffer.staff_file
-        self.before = sf.file.read_text()
-        staff_ops.add_history(sf.file, Rotation(session=self.old, rotated=self.at, reason=self.reason))
+        self.before = staff_ops.add_history(sf.file, Rotation(session=self.old, rotated=self.at, reason=self.reason))
         log(self.subject, "staff history add", sf.session, f"{self.old} at {self.at}: {self.reason}")
 
     def undo(self) -> None:
-        portable.atomic_write_text(self.staffer.staff_file.file, self.before)
+        staff_ops.restore(self.staffer.staff_file.file, self.before)
         self.context.refresh()

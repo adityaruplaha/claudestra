@@ -1,36 +1,24 @@
-"""trust.yaml and staff.d/ (docs/architecture.md §6): who may act on which session.
+"""What trust.yaml and staff.d/ say, once read (docs/architecture.md §6): who may act on which session, and who
+answers to whom.
 
 trust.yaml is the user's, written through claudestra's commands. The staff files in staff.d/ are claudestra's,
 written by `claudestra staff hire` and changed by rename, move, fix-name and describe; a dismissed staffer's waits in
 staff-dismissed.d/. Trust never comes from a staff file except through the folder check in caller.py.
-Each is named by its session's full ID.
+Each is named by its session's full ID. config.py reads the files into the `Trust` here.
 """
 
 from __future__ import annotations
 
-import json
 import os
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
-from . import layouts, schema
-from .claude_fs import UUID
-from .errors import Refused
-from .portable import atomic_write_text, slug
+from . import schema
+from .portable import slug
 from .vocabulary import Scope, Tag
-
-# trust.yaml's layout version (layouts.py). An older one is read through its steps, and `claudestra config migrate`
-# brings it up to date at the user's terminal; a newer one is refused, since this claudestra cannot read it.
-VERSION = layouts.TRUST.version
-STAFF = "staff.d"  # a staffer's staff file, <session ID>.yaml, written by claudestra
-DISMISSED = "staff-dismissed.d"  # a dismissed staffer's staff file, as it was; rehiring moves it back
-STAFF_HEADER = (
-    "# Written by `claudestra staff hire`; claudestra changes it, as rename, move, fix-name and describe do.\n"
-)
 
 
 def expand(p: str, home: Path) -> Path:
@@ -48,58 +36,9 @@ def tilde(p: str | Path | None, home: Path) -> str:
     return "~" + s[len(h) :] if s == h or s.startswith(h + "/") else s
 
 
-def update_staff_file(file: Path, change: Callable[[dict], None]) -> None:
-    """Rewrite the staff file at `file` through `change(raw)`, keeping its leading comment lines, atomically."""
-    text = file.read_text()
-    raw = yaml.safe_load(text) or {}
-    change(raw)
-    head = "".join(line for line in text.splitlines(keepends=True) if line.startswith("#"))
-    atomic_write_text(file, head + yaml.safe_dump(raw, sort_keys=False, allow_unicode=True, width=100))
+class StaffFile(schema.StaffEntry):
+    """A staffer's staff file as it was read: what it says, and where it was read, which it does not say itself."""
 
-
-def set_staff_name(file: Path, name: str) -> None:
-    """Change only the `name:` line of the staff file at `file`, so its diff is that one line.
-
-    The rest of the file is left as its staffer wrote it. A staff file with no single top-level
-    `name:` line on its own is rewritten whole instead, through update_staff_file.
-    """
-    text = file.read_text()
-    lines = text.splitlines(keepends=True)
-    at = [i for i, line in enumerate(lines) if line.startswith("name:")]
-    if len(at) == 1:
-        # JSON's double-quoted string is also YAML's, escapes included.
-        lines[at[0]] = f"name: {json.dumps(name, ensure_ascii=False)}\n"
-        new = "".join(lines)
-        if (yaml.safe_load(new) or {}).get("name") == name:
-            atomic_write_text(file, new)
-            return
-    update_staff_file(file, lambda raw: raw.__setitem__("name", name))
-
-
-def set_staff_folder(file: Path, host: str, folder: Path, home: Path) -> None:
-    """Set the staffer's folder for `host` (matched without regard to case) in the staff file at `file`."""
-
-    def change(raw: dict) -> None:
-        folders = raw.get("folder") or {}
-        key = next((h for h in folders if str(h).lower() == host.lower()), host)
-        folders[key] = tilde(folder, home)
-        raw["folder"] = folders
-
-    update_staff_file(file, change)
-
-
-class StaffFile(BaseModel):
-    """A staffer's staff file, from where it is read to where it is written: what it says (its name, its folder on
-    each machine, what it works on, the sessions it had before, and a rotation waiting for its next start), and
-    where it was read, which it does not say itself. Its session is the file's name, and its autostart is
-    trust.yaml's."""
-
-    model_config = ConfigDict(frozen=True)
-    name: schema.Text
-    folders: dict[str, str] = Field(default={}, alias="folder")  # every machine's, as written, ~ for its home
-    description: schema.Text
-    history: list[schema.Rotation] = []  # the sessions it had before, oldest first
-    pending_rotation: schema.PendingRotation | None = None  # the rotation its next start carries out
     file: Path = Field(exclude=True)
     host: str = Field(exclude=True)  # the machine it was read on
     home: Path = Field(exclude=True)  # the home folder there
@@ -162,7 +101,6 @@ class Trust:
     # What differs from the built-in permission rules, by verb (docs/design.md §4)
     permissions: dict[str, schema.Permission] = field(default_factory=dict)
     session_tags: dict[str, frozenset[Tag]] = field(default_factory=dict)  # session ID -> its own tags
-    version: int = VERSION  # the layout trust.yaml is written in
     host: str = ""  # this machine's hostname, as it was loaded for
 
     @property
@@ -306,109 +244,6 @@ class Trust:
         if sid and tag in self.session_tags.get(sid, ()) and folder is not None:
             out.append(folder)
         return out
-
-
-def _load_yaml(path: Path, label: str, errors: list[str]) -> dict:
-    try:
-        data = yaml.safe_load(path.read_text())
-    except (OSError, yaml.YAMLError) as e:
-        errors.append(f"{label}: {e}")
-        return {}
-    if data is None:
-        return {}
-    if not isinstance(data, dict):
-        errors.append(f"{label}: must be a mapping")
-        return {}
-    return data
-
-
-def load(host: str, home: Path, config: Path) -> Trust:
-    errors: list[str] = []
-    warnings: list[str] = []
-    trust_file = config / "trust.yaml"
-    scopes: dict[str, Scope] = {}
-    protected: list[Protection] = []
-    protected_raw: dict[str, list[tuple[str, frozenset[Tag]]]] = {}
-    machines: dict[str, MachineConf] = {}
-    permissions: dict[str, schema.Permission] = {}
-    session_tags: dict[str, frozenset[Tag]] = {}
-    version = VERSION
-    if trust_file.is_file():
-        raw = _load_yaml(trust_file, "trust.yaml", errors)
-        try:
-            version = layouts.TRUST.version_of(raw)
-            raw, _ = layouts.TRUST.upgrade(raw)  # an older layout is read as the current one, in memory
-        except Refused as e:
-            errors.append(str(e))
-            raw = None
-        if raw is not None and (
-            read := schema.read(schema.Trust, raw, "trust.yaml", errors, schema.TRUST_WORDING, schema.in_section)
-        ):
-            for sid, entry in read.sessions.items():
-                if entry.scope:
-                    scopes[sid] = entry.scope
-                if entry.tags:
-                    session_tags[sid] = frozenset(entry.tags)
-            for h, mc in read.machines.items():
-                folders = [(p.folder, frozenset(p.tags)) for p in mc.protected]
-                machines[h.lower()] = MachineConf(
-                    hostname=h, home=Path(mc.home), ssh=mc.ssh, machine_id=mc.machine_id, autostart=list(mc.autostart)
-                )
-                protected_raw[h] = folders
-                if h.lower() == host.lower():
-                    protected = [Protection(expand(f, home), f, tags) for f, tags in folders]
-            permissions = dict(read.permissions)
-    else:
-        warnings.append(f"no {trust_file}: no session may act on another; the user can, from a terminal")
-
-    staff: list[StaffFile] = []
-    for f in sorted((config / STAFF).glob("*.yaml")):
-        where = f"{STAFF}/{f.name}"
-        raw = _load_yaml(f, where, errors)
-        # A staff file is named by its session's full ID, which is the only place the ID is given.
-        if not UUID.match(f.stem):
-            errors.append(f"{where}: a staff file is named by its session's full ID, <session ID>.yaml")
-            continue
-        for key, why in schema.NOT_A_STAFFERS.items():
-            if key in raw:
-                errors.append(f"{where}: {why}")
-        try:
-            own, _ = layouts.STAFF.upgrade(raw, where)
-        except Refused as e:
-            errors.append(str(e))
-            continue
-        own = {k: v for k, v in own.items() if k not in schema.NOT_A_STAFFERS and k != "version"}
-        own |= {"file": f, "host": host, "home": home}  # where it is read, which it does not say itself
-        if (sf := schema.read(StaffFile, own, where, errors, schema.STAFF_WORDING, lambda loc: ())) is not None:
-            staff.append(sf)
-
-    for label, values in (("name", [a.name for a in staff]),):
-        for v in sorted({v for v in values if values.count(v) > 1}):
-            errors.append(f"staff.d/: {label} {v!r} is described by more than one staff file")
-    # Only the names of dismissed staff files are read: a scope is the grant of a staffer's authority, so
-    # one whose staffer is neither on the staff nor dismissed is an error, and one that is dismissed waits.
-    dismissed = {f.stem for f in (config / DISMISSED).glob("*.yaml") if UUID.match(f.stem)}
-    on_staff = {a.session for a in staff}
-    for sid in sorted(on_staff & dismissed):
-        errors.append(f"{DISMISSED}/{sid}.yaml: {sid} is on the staff and dismissed at once")
-    for sid, scope in scopes.items():
-        if sid not in on_staff and sid not in dismissed:
-            errors.append(f"trust.yaml: {sid} has {scope} scope but no staff file; hire it, or revoke the scope")
-    return Trust(
-        scopes=scopes,
-        protected=protected,
-        protected_raw=protected_raw,
-        staff=staff,
-        machines=machines,
-        trust_file=trust_file,
-        errors=errors,
-        warnings=warnings,
-        dismissed=dismissed,
-        permissions=permissions,
-        session_tags=session_tags,
-        version=version,
-        host=host,
-    )
 
 
 def machine_problem(hostname: str, machine_id: str | None, machines: dict[str, MachineConf]) -> str | None:

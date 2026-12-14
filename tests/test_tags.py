@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from claudestra import portable
+from claudestra import config, portable
 from claudestra.actions.config_migrate import ConfigMigrate
 from claudestra.actions.staff_scope import StaffScope
 from claudestra.actions.tags import Tags
@@ -78,7 +78,7 @@ def test_no_purge_keeps_an_entry_from_bulk_purges(home: Home):
     c, _ = _setup(home)
     Tags(C, add=["no-purge"]).perform()
     entry = Session(C).trash(0).perform()
-    assert portable.read_manifest(entry)["tags"] == ["no-purge"]
+    assert trash_ops.manifest(entry).tags == ["no-purge"]
     assert entry not in trash_ops.purgeable(c.fs, trash_ops.Choice(older_than_days=1))
     assert trash_ops.purgeable(c.fs, trash_ops.Choice(names=(entry.name,))) == [entry]
     Purge(trash_ops.Choice(names=(entry.name,))).perform()
@@ -122,7 +122,10 @@ def test_an_older_trust_yaml_is_read_and_changes_only_after_its_migration(home: 
     )
     Context.current().refresh()
     t = Context.current().trust
-    assert t.version == 1 and t.tags(home.home / "lab" / "x") == {"folder-bound", "no-trash"}
+    assert config.TRUST.read(t.trust_file).version == 1 and t.tags(home.home / "lab" / "x") == {
+        "folder-bound",
+        "no-trash",
+    }
     assert t.permissions == {"tags": Permission(allow=["device"])}
     with pytest.raises(Refused, match="config migrate"):
         StaffScope(A, Scope.FOLDER).perform()
@@ -143,7 +146,6 @@ def test_migrate_rewrites_the_staff_files_claudestra_did_not_write(home: Home):
     """A staff file written by hand is rewritten in claudestra's layout from what it says, its comments dropped and
     the plan saying so; undone, it is as it was; and once every one is claudestra's, there is nothing to migrate."""
     from claudestra.ops.inspect import config_report
-    from claudestra.trust import STAFF_HEADER
 
     home.transcript(A, home.folder("w"))
     f = home.staff_file(A, "one", {HERE: "~/w"}, f"history:\n  - session: {B}\n    rotated: '2026-11-01'\n")
@@ -160,7 +162,7 @@ def test_migrate_rewrites_the_staff_files_claudestra_did_not_write(home: Home):
     m.check()
     assert m.describe() == [f"staff.d/{A}.yaml (one): rewritten in claudestra's layout; its comments go"]
     m.perform()
-    assert f.read_text().startswith(STAFF_HEADER) and "my notes" not in f.read_text()
+    assert f.read_text().startswith(config.STAFF.header) and "my notes" not in f.read_text()
     raw = yaml.safe_load(f.read_text())
     assert raw == {
         "name": "one",

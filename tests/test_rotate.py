@@ -144,7 +144,7 @@ def test_the_start_trashes_a_stopped_staffers_old_session(home: Home, server):
     new = c.trust.named("s").session
     assert A not in c.model.sessions and new != A and pending(new) is None
     [(entry, mf)] = trash_ops.entries(c.fs)
-    assert mf["session_id"] == A and mf["reason"] == f"rotated to {new}" and mf["rotated_to"] == new
+    assert mf.session_id == A and mf.reason == f"rotated to {new}" and mf.rotated_to == new
 
 
 def test_purge_rotated_takes_the_old_sessions_rotations_trashed_and_only_those(home: Home):
@@ -161,7 +161,7 @@ def test_purge_rotated_takes_the_old_sessions_rotations_trashed_and_only_those(h
         portable.trash_into(fs.root, sid, [("transcript", tr)], **kwargs)
     doomed = trash_ops.purgeable(fs, trash_ops.Choice(rotated=True))
     manifests = dict(trash_ops.entries(fs))
-    assert sorted(manifests[e]["session_id"] for e in doomed) == [A, B]
+    assert sorted(manifests[e].session_id for e in doomed) == [A, B]
 
 
 def test_rotating_a_manager_moves_its_scope_and_autostart_at_autostart_and_its_staffers_follow(

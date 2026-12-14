@@ -83,7 +83,7 @@ def test_staff_files_dismiss_hire_and_undo_round_trip(home: Home):
     config = home.config
     original = home.staff_file(A, "one", {HERE: "~/w"}).read_text()
     assert staff_ops.dismissed(config, A) is None and staff_ops.dismiss(config, A) is None
-    assert staff_ops.dismissed(config, A)["name"] == "one"
+    assert staff_ops.dismissed(config, A).name == "one"
     staff_ops.undismiss(config, A)
     assert staff_ops.staff_path(config, A).read_text() == original
     older = staff_ops.dismiss(config, A)
@@ -107,5 +107,5 @@ def test_a_dismissed_file_that_is_not_a_mapping_is_refused(home: Home):
     p = staff_ops.dismissed_path(home.config, A)
     p.parent.mkdir(parents=True)
     p.write_text("- a list\n")
-    with pytest.raises(Refused, match="not a mapping"):
+    with pytest.raises(Refused, match="must be a mapping"):
         staff_ops.dismissed(home.config, A)

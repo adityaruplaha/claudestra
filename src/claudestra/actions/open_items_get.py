@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..ops import open_items as items_ops
+from ..schema import OpenItem
 from .base import ReadOnlyAction
 
 
@@ -12,5 +13,5 @@ class OpenItemGet(ReadOnlyAction):
     def __init__(self, ulid: str):
         super().__init__(ulid)
 
-    def run(self) -> tuple[str, dict]:
+    def run(self) -> tuple[str, OpenItem]:
         return items_ops.find(self.context.trust.config, self.object)

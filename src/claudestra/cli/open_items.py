@@ -17,6 +17,7 @@ from ..actions.open_items_reassign import OpenItemReassign
 from ..actions.open_items_search import OpenItemsSearch
 from ..actions.open_items_update import OpenItemUpdate
 from ..ops import open_items as items_ops
+from ..schema import OpenItem
 from ..session import Session
 from ..vocabulary import Awaited, Kind
 from . import listing, select
@@ -36,18 +37,23 @@ Where = Annotated[str | None, typer.Option("--where", help="Where the project tr
 Description = Annotated[str | None, typer.Option("--description", help="A short description.")]
 
 
-def _rows(c, found: list[tuple[str, dict]], owners: bool, empty: str) -> Shown:
-    columns = [listing.Column("item", lambda p: listing.item_id(p[1]["id"]))]
+def _rows(c, found: list[tuple[str, OpenItem]], owners: bool, empty: str) -> Shown:
+    columns = [listing.Column("item", lambda p: listing.item_id(p[1].id))]
     if owners:
         columns.append(listing.Column("manager", lambda p: listing.staffer_name(c, p[0])))
     columns += [
-        listing.Column("title", lambda p: p[1].get("title", "")),
+        listing.Column("title", lambda p: p[1].title),
         listing.Column("state", lambda p: listing.item_state(p[1])),
-        listing.Column("waiting on", lambda p: _wait(c, p[1].get("waiting_on"))),
-        listing.Column("held by", lambda p: listing.staffer_name(c, p[1].get("held_by"))),
-        listing.Column("where", lambda p: listing.dim(p[1].get("where")), wrap=True),
+        listing.Column("waiting on", lambda p: _wait(c, p[1].waiting_on)),
+        listing.Column("held by", lambda p: listing.staffer_name(c, p[1].held_by)),
+        listing.Column("where", lambda p: listing.dim(p[1].where or None), wrap=True),
     ]
-    return listing.Listing(columns, lambda p: {"manager": p[0], **p[1]}, empty=empty).of(found)
+    return listing.Listing(columns, lambda p: {"manager": p[0], **_record(p[1])}, empty=empty).of(found)
+
+
+def _record(item: OpenItem) -> dict:
+    """An item as JSON shows it: the fields it has."""
+    return item.model_dump(mode="json")
 
 
 def _wait(c, value: str | None) -> Text:
@@ -97,20 +103,20 @@ def get(ctx: typer.Context, item: ITEM.arg = None) -> Shown:
     """One open item in full: its manager, when it was made, and every field."""
     c: Ctx = ctx.obj
     owner, i = refusing(lambda: OpenItemGet(ITEM.get(item)).perform())
-    made = _dt.datetime.fromtimestamp(items_ops.made_at(i["id"])).astimezone().isoformat(timespec="seconds")
+    made = _dt.datetime.fromtimestamp(items_ops.made_at(i.id)).astimezone().isoformat(timespec="seconds")
     rows = [
-        ("item", i["id"]),
+        ("item", i.id),
         ("manager", listing.staffer_name(c, owner)),
         ("made", made),
-        ("title", i.get("title", "")),
-        ("description", i.get("description") or "-"),
+        ("title", i.title),
+        ("description", i.description or "-"),
         ("state", listing.item_state(i)),
-        ("waiting on", _wait(c, i.get("waiting_on"))),
-        ("held by", listing.staffer_name(c, i.get("held_by"))),
-        ("where", i.get("where") or "-"),
+        ("waiting on", _wait(c, i.waiting_on)),
+        ("held by", listing.staffer_name(c, i.held_by)),
+        ("where", i.where or "-"),
     ]
     return Shown(
-        {"manager": owner, "made": made, **i},
+        {"manager": owner, "made": made, **_record(i)},
         [Text(f"{k:<12}", style="bold") + (v if isinstance(v, Text) else Text(str(v))) for k, v in rows],
     )
 

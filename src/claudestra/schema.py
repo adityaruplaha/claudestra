@@ -1,6 +1,7 @@
-"""The files claudestra keeps, as pydantic models of what is written in them: trust.yaml, the parts of a staff
-file, and preferences.yaml (docs/architecture.md §6). trust.py and ops/preferences.py read the files through these
-models; a staff file as a whole is `trust.StaffFile`, which also knows where it was read.
+"""The files claudestra keeps, as pydantic models of what is written in them: trust.yaml, a staff file, a manager's
+open items and a trash entry's manifest (docs/architecture.md §6); preferences.yaml's is built in preferences.py.
+config.py declares each kind of file with its model, and every read and write goes through that declaration. A
+model's own serialisation is what is written of it: a field with nothing in it is left out.
 
 A file is read entry by entry: `read` validates the whole, and where an entry fails, reports it, drops that entry
 and validates the rest again, so one bad entry never costs the others. What a failure says is claudestra's own
@@ -26,14 +27,25 @@ from pydantic import (
 )
 
 from .claude_fs import UUID
-from .vocabulary import Scope, Tag
+from .vocabulary import ItemState, Scope, Tag
 
 SessionId = Annotated[str, StringConstraints(pattern=UUID.pattern)]
 Tags = Annotated[list[Tag], Field(min_length=1)]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
-class _Strict(BaseModel):
+EMPTY = (None, "", [], {})
+
+
+class Sparse(BaseModel):
+    """A part of a file written with only the fields it has: one that is empty is left out."""
+
+    @model_serializer(mode="wrap")
+    def _serialise(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return {k: v for k, v in handler(self).items() if v not in EMPTY}
+
+
+class _Strict(Sparse):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
@@ -79,14 +91,12 @@ class Machine(_Strict):
 class Trust(_Strict):
     """trust.yaml in its current layout; an older one is brought to it first (layouts.py)."""
 
-    version: int
     sessions: dict[SessionId, Session] = {}
     machines: dict[str, Machine] = {}
     permissions: dict[str, Permission] = {}
 
 
 TRUST_WORDING = {
-    "version": "must be a whole number",
     "sessions": "must be a session ID, with its scope (device or folder) or its tags; folders come from the session's "
     "staff file",
     "machines": "must have home and machine_id, ssh only if it accepts connections, autostart as a list of session "
@@ -101,7 +111,7 @@ TRUST_WORDING = {
 AsText = Annotated[str, BeforeValidator(lambda v: "" if v is None else str(v))]  # a time YAML read as a datetime
 
 
-class Rotation(BaseModel):
+class Rotation(Sparse):
     """A session a staffer had before: its ID, and when and why it was given up."""
 
     model_config = ConfigDict(frozen=True)
@@ -134,7 +144,7 @@ class LaunchSettings(BaseModel):
 CLAUDE_DEFAULTS = LaunchSettings()  # every setting left to claude
 
 
-class PendingRotation(BaseModel):
+class PendingRotation(Sparse):
     """A rotation `staff rotate` logged, which the staffer's next start carries out: why, its brief, who logged it
     and when, the ID of the session it begins, chosen when it is logged so that every plan names the same one
     (a rotation logged before 0.6.3 has none, and its start chooses one), and how that session is launched. The
@@ -157,14 +167,26 @@ class PendingRotation(BaseModel):
         return {k: v for k, v in raw.items() if k not in settings} | {"launch": {k: raw[k] for k in settings}}
 
     @model_serializer(mode="wrap")
-    def _spread(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+    def _serialise(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         out = handler(self)
-        return out | out.pop("launch")
+        return {k: v for k, v in (out | out.pop("launch")).items() if v not in EMPTY}
 
 
-def written(part: Rotation | PendingRotation) -> dict[str, Any]:
-    """A part of a staff file as it is written: only the fields it has."""
-    return {k: v for k, v in part.model_dump().items() if v}
+class StaffEntry(BaseModel):
+    """What a staff file says: the staffer's name, its folder on each machine, what it works on, the sessions it
+    had before, and a rotation waiting for its next start. Its session is the file's name, and its autostart is
+    trust.yaml's."""
+
+    model_config = ConfigDict(frozen=True, populate_by_name=True)
+    name: Text
+    folders: dict[str, str] = Field(default={}, alias="folder")  # every machine's, as written, ~ for its home
+    description: Text
+    history: list[Rotation] = []  # the sessions it had before, oldest first
+    pending_rotation: PendingRotation | None = None  # the rotation its next start carries out
+
+    @model_serializer(mode="wrap")
+    def _serialise(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return {k: v for k, v in handler(self).items() if v or k not in ("history", "pending_rotation")}
 
 
 STAFF_WORDING = {
@@ -180,6 +202,68 @@ NOT_A_STAFFERS = {
 }
 
 
+# --- a manager's open items ----------------------------------------------------------------------------------------
+
+
+class OpenItem(Sparse):
+    """The summary of a piece of open work in a manager's project: a ULID, a title, a short description, its state,
+    what it waits on (the user, upstream or a staffer's session ID), the specialist holding it, and where the
+    project tracks it in detail."""
+
+    model_config = ConfigDict(frozen=True)
+    id: Text
+    title: AsText = ""
+    description: AsText = ""
+    state: ItemState = ItemState.OPEN
+    waiting_on: str | None = None
+    held_by: str | None = None
+    where: AsText = ""
+
+
+class OpenItems(BaseModel):
+    """A manager's open items, as its file lists them."""
+
+    model_config = ConfigDict(frozen=True)
+    items: list[OpenItem]
+
+
+OPEN_ITEMS_WORDING = {"items": "is not a list of items under `items`; fix it by hand first"}
+
+
+# --- a trash entry's manifest --------------------------------------------------------------------------------------
+
+
+class Move(BaseModel):
+    """One store moved into a trash entry: where it was, and where in the entry it is."""
+
+    model_config = ConfigDict(frozen=True, populate_by_name=True)
+    origin: str = Field(alias="from")
+    to: str
+
+
+class Manifest(BaseModel):
+    """A trash entry's manifest, as portable.trash_into writes it: the session, where it was filed, its title,
+    when it was trashed, every store moved, and what is known of why. It is written back, as it was read, less
+    the moves a restore has put back."""
+
+    model_config = ConfigDict(frozen=True, extra="allow")
+    session_id: str = ""
+    slug: str | None = None
+    title: str | None = None
+    removed_at: str | None = None
+    moves: list[Move] = []
+    reason: str | None = None
+    moved_to: str | None = None  # the machine the session went on to
+    moved_by: str | None = None  # the command that moved it on
+    rotated_to: str | None = None  # the session that took a rotated staffer's place
+    tags: list[str] = []  # the session's, when it was trashed
+
+    @model_serializer(mode="wrap")
+    def _serialise(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        given = self.model_fields_set | (self.model_extra or {}).keys()
+        return {k: v for k, v in handler(self).items() if k in given}
+
+
 # --- reading -------------------------------------------------------------------------------------------------
 
 
@@ -191,12 +275,14 @@ def read[M: BaseModel](
     wording: dict[str, str],
     entry: Callable[[tuple], tuple],
     unknown: str = "is not something this file holds",
+    drops: bool = True,
 ) -> M | None:
     """`raw` as `model`. Each failure is reported in `errors` as `where: <entry>: <what>`, where `entry(loc)` is the
     part of the location that names the entry and `what` is the wording for its part of the file (in which
     `{given}` is what the file gives) followed by the field that failed and pydantic's reason for it, or, for a
     check the model makes itself, its own words. The entry a failure belongs to is dropped (`drop`) and the rest
-    read again; a failure that cannot be isolated fails the whole file, which then reads as None."""
+    read again; a failure that cannot be isolated fails the whole file, which then reads as None, as any failure
+    does where the file `drops` nothing."""
     raw = dict(raw)
     while True:
         try:
@@ -218,7 +304,7 @@ def read[M: BaseModel](
                 line = ": ".join([where, *map(str, named), what])
                 if line not in errors:
                     errors.append(line)
-                isolated = drop(raw, loc) and isolated
+                isolated = drops and drop(raw, loc) and isolated
             if not isolated:
                 return None
 

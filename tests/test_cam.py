@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 
-from claudestra import checks
+from claudestra import checks, config
 from claudestra.caller import transcript_problem
 from claudestra.claude_fs import ClaudeFS
+from claudestra.config import load
 from claudestra.ops import audit
-from claudestra.ops import staff as staff_ops
 from claudestra.portable import slug
-from claudestra.trust import load
 
 from conftest import HOST, A, B, C, Home, doctor
 
@@ -39,7 +38,7 @@ def test_trust_scopes_and_protection(home: Home):
     assert t.scopes == {A: "folder"}
     assert any(B in e for e in t.errors)
     lab = home.home / "lab"
-    assert t.version == 1 and t.tags(lab / "x") == {"folder-bound", "no-trash"}
+    assert config.TRUST.read(t.trust_file).version == 1 and t.tags(lab / "x") == {"folder-bound", "no-trash"}
     assert not t.tags(home.home / "labx")
     # By slug the test errs towards holding: 'lab-x' and 'lab/x' share a slug.
     assert t.tags(None, slug(lab) + "-x")
@@ -217,6 +216,6 @@ def test_a_staff_file_is_read_whole_and_written_back_as_it_was(home: Home):
     pending = sf.pending_rotation
     assert pending is not None and (pending.reason, pending.brief, pending.session) == ("a new start", "carry on", "")
     assert pending.launch.model == "some-model" and pending.launch.options() == ["--model", "some-model"]
-    f.write_text(staff_ops.rewritten(sf))
+    f.write_text(config.STAFF.text(sf))
     assert home.setup()[1].staff == [sf]
     assert "model: some-model" in f.read_text() and "launch" not in f.read_text() and "session: ''" not in f.read_text()

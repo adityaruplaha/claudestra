@@ -261,7 +261,7 @@ class Rotation:
             self.items_moved = True
             c.refresh()
             if rewrites_trust:
-                self.trust_before = trust_file.change(c.trust.trust_file, self._renamer(old, self.new), c.name_of)
+                self.trust_before = trust_file.change(trust_file.rename_session(old, self.new))
                 self.trust_changed = True
             log(subject, "rotate", self.new, f"{name!r}, replacing {old}")
             result = runner.start(c.fs, c.machine.hostname, c.tmux, launch, c.claude, dry=False)
@@ -274,16 +274,6 @@ class Rotation:
             return f"{line}; the rotation is undone and still pending"
         log(subject, "spawn", self.new, line, result.kind)
         return f"{line}\nsession {self.new}"
-
-    @staticmethod
-    def _renamer(old: str, new: str):
-        def edit(raw: dict) -> None:
-            raw["sessions"] = {(new if k == old else k): v for k, v in raw["sessions"].items()}
-            for m in raw["machines"].values():
-                if m.get("autostart"):
-                    m["autostart"] = [new if s == old else s for s in m["autostart"]]
-
-        return edit
 
     def undo(self) -> None:
         """Put the staffer back on its old session, its rotation still pending: the new one stopped and trashed,
@@ -300,7 +290,7 @@ class Rotation:
         except Exception as e:  # noqa: BLE001 - the rest is put back regardless
             failed.append(f"the new session {self.new}: {e}")
         if self.trust_changed:
-            trust_file.restore(c.trust.trust_file, self.trust_before)
+            trust_file.restore(self.trust_before)
             self.trust_changed = False
         if self.items_moved:
             items_ops.follow(c.trust.config, self.new, old)

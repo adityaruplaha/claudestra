@@ -167,11 +167,6 @@ MANIFEST = (
 )
 
 
-def read_manifest(entry: Path):
-    raw = read_json(entry / MANIFEST)
-    return raw if isinstance(raw, dict) else None
-
-
 def write_manifest(entry: Path, manifest: dict) -> None:
     atomic_write_text(entry / MANIFEST, json.dumps(manifest, indent=2))
 

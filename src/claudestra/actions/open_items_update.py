@@ -7,6 +7,7 @@ from ..context import Context
 from ..errors import Refused
 from ..ops import open_items as items_ops
 from ..ops.common import log
+from ..schema import OpenItem
 from ..session import Session
 from ..vocabulary import ItemState, Relation
 from .base import SessionAction
@@ -26,9 +27,9 @@ class OpenItemUpdate(SessionAction):
     def __init__(self, ulid: str, changes: dict):
         owner, item = items_ops.find(Context.current().trust.config, ulid)
         super().__init__(Session(owner))
-        self.ulid, self.changes = item["id"], {k: v for k, v in changes.items() if v is not None}
+        self.ulid, self.changes = item.id, {k: v for k, v in changes.items() if v is not None}
         self.before: str | None = None
-        self.new: dict | None = None
+        self.new: OpenItem | None = None
 
     def check(self) -> None:
         c = self.context
@@ -36,26 +37,26 @@ class OpenItemUpdate(SessionAction):
             raise Refused(why)
         if not self.changes:
             raise Refused(f"say what changes: {', '.join('--' + k.replace('_', '-') for k in CHANGEABLE)}")
-        item = next((i for i in items_ops.read(c.trust.config, self.session.id) if i["id"] == self.ulid), None)
+        item = next((i for i in items_ops.read(c.trust.config, self.session.id) if i.id == self.ulid), None)
         if item is None:
             raise Refused(f"{self.ulid} is no longer among the open items of {self.label!r}")
-        new = dict(item)
+        new: dict[str, str | None] = {}
         for k, v in self.changes.items():
-            v = v.strip() if isinstance(v, str) else v
+            v = v.strip()
             if k == "title" and not v:
                 raise Refused("an open item needs a title")
             if k == "state" and v not in ItemState:
                 raise Refused(f"state is one of {', '.join(ItemState)}")
-            new[k] = items_ops.resolve_wait(c.trust, v) if k == "waiting_on" else v
-        self.new = new
+            new[k] = items_ops.resolve_wait(c.trust, v) if k == "waiting_on" else ItemState(v) if k == "state" else v
+        self.new = item.model_copy(update=new)
 
     def describe(self) -> list[str]:
-        what = ", ".join(f"{k} {self.new.get(k) or '-'}" for k in self.changes)
+        what = ", ".join(f"{k} {getattr(self.new, k) or '-'}" for k in self.changes)
         return [f"update open item {self.ulid[-items_ops.SHORT :]} of {self.label!r}: {what}"]
 
     def run(self) -> None:
         c = self.context
-        items = [self.new if i["id"] == self.ulid else i for i in items_ops.read(c.trust.config, self.session.id)]
+        items = [self.new if i.id == self.ulid else i for i in items_ops.read(c.trust.config, self.session.id)]
         self.before = items_ops.write(c.trust.config, self.session.id, items)
         log(self.subject, "open-items update", self.session.id, f"{self.ulid} {', '.join(self.changes)}")
 

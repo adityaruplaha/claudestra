@@ -27,7 +27,7 @@ class OpenItemReassign(SessionAction):
     def __init__(self, ulid: str, target: str):
         owner, item = items_ops.find(Context.current().trust.config, ulid)
         super().__init__(Session(owner))
-        self.ulid, self.title, self.target = item["id"], item.get("title", ""), target
+        self.ulid, self.title, self.target = item.id, item.title, target
         self.to: str | None = None  # the manager it goes to
         self.held: str | None = None
         self.before: dict[str, str | None] = {}
@@ -36,7 +36,7 @@ class OpenItemReassign(SessionAction):
         c, t = self.context, self.context.trust
         if why := items_ops.owner_problem(t, c.model.sessions, self.session.id):
             raise Refused(why)
-        if not any(i["id"] == self.ulid for i in items_ops.read(t.config, self.session.id)):
+        if not any(i.id == self.ulid for i in items_ops.read(t.config, self.session.id)):
             raise Refused(f"{self.ulid} is no longer among the open items of {self.label!r}")
         sf = t.named(self.target) or t.staffer_now(self.target)
         if sf is None:
@@ -60,16 +60,14 @@ class OpenItemReassign(SessionAction):
     def run(self) -> None:
         cfg = self.context.trust.config
         mine = items_ops.read(cfg, self.session.id)
-        item = {**next(i for i in mine if i["id"] == self.ulid), "held_by": self.held}
+        item = next(i for i in mine if i.id == self.ulid).model_copy(update={"held_by": self.held})
         try:  # all or nothing: written to the new file first, then taken out of the old
             if self.to == self.session.id:
-                self.before[self.to] = items_ops.write(
-                    cfg, self.to, [item if i["id"] == self.ulid else i for i in mine]
-                )
+                self.before[self.to] = items_ops.write(cfg, self.to, [item if i.id == self.ulid else i for i in mine])
             else:
                 self.before[self.to] = items_ops.write(cfg, self.to, [*items_ops.read(cfg, self.to), item])
                 self.before[self.session.id] = items_ops.write(
-                    cfg, self.session.id, [i for i in mine if i["id"] != self.ulid]
+                    cfg, self.session.id, [i for i in mine if i.id != self.ulid]
                 )
         except Exception:
             self.undo()

@@ -1,5 +1,6 @@
 """What the user's preferences are (docs/architecture.md §6.6): each one's question, the values it takes and what
-each means, and preferences.yaml as a pydantic model built from them. ops/preferences.py reads and writes the file.
+each means, and preferences.yaml as a pydantic model built from them. config.py declares the file, and
+ops/preferences.py reads and writes it.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model
 
-from . import layouts
+from .schema import Sparse
 
 
 @dataclass(frozen=True)
@@ -128,11 +129,16 @@ PREFERENCES: dict[str, Preference] = {
 
 
 def _model() -> type[BaseModel]:
-    """preferences.yaml as a pydantic model: its version, and each preference's value or None."""
-    fields: dict = {"version": (int, layouts.PREFERENCES.version)}
-    for key, pref in PREFERENCES.items():
-        fields[key.replace("-", "_")] = (pref.annotation | None, Field(None, alias=key))
-    return create_model("Preferences", __config__=ConfigDict(extra="forbid"), **fields)
+    """preferences.yaml as a pydantic model: each preference's value, or None where it is not chosen, which is
+    not written."""
+
+    class Chosen(Sparse):
+        model_config = ConfigDict(extra="forbid", frozen=True)
+
+    fields: dict = {
+        key.replace("-", "_"): (pref.annotation | None, Field(None, alias=key)) for key, pref in PREFERENCES.items()
+    }
+    return create_model("Preferences", __base__=Chosen, **fields)
 
 
 MODEL = _model()

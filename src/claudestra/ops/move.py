@@ -19,9 +19,10 @@ from ..claude_fs import ClaudeFS
 from ..errors import Refused, Unchanged
 from ..model import SessionRecord
 from ..portable import atomic_write_text
-from ..trust import StaffFile, Trust, set_staff_folder, tilde
+from ..trust import StaffFile, Trust, tilde
 from ..vocabulary import Tag
 from . import rewrite
+from . import staff as staff_ops
 from .common import (
     Journal,
     backup_dir,
@@ -156,7 +157,7 @@ def apply(fs: ClaudeFS, host: str, caller: Caller, plan: MovePlan) -> None:
                 raw["linkScanPath"] = str(fs.transcript(plan.dest_slug, sid))
             atomic_write_text(p, json.dumps(raw))
         if plan.staff_file:
-            set_staff_folder(plan.staff_file.file, host, plan.dest_folder, fs.home)
+            staff_ops.set_folder(plan.staff_file.file, host, plan.dest_folder, fs.home)
     except Exception as e:
         stuck = journal.undo()
         for f, copy in rewritten:

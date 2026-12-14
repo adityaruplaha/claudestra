@@ -306,7 +306,7 @@ class TrashEntries(Selector):
                 e.name,
                 (
                     listing.Text(e.name, style="cyan"),
-                    (mf.get("title") or "-")[:40],
+                    (mf.title or "-")[:40],
                     listing.trashed_at(mf),
                     listing.trash_reason(mf),
                 ),
@@ -329,12 +329,12 @@ class OpenItems(Selector):
 
         c = _context()
         found = sorted(
-            ((o, i) for o, items in items_ops.every(c.trust.config).items() for i in items), key=lambda p: p[1]["id"]
+            ((o, i) for o, items in items_ops.every(c.trust.config).items() for i in items), key=lambda p: p[1].id
         )
         return [
             (
-                i["id"],
-                (listing.item_id(i["id"]), listing.staffer_name(c, o), i.get("title", "")[:50], listing.item_state(i)),
+                i.id,
+                (listing.item_id(i.id), listing.staffer_name(c, o), i.title[:50], listing.item_state(i)),
             )
             for o, i in found
         ]

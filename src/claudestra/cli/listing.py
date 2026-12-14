@@ -14,6 +14,7 @@ from typing import Any
 from rich.table import Table
 from rich.text import Text
 
+from ..schema import Manifest, OpenItem
 from ..versions import version_key
 from ..vocabulary import ItemState, Scope
 from .output import Shown
@@ -222,13 +223,13 @@ def plain(cells: tuple[Cell, ...]) -> str:
 # --- trash entries ---------------------------------------------------------------------------------------
 
 
-def trashed_at(manifest: dict | None) -> Text:
+def trashed_at(manifest: Manifest | None) -> Text:
     from ..ops import trash as trash_ops
 
     return dim(trash_ops.removed_at(manifest))
 
 
-def trash_reason(manifest: dict | None) -> Text:
+def trash_reason(manifest: Manifest | None) -> Text:
     """Why the entry is there, when something other than `trash add` put it there, as `trash_ops.why` says."""
     from ..ops import trash as trash_ops
 
@@ -246,10 +247,9 @@ def item_id(ulid: str) -> Text:
     return Text(ulid[-SHORT:], style="cyan")
 
 
-def item_state(item: dict) -> Text:
-    state = item.get("state") or ItemState.OPEN
+def item_state(item: OpenItem) -> Text:
     styles = {ItemState.OPEN: "green", ItemState.WAITING: "yellow", ItemState.BLOCKED: "red"}
-    return Text(state, style=styles.get(state, ""))
+    return Text(item.state, style=styles[item.state])
 
 
 def staffer_name(c, sid: str | None) -> Text:

@@ -294,14 +294,9 @@ def open_items(fs: ClaudeFS, m: Model, trust: Trust) -> list[AuditError]:
             out.append(StrayItems(owner, f"{len(items)} open items of {name!r}, which {why}; reassign or delete them"))
             continue
         for i in items:
-            for k in ("held_by", "waiting_on"):
-                v = i.get(k)
+            for k, v in (("held_by", i.held_by), ("waiting_on", i.waiting_on)):
                 if v and v not in Awaited and trust.staffer_now(v) is None:
-                    out.append(
-                        StrayItems(
-                            i["id"], f"item {i.get('title', '')!r} of {sf.name!r}: {k} {v}, which is not on the staff"
-                        )
-                    )
+                    out.append(StrayItems(i.id, f"item {i.title!r} of {sf.name!r}: {k} {v}, which is not on the staff"))
     return out
 
 

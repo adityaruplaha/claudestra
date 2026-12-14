@@ -13,9 +13,10 @@ from pathlib import Path
 
 from ..errors import Refused, Unchanged
 from ..ops import preferences as prefs
+from ..ops import staff as staff_ops
 from ..ops.common import log
 from ..portable import given_folder
-from ..trust import set_staff_folder, tilde, update_staff_file
+from ..trust import tilde
 from ..vocabulary import Relation, Scope
 from .base import SessionAction
 from .permissions import Relations
@@ -32,7 +33,7 @@ class AssignLocalFolder(SessionAction):
     def __init__(self, staffer, folder: Path):
         super().__init__(staffer)
         self.folder = given_folder(folder)
-        self.old: dict | None = None
+        self.before: str | None = None
 
     @property
     def staffer(self):
@@ -67,11 +68,9 @@ class AssignLocalFolder(SessionAction):
 
     def run(self) -> None:
         st, c = self.staffer, self.context
-        self.old = dict(st.staff_file.folders)
-        set_staff_folder(st.staff_file.file, c.machine.hostname, self.folder, c.fs.home)
+        self.before = staff_ops.set_folder(st.staff_file.file, c.machine.hostname, self.folder, c.fs.home)
         log(self.subject, "local-folder assign", st.id, tilde(self.folder, c.fs.home))
 
     def undo(self) -> None:
-        old = self.old
-        update_staff_file(self.staffer.staff_file.file, lambda raw: raw.__setitem__("folder", old))
+        staff_ops.restore(self.staffer.staff_file.file, self.before)
         self.context.refresh()

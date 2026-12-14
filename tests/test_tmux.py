@@ -152,7 +152,7 @@ def test_stop_without_the_plugin_notes_the_records_and_a_rotation_waits_for_the_
     new = c.trust.named("one").session
     assert new != A and A not in c.model.sessions and t.window(new) is not None
     [(_, mf)] = trash_ops.entries(c.fs)
-    assert mf["session_id"] == A and mf["reason"] == f"rotated to {new}"
+    assert mf.session_id == A and mf.reason == f"rotated to {new}"
 
 
 class _Plugin:

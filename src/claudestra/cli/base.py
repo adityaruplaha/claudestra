@@ -241,7 +241,7 @@ def _offer_migration(c: Context) -> None:
 
     from ..actions.config_migrate import ConfigMigrate, needed
 
-    if not needed(c.trust) or "migrate" in sys.argv[1:4]:
+    if not needed(c.trust.config) or "migrate" in sys.argv[1:4]:
         return
     ui.err.print(Text("claudestra's config is not all in the layout this claudestra writes:", style="yellow"))
     try:

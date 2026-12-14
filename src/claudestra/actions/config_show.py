@@ -11,10 +11,4 @@ class ConfigShow(ReadOnlyAction):
 
     def run(self) -> str:
         """The file as claudestra would write it, with names current."""
-        c = self.context
-        raw = trust_file.read(c.trust.trust_file)
-        for mc in raw["machines"].values():
-            for k in ("ssh", "autostart", "protected"):
-                if not mc.get(k):
-                    mc.pop(k, None)
-        return trust_file.emit(raw, c.name_of)
+        return trust_file.shown()

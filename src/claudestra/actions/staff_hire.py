@@ -50,9 +50,9 @@ class Hire(SessionAction):
             raise Refused(f"{s.id} is on the staff already")
         if not s.here and not self.new:
             raise Refused(f"{s.id} has no transcript on this machine; hire it where it lives")
-        old = staff_ops.dismissed(c.trust.config, s.id) or {}
+        old = staff_ops.dismissed(c.trust.config, s.id)
         host, home = c.machine.hostname, c.fs.home
-        folders = {str(h): v for h, v in (old.get("folder") or {}).items() if str(h).lower() != host.lower()}
+        folders = {h: v for h, v in (old.folders if old else {}).items() if h.lower() != host.lower()}
         here = self.folder or s.folder
         if here is None:
             raise Refused(f"the folder {s.id} is filed under is not known; give it with --folder")
@@ -60,10 +60,10 @@ class Hire(SessionAction):
         if not self.new and (why := transcript_problem(c.fs, host, s.id, here)):
             raise Refused(f"it cannot work in {here}: {why}")
         folders[host] = tilde(here, home)
-        name = check_name(self.name or old.get("name") or s.name or "")
+        name = check_name(self.name or (old.name if old else None) or s.name or "")
         if clash := next((f for f in c.trust.staff if f.name == name), None):
             raise Refused(f"the staffer {clash.session} is already named {name!r}; give another with --name")
-        description = (self.description or old.get("description") or "").strip()
+        description = (self.description or (old.description if old else None) or "").strip()
         if not description:
             raise NeedsDescription("a staffer's description says what it works on; give one with --description")
         self.plan = (name, folders, description, here)
@@ -90,9 +90,7 @@ class Hire(SessionAction):
     def run(self) -> None:
         c, s = self.context, self.session
         name, folders, description, _ = self.plan
-        d = staff_ops.dismissed_path(c.trust.config, s.id)
-        self.was_dismissed = d.read_text() if d.exists() else None
-        staff_ops.hire(c.trust.config, s.id, name, folders, description)
+        self.was_dismissed = staff_ops.hire(c.trust.config, s.id, name, folders, description)
         log(self.subject, "hire", s.id, f"as {name!r}")
 
     def undo(self) -> None:

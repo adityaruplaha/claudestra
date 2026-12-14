@@ -14,6 +14,7 @@ from claudestra.errors import Refused
 from claudestra.ops import migrate
 from claudestra.ops import open_items as items_ops
 from claudestra.ops import preferences as prefs
+from claudestra.ops.inspect import config_report
 from claudestra.portable import machine_id
 from claudestra.preferences import PREFERENCES
 
@@ -51,6 +52,11 @@ def test_upgrade_works_on_a_copy_and_a_step_that_cannot_read_the_file_says_so():
         layouts.TRUST.upgrade({"version": 1, "permissions": {"start": {"allow": 3}}})
 
 
+def _warnings() -> list[str]:
+    c = Context.current()
+    return config_report(c.fs, c.trust, HERE)[1]
+
+
 def test_an_older_preferences_file_is_read_through_its_steps_and_changes_only_after_its_migration(home: Home):
     _trust(home, other=False)
     home.acting(HUMAN)
@@ -59,21 +65,23 @@ def test_an_older_preferences_file_is_read_through_its_steps_and_changes_only_af
     p = prefs.path(home.config)
     p.write_text(f"version: 1\n{retired}: always\nwhen-away: wait\n")
     assert prefs.load(home.config)["when-away"] == "wait" and retired not in prefs.load(home.config)
-    assert any("config migrate" in line and retired in line for line in prefs.problems(home.config))
+    assert not prefs.problems(home.config)  # nothing in it fails to read; it is only old
     with pytest.raises(Refused, match="config migrate"):
         prefs.save(home.config, "when-away", "continue")
     Context.current().refresh()
-    assert needed(Context.current().trust)
+    assert needed(home.config)
+    assert any("preferences.yaml is version 1" in w and "config migrate" in w for w in _warnings())
     m = ConfigMigrate()
     m.check()
     assert m.describe()[0] == f"preferences.yaml: version 1 becomes version {layouts.PREFERENCES.version}"
+    assert any(retired in line for line in m.describe())
     before = p.read_text()
     m.perform()
     raw = yaml.safe_load(p.read_text())
     assert raw == {"version": layouts.PREFERENCES.version, "when-away": "wait"} and not prefs.problems(home.config)
     m.undo()
     assert p.read_text() == before
-    prefs.write(home.config, {"when-away": "wait"})
+    m.perform()
     prefs.save(home.config, "when-away", "continue")
     assert prefs.load(home.config)["when-away"] == "continue"
 

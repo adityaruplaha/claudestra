@@ -56,18 +56,8 @@ class StaffAutostart(Action):
         return [f"trust.yaml: {sid} ({self.context.name_of(sid) or '-'}) {how} at login on {self._host()}"]
 
     def run(self) -> None:
-        c, sid, host = self.context, self.object, self._host()
-
-        def edit(raw: dict) -> None:
-            mc = next(v for k, v in raw["machines"].items() if str(k).lower() == host.lower())
-            listed = mc.setdefault("autostart", [])
-            if self.add:
-                listed.append(sid)
-            else:
-                listed.remove(sid)
-
-        self.before = trust_file.change(c.trust.trust_file, edit, c.name_of)
+        self.before = trust_file.change(trust_file.set_autostart(self._host(), self.object, self.add))
 
     def undo(self) -> None:
-        trust_file.restore(self.context.trust.trust_file, self.before)
+        trust_file.restore(self.before)
         self.context.refresh()

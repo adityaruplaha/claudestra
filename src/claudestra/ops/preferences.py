@@ -1,79 +1,45 @@
-"""Reading and writing the user's preferences (docs/architecture.md §6.6): `preferences.yaml` in the config folder,
-kept in step between machines with the rest of it; what the preferences are is preferences.py's. `claudestra setup` asks each one; sessions read them with `claudestra
-preferences`, since the config folder is closed to them. "ask" leaves the choice to the user each time.
+"""Reading and setting the user's preferences (docs/architecture.md §6.6): `preferences.yaml` in the config folder,
+kept in step between machines with the rest of it, through the one declaration of the file (config.PREFERENCES);
+what the preferences are is preferences.py's. `claudestra setup` asks each one; sessions read them with
+`claudestra preferences`, since the config folder is closed to them. "ask" leaves the choice to the user each time.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
-import yaml
 from pydantic import ValidationError
 
-from .. import layouts, schema
+from .. import config
 from ..errors import Refused
-from ..portable import atomic_write_text
 from ..preferences import MODEL, PREFERENCES
 
-FILE = "preferences.yaml"
-VERSION = layouts.PREFERENCES.version  # preferences.yaml's layout (layouts.py)
+
+def path(config_dir: Path) -> Path:
+    return config_dir / config.PREFERENCES_FILE
 
 
-def path(config: Path) -> Path:
-    return config / FILE
+def load(config_dir: Path) -> dict[str, Any]:
+    """Each preference's value, or None where the user has not chosen yet or what is written is not a value it
+    takes. An older layout is read through its steps; a file that cannot be read, or a newer one, is refused."""
+    read = config.PREFERENCES.read(path(config_dir))
+    if read.value is None:
+        raise Refused(read.errors[0])
+    chosen = read.value.model_dump(by_alias=True)
+    return {key: chosen.get(key) for key in PREFERENCES}
 
 
-def read_raw(p: Path) -> dict:
-    """The file as plain data; one that cannot be read is refused."""
-    try:
-        raw = yaml.safe_load(p.read_text())
-    except (OSError, yaml.YAMLError) as e:
-        raise Refused(f"{p.name} cannot be read ({e})") from e
-    return raw if isinstance(raw, dict) else {}
-
-
-def _read(config: Path) -> tuple[dict, list[str]]:
-    """Each preference's value, None where it is not chosen or what is written is not a value it takes, and what
-    is wrong in the file as written. An older layout is read through its steps; a newer one is refused."""
-    p = path(config)
-    errors: list[str] = []
-    if not p.is_file():
-        return dict.fromkeys(PREFERENCES), errors
-    raw = read_raw(p)
-    version = layouts.PREFERENCES.version_of(raw)
-    raw, changed = layouts.PREFERENCES.upgrade(raw, p.name)
-    if version < VERSION:
-        errors.append(
-            f"{p.name} is version {version}; `claudestra config migrate` brings it to version {VERSION}"
-            + "".join(f"; {line}" for line in changed)
-        )
-    wording = {k: f"{{given!r}}, but it {pref.takes}, so it reads as not chosen" for k, pref in PREFERENCES.items()}
-    read = schema.read(MODEL, raw, p.name, errors, wording, lambda loc: loc[:1], "is not a preference")
-    values = read.model_dump(by_alias=True) if read else {}
-    return {k: values.get(k) for k in PREFERENCES}, errors
-
-
-def written_version(config: Path) -> int | None:
-    """The layout preferences.yaml is written in, or None where there is none."""
-    p = path(config)
-    return layouts.PREFERENCES.version_of(read_raw(p)) if p.is_file() else None
-
-
-def load(config: Path) -> dict:
-    """Each preference's value, or None where the user has not chosen yet."""
-    return _read(config)[0]
-
-
-def problems(config: Path) -> list[str]:
+def problems(config_dir: Path) -> list[str]:
     """What is wrong in the file as written: what cannot be read, a value a preference does not take, a key that is
     not a preference. `claudestra config check` reports them; setting a preference writes the file afresh."""
-    try:
-        return _read(config)[1]
-    except Refused as e:
-        return [f"{e}; setting a preference writes it afresh"]
+    read = config.PREFERENCES.read(path(config_dir))
+    if read.value is None:
+        return [f"{read.errors[0]}; setting a preference writes it afresh"]
+    return read.errors
 
 
-def check(key: str, value) -> None:
+def check(key: str, value: Any) -> None:
     if key not in PREFERENCES:
         raise Refused(f"no preference {key!r}; there are {', '.join(PREFERENCES)}")
     try:
@@ -82,40 +48,29 @@ def check(key: str, value) -> None:
         raise Refused(f"{key} {PREFERENCES[key].takes}, not {value!r}") from None
 
 
-def save(config: Path, key: str, value) -> None:
-    """Set one preference. The file is written in the current layout only, so an older one is migrated first, at
-    the user's terminal, and a newer one is left alone; one that cannot be read is kept aside and written afresh."""
+def save(config_dir: Path, key: str, value: Any) -> str | None:
+    """Set one preference, keeping the others that read; returns the file's text before, for an undo. The file is
+    written in the current layout only, so an older one is migrated first, at the user's terminal, and a newer one
+    is left alone; one that cannot be read is kept aside and written afresh."""
     check(key, value)
-    p = path(config)
-    try:
-        version = written_version(config)
-    except Refused:
-        version = None
+    p = path(config_dir)
+    read = config.PREFERENCES.read(p)
+    if read.text is not None and read.version is None:
         p.replace(p.with_name(p.name + ".unreadable"))
-    if version is not None and version > VERSION:
-        raise Refused(f"{p.name} is version {version}, newer than this claudestra; update claudestra")
-    if version is not None and version < VERSION:
-        raise Refused(
-            f"{p.name} is version {version}; the user brings it to version {VERSION} with `claudestra config "
-            "migrate` at a terminal before anything in it changes"
-        )
-    have = {k: v for k, v in load(config).items() if v is not None} if version is not None else {}
-    have[key] = value
-    write(config, have)
+    chosen = read.value.model_dump(by_alias=True) if read.value is not None else {}
+    config.PREFERENCES.write(p, MODEL.model_validate(chosen | {key: value}))
+    return read.text
 
 
-def write(config: Path, values: dict) -> None:
-    """The whole file, in the current layout, with the values given (each a preference's)."""
-    header = (
-        "# The user's preferences for claudestra; written by `claudestra setup` and `claudestra preferences set`.\n"
-    )
-    atomic_write_text(path(config), header + yaml.safe_dump({"version": VERSION, **values}, sort_keys=False))
+def restore(config_dir: Path, before: str | None) -> None:
+    """Put preferences.yaml back as it was before a preference was set."""
+    config.PREFERENCES.restore(path(config_dir), before)
 
 
-def device_scopes_bound(config: Path) -> bool:
+def device_scopes_bound(config_dir: Path) -> bool:
     """Whether a device scope stays on its own machine: yes until the user says no."""
     try:
-        return load(config).get("device-scopes-machine-bound") != "no"
+        return load(config_dir).get("device-scopes-machine-bound") != "no"
     except Refused:
         return True
 

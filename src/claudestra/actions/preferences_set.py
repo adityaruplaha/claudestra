@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from ..ops import preferences as prefs
-from ..portable import atomic_write_text
 from ..preferences import PREFERENCES
 from ..vocabulary import Kind
 from .base import Action
@@ -29,13 +28,7 @@ class SetPreference(Action):
         return [f"{prefs.path(self.context.trust.config)}: {self.object} = {self.value} ({meaning})"]
 
     def run(self) -> None:
-        p = prefs.path(self.context.trust.config)
-        self.before = p.read_text() if p.is_file() else None
-        prefs.save(self.context.trust.config, self.object, self.value)
+        self.before = prefs.save(self.context.trust.config, self.object, self.value)
 
     def undo(self) -> None:
-        p = prefs.path(self.context.trust.config)
-        if self.before is None:
-            p.unlink()
-        else:
-            atomic_write_text(p, self.before)
+        prefs.restore(self.context.trust.config, self.before)

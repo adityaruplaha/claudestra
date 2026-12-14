@@ -4,8 +4,8 @@ session. Only the staff file's name line changes. `audit --fix` takes it for eve
 from __future__ import annotations
 
 from ..errors import Refused, Unchanged
+from ..ops import staff as staff_ops
 from ..ops.common import log
-from ..trust import set_staff_name
 from ..vocabulary import Relation
 from .base import SessionAction
 from .permissions import Relations
@@ -33,7 +33,7 @@ class SetStaffName(SessionAction):
 
     def __init__(self, staffer):
         super().__init__(staffer)
-        self.old: str | None = None
+        self.before: str | None = None
 
     @property
     def staffer(self):
@@ -54,10 +54,10 @@ class SetStaffName(SessionAction):
 
     def run(self) -> None:
         st = self.staffer
-        self.old = st.staff_name
-        set_staff_name(st.staff_file.file, st.name)
-        log(self.subject, "fix-name", st.id, f"{self.old!r} -> {st.name!r}")
+        old = st.staff_name
+        self.before = staff_ops.set_name(st.staff_file.file, st.name)
+        log(self.subject, "fix-name", st.id, f"{old!r} -> {st.name!r}")
 
     def undo(self) -> None:
-        set_staff_name(self.staffer.staff_file.file, self.old)
+        staff_ops.restore(self.staffer.staff_file.file, self.before)
         self.context.refresh()

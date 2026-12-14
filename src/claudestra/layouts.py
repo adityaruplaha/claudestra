@@ -5,6 +5,8 @@ written in the file as `version` (a file without one is version 1), and an order
 file as plain data from version N to N+1 and saying what it changed. claudestra reads an older file by applying the
 steps in memory, so the rest of it reads only the current layout; `claudestra config migrate`, the user's, writes
 the files out at their current versions. A file newer than this claudestra reads is refused, naming the update.
+A kind's `ConfigFile` (config_file.py, declared in config.py) reads and writes its files through its layout, so a
+new version of a kind is its step here and the version beside it.
 
 This module imports nothing from the package but the refusal, so that whatever reads a config file can use it.
 """
@@ -161,4 +163,8 @@ PREFERENCES = Layout("preferences.yaml", "preferences", 3, {1: _preferences_1_to
 STAFF = Layout("staff files", "staff", 1, {})
 OPEN_ITEMS = Layout("open items", "open-items", 1, {})
 
+# The layouts of the config folder, which machines share: each machine's record says the newest of each it reads.
 LAYOUTS = (TRUST, STAFF, PREFERENCES, OPEN_ITEMS)
+
+# A trash entry's manifest stays on the machine that wrote it, so no record lists it.
+MANIFEST = Layout("trash manifests", "manifest", 1, {})

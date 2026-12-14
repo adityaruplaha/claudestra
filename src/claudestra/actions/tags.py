@@ -83,23 +83,13 @@ class Tags(Action):
         return [f"trust.yaml: {self.where}: tags {was} become {', '.join(self.after) or 'none'}"]
 
     def run(self) -> None:
-        c = self.context
-        host = (self.host or c.machine.hostname).lower()
-
-        def edit(raw: dict) -> None:
-            if self.is_folder:
-                mc = next(v for k, v in raw["machines"].items() if str(k).lower() == host)
-                listed = mc.setdefault("protected", [])
-                entry = next((e for e in listed if e["folder"] == self.written), None)
-                if entry is None:
-                    listed.append(entry := {"folder": self.written})
-                entry["tags"] = self.after
-                mc["protected"] = [e for e in listed if e["tags"]]
-            else:
-                raw["sessions"].setdefault(self.object, {})["tags"] = self.after
-
-        self.before = trust_file.change(c.trust.trust_file, edit, c.name_of)
+        if self.is_folder:
+            host = self.host or self.context.machine.hostname
+            edit = trust_file.set_folder_tags(host, self.written, self.after)
+        else:
+            edit = trust_file.set_session_tags(self.object, self.after)
+        self.before = trust_file.change(edit)
 
     def undo(self) -> None:
-        trust_file.restore(self.context.trust.trust_file, self.before)
+        trust_file.restore(self.before)
         self.context.refresh()

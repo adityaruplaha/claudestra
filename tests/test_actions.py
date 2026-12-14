@@ -118,21 +118,30 @@ def test_rename_a_stopped_session_as_slash_rename_does(home: Home):
     assert Session(A).name == "[x] new" and Staffer(A).staff_file.name == "[x] new"
 
 
-def test_rename_changes_only_the_drop_ins_name_line(home: Home):
-    """The rest of the staff file stays as its staffer wrote it: comments, quoting, folded text."""
+def test_rename_changes_only_the_name_line_of_a_staff_file_claudestra_wrote(home: Home):
     home.transcript(A, home.folder("w"))
+    home.acting(HUMAN, {})
+    Session(A).hire(name="old", description="Works on w, with: a colon.").perform()
     f = home.config / "staff.d" / f"{A}.yaml"
-    f.write_text(
-        f'# Written by the staffer itself.\nname: "old"\nfolder:\n  {HERE}: ~/w\ndescription: >-\n  Folded over\n  two lines.\n'
-    )
     before = f.read_text().splitlines()
-    home.acting(HUMAN)
     Session(A).rename('say "hi" [x]').perform()
     after = f.read_text().splitlines()
     assert [i for i, (x, y) in enumerate(zip(before, after, strict=True)) if x != y] == [1]
-    assert (
-        Staffer(A).staff_file.name == 'say "hi" [x]' and Staffer(A).staff_file.description == "Folded over two lines."
+    assert Staffer(A).staff_file.name == 'say "hi" [x]'
+
+
+def test_a_change_keeps_the_comments_of_a_staff_file_written_by_hand_and_what_it_says(home: Home):
+    """Its layout becomes claudestra's, which reads the same; its comments stay until `config migrate`."""
+    home.transcript(A, home.folder("w"))
+    f = home.config / "staff.d" / f"{A}.yaml"
+    f.write_text(
+        f'# Written by hand.\nname: "old"\nfolder:\n  {HERE}: ~/w\ndescription: >-\n  Folded over\n  two lines.\n'
     )
+    home.acting(HUMAN)
+    Session(A).rename("new").perform()
+    assert f.read_text().startswith("# Written by hand.\n")
+    sf = Staffer(A).staff_file
+    assert (sf.name, sf.folders, sf.description) == ("new", {HERE: "~/w"}, "Folded over two lines.")
 
 
 def test_rename_undo_puts_the_old_name_back(home: Home):
@@ -535,7 +544,7 @@ def test_a_failed_undo_does_not_hide_the_failure_or_stop_the_other_undos(home: H
 
 def test_hire_writes_the_staff_file_and_dismiss_moves_it_aside_with_its_scope_waiting(home: Home):
 
-    from claudestra.trust import STAFF_HEADER
+    from claudestra.config import STAFF
 
     w = home.folder("w")
     home.transcript(A, w)
@@ -544,7 +553,7 @@ def test_hire_writes_the_staff_file_and_dismiss_moves_it_aside_with_its_scope_wa
         Session(A).hire().perform()
     Session(A).hire(description="Works on w.").perform()
     f = home.config / "staff.d" / f"{A}.yaml"
-    assert f.read_text().startswith(STAFF_HEADER) and Staffer(A).staff_name == f"name-{A[:4]}"
+    assert f.read_text().startswith(STAFF.header) and Staffer(A).staff_name == f"name-{A[:4]}"
     assert Staffer(A).launch.folder == w and Staffer(A).staff_file.description == "Works on w."
     with pytest.raises(Refused, match="on the staff already"):
         Session(A).hire(description="again").perform()

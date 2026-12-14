@@ -6,8 +6,8 @@ write (docs/architecture.md §6.2)."""
 from __future__ import annotations
 
 from ..errors import Refused, Unchanged
+from ..ops import staff as staff_ops
 from ..ops.common import log
-from ..trust import update_staff_file
 from ..vocabulary import Relation
 from .base import SessionAction
 from .permissions import Relations
@@ -26,7 +26,7 @@ class Describe(SessionAction):
     def __init__(self, staffer, description: str):
         super().__init__(staffer)
         self.description = description.strip()
-        self.old: str | None = None
+        self.before: str | None = None
 
     @property
     def staffer(self):
@@ -46,10 +46,10 @@ class Describe(SessionAction):
 
     def run(self) -> None:
         st = self.staffer
-        self.old = st.staff_file.description
-        update_staff_file(st.staff_file.file, lambda raw: raw.__setitem__("description", self.description))
-        log(self.subject, "describe", st.id, f"{self.old!r} -> {self.description!r}")
+        old = st.staff_file.description
+        self.before = staff_ops.set_description(st.staff_file.file, self.description)
+        log(self.subject, "describe", st.id, f"{old!r} -> {self.description!r}")
 
     def undo(self) -> None:
-        update_staff_file(self.staffer.staff_file.file, lambda raw: raw.__setitem__("description", self.old))
+        staff_ops.restore(self.staffer.staff_file.file, self.before)
         self.context.refresh()

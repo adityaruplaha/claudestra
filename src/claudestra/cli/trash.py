@@ -35,13 +35,11 @@ def trash_list(ctx: typer.Context) -> Shown:
     return listing.Listing(
         [
             listing.Column("entry", lambda em: Text(em[0].name, style="cyan")),
-            listing.Column(
-                "title", lambda em: (em[1].get("title") or "-") if em[1] else Text("(no manifest)", style="red")
-            ),
+            listing.Column("title", lambda em: (em[1].title or "-") if em[1] else Text("(no manifest)", style="red")),
             listing.Column("trashed", lambda em: listing.trashed_at(em[1])),
             listing.Column("reason", lambda em: listing.trash_reason(em[1])),
         ],
-        lambda em: {"entry": em[0].name, "manifest": em[1]},
+        lambda em: {"entry": em[0].name, "manifest": em[1].model_dump(mode="json", by_alias=True) if em[1] else None},
     ).of(trash_ops.entries(c.fs))
 
 

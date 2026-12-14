@@ -242,12 +242,14 @@ def test_staff_autostart_at_a_terminal_ticks_the_staffers_that_start_at_login(
     """With no staffer named, the machine's staffers are listed with those that start at login ticked; what is
     ticked is what starts, each change its own."""
     from claudestra.cli import staff as staff_cli
-    from claudestra.ops import staff as staff_ops
+    from claudestra.config import STAFF
+    from claudestra.schema import StaffEntry
 
     for sid, name in [(A, "one"), (B, "two"), (C, "three")]:
         home.transcript(sid, home.folder("w"))
         f = home.staff_file(sid, name, {HERE: "~/w"})
-        f.write_text(staff_ops.emit(name, {HERE: "~/w"}, "test staffer", [], None))  # in claudestra's layout
+        entry = StaffEntry(name=name, folders={HERE: "~/w"}, description="test staffer")
+        f.write_text(STAFF.text(entry))  # in claudestra's layout
     home.trust(
         f"machines:\n  {HERE}:\n    home: {home.home}\n    machine_id: {portable_id()}\n    autostart: [{A}, {B}]\n"
     )

@@ -20,6 +20,7 @@ from claudestra.context import Context
 from claudestra.errors import Refused
 from claudestra.ops import audit
 from claudestra.ops import open_items as items_ops
+from claudestra.ops.inspect import config_report
 from claudestra.session import Session
 
 from conftest import HERE, HUMAN, A, B, C, D, Home
@@ -78,10 +79,28 @@ def test_a_manager_keeps_its_own_items_and_the_user_anyones(home: Home):
         add(B, "x")
     add(C, "the user adds to any manager's")
     OpenItemUpdate(ulid[-6:], {"state": "blocked", "waiting_on": "upstream"}).perform()
-    assert OpenItemGet(ulid[-8:]).perform()[1]["state"] == "blocked"
+    assert OpenItemGet(ulid[-8:]).perform()[1].state == "blocked"
     OpenItemDelete(ulid).perform()
     assert OpenItemsList(A).perform() == []
     assert not items_ops.path(home.config, A).exists()  # no items, no file
+
+
+@pytest.mark.parametrize("broken", ["items:\n  - title: no id\n", "items: [unclosed", "- a list\n", "items: 3\n"])
+def test_a_file_that_does_not_read_costs_only_its_own_manager(home: Home, broken: str):
+    c, _ = project(home)
+    kept = add(C, "the sub-manager's")
+    add(A, "mine")
+    items_ops.path(home.config, A).write_text(broken)
+    assert [i.id for _, i in OpenItemsList(everything=True).perform()] == [kept]
+    assert OpenItemGet(kept[-8:]).perform()[1].title == "the sub-manager's"
+    more = add(C, "and another")
+    assert [i.id for _, i in OpenItemsList(C).perform()] == [kept, more]
+    problems, _ = config_report(c.fs, c.trust, HERE)
+    assert [p for p in problems if "open-items.d" in p] and all(f"open-items.d/{A}.yaml" in p for p in problems)
+    for own in (lambda: OpenItemsList(A).perform(), lambda: add(A, "one more")):  # its own is fixed by hand first
+        with pytest.raises(Refused, match=f"open-items.d/{A}.yaml"):
+            own()
+    assert items_ops.path(home.config, A).read_text() == broken
 
 
 def test_list_follows_the_chain_of_command(home: Home):
@@ -90,15 +109,15 @@ def test_list_follows_the_chain_of_command(home: Home):
     held = add(A, "held by spec", held_by="spec")
     subs = add(C, "the sub-manager's", waiting_on="mgr")
     home.acting(mgr)
-    assert [i["id"] for _, i in OpenItemsList().perform()] == [mine, held]  # not the sub-manager's
+    assert [i.id for _, i in OpenItemsList().perform()] == [mine, held]  # not the sub-manager's
     home.acting(Caller("unscoped", B, "spec", 1))
-    assert [i["id"] for _, i in OpenItemsList().perform()] == [held]  # a specialist: what it holds
+    assert [i.id for _, i in OpenItemsList().perform()] == [held]  # a specialist: what it holds
     home.acting(HUMAN)
     with pytest.raises(Refused, match="no project of their own"):
         OpenItemsList().perform()
     assert len(OpenItemsList(everything=True).perform()) == 3
-    assert [i["id"] for _, i in OpenItemsList(everything=True, waiting_on="mgr").perform()] == [subs]
-    assert [i["id"] for _, i in OpenItemsSearch("SUB-MANAGER", everything=True).perform()] == [subs]
+    assert [i.id for _, i in OpenItemsList(everything=True, waiting_on="mgr").perform()] == [subs]
+    assert [i.id for _, i in OpenItemsSearch("SUB-MANAGER", everything=True).perform()] == [subs]
 
 
 def test_an_item_is_named_by_its_ulid_or_a_unique_ending(home: Home):
@@ -106,7 +125,7 @@ def test_an_item_is_named_by_its_ulid_or_a_unique_ending(home: Home):
     ulid = add(A, "x")
     with pytest.raises(Refused, match="6 or more"):
         OpenItemGet(ulid[-5:]).perform()
-    assert OpenItemGet(ulid.lower()[-6:]).perform()[1]["id"] == ulid
+    assert OpenItemGet(ulid.lower()[-6:]).perform()[1].id == ulid
 
 
 def test_reassign_moves_it_within_this_machine(home: Home):
@@ -114,9 +133,9 @@ def test_reassign_moves_it_within_this_machine(home: Home):
     ulid = add(A, "x")
     c = home.acting(mgr)
     OpenItemReassign(ulid, "spec").perform()  # within the project: held by the specialist
-    assert OpenItemsList(A).perform()[0][1]["held_by"] == B
+    assert OpenItemsList(A).perform()[0][1].held_by == B
     OpenItemReassign(ulid, "deep").perform()  # to the sub-manager's project, held by its specialist
-    assert OpenItemsList(A).perform() == [] and OpenItemsList(C).perform()[0][1]["held_by"] == D
+    assert OpenItemsList(A).perform() == [] and OpenItemsList(C).perform()[0][1].held_by == D
     far = "ffffffff-6666-4666-8666-666666666666"
     home.staff_file(far, "far", {"elsewhere": "~/f"})  # a manager on the other machine
     home.trust(
@@ -143,7 +162,7 @@ def test_a_failed_reassign_leaves_both_files(home: Home, monkeypatch: pytest.Mon
     with pytest.raises(OSError):
         OpenItemReassign(ulid, "sub").perform()
     monkeypatch.setattr(items_ops, "write", real)
-    assert [i["id"] for _, i in OpenItemsList(A).perform()] == [ulid] and OpenItemsList(C).perform() == []
+    assert [i.id for _, i in OpenItemsList(A).perform()] == [ulid] and OpenItemsList(C).perform() == []
 
 
 def test_audit_reports_items_no_one_keeps(home: Home):
@@ -174,7 +193,7 @@ def test_an_id_from_before_a_rotate_still_reaches_the_staffer(home: Home):
     c.refresh()
     assert c.trust.staffer_now(B).session == new
     c = home.acting(Caller("unscoped", new, "spec", 1))
-    assert [i["id"] for _, i in OpenItemsList().perform()] == [ulid]
+    assert [i.id for _, i in OpenItemsList().perform()] == [ulid]
     assert StaffHistoryList(new).perform()[0] == {
         "at": "2026-11-21T14:05:00+08:00",
         "event": "rotated",
