@@ -8,8 +8,8 @@ caller in this process handed the command line.
 
 The rules are the same for every question. Off a terminal, which is how a session runs claudestra, nothing is
 asked: a question that stands for a value refuses, naming what to give in its place. A question left unanswered
-(escape, ctrl-c) ends the command with status 130, having changed nothing (`Cancelled`); a yes or no left
-unanswered is a no.
+(escape, ctrl-c) ends the command with status 130, having changed nothing (`Cancelled`), and the command line
+says so on standard error; a yes or no left unanswered is a no.
 
 A question returns a value and does nothing else, so what follows it (an action, with its plan, its confirmation
 and its lock) is the command's. Another full-screen or inline question is a Textual app in a module of its own

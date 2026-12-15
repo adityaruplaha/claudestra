@@ -10,7 +10,7 @@ import pytest
 
 from claudestra import config
 from claudestra.caller import Caller
-from claudestra.cli import app, select
+from claudestra.cli import app, base, select
 from claudestra.context import Context
 from claudestra.ops import completion, guard, unit
 from claudestra.ops import preferences as prefs
@@ -130,7 +130,7 @@ def test_setup_describes_a_fresh_machine_and_grants_its_manager(home: Home, as_t
     # The migration of the staff file this test wrote by hand needs the machine described first, so it is not
     # offered, and a line says why; every step of setup itself ran.
     assert "refused" not in r.output
-    assert "claudestra's config is not migrated yet: this machine does not match trust.yaml" in r.output
+    assert base.NOT_MIGRATED in r.output
     t = config.load(HERE, home.home, home.config)
     assert t.machines[HERE.lower()].ssh == "u@here"
     assert t.scope(A) == "device" and t.autostart(HERE) == [A]

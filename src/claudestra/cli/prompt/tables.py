@@ -5,7 +5,8 @@ or a click changes the cell; Enter answers with every cell changed, and Escape o
 was. A cell shows whether it is on, and whether that is its default: `yes` or `-` at the default, `yes*` or `no*`
 away from it, as the lists that show the same switches mark them. One changed since the table opened is marked
 `▸`. A cell that cannot be changed is dimmed, an off one shown as `·`, and changing it rings the bell and says so
-under the table; where a row has no switch in a column the cell is empty.
+under the table; where a row has no switch in a column the cell is empty. A line under the table says what each
+mark means, and another what the cell under the cursor is.
 """
 
 from __future__ import annotations
@@ -25,6 +26,17 @@ from . import Switch, SwitchColumn, Switched, SwitchRow
 
 SHOWN = 20  # how many lines of the table show at once; the rest scroll
 CHANGED = "▸"
+# What the marks in the cells mean, under the table.
+LEGEND = Text.assemble(
+    ("yes", "green"),
+    " allowed   - not allowed   * not the default   ",
+    (CHANGED, "bold"),
+    " changed here   dimmed ",
+    ("yes", "dim"),
+    " or ",
+    ("·", "dim"),
+    " cannot change   blank: does not apply",
+)
 
 
 def cell(switch: Switch | None, on: bool) -> Text:
@@ -56,15 +68,18 @@ class Cells(DataTable):
 
 
 class Switches(App[Switched | None]):
-    """The table under its question, with a line about the cell the cursor is on. It returns each cell changed,
-    with whether it is on, or None."""
+    """The table under its question, with a line saying what the marks mean and one about the cell the cursor is
+    on. It returns each cell changed, with whether it is on, or None."""
 
+    # The table is as wide as its columns, and its header and row labels are on the terminal's own background
+    # rather than a panel's, so it reads as one plain table.
     CSS = """
     Screen { height: auto; }
     Screen:inline { border: none; }
-    #ask, #about, #hint { height: 1; }
-    #hint { color: $text-muted; }
-    #table { background: transparent; }
+    #ask, #legend, #about, #hint { height: 1; }
+    #legend, #hint { color: $text-muted; }
+    #table { background: transparent; width: auto; }
+    #table > .datatable--header, #table:focus > .datatable--header { background: transparent; background-tint: 0%; }
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -90,6 +105,7 @@ class Switches(App[Switched | None]):
         table = Cells(id="table", cursor_type="cell", header_height=lines)
         table.styles.max_height = SHOWN
         yield table
+        yield Static(LEGEND, id="legend")
         yield Static(id="about")
         yield Static(id="hint")
 
@@ -125,8 +141,10 @@ class Switches(App[Switched | None]):
         about = Text.assemble((row.about, "bold"), f", {column.about}: ", refused or state)
         self.query_one("#about", Static).update(about)
         count = len(self.changed)
-        applies = f"enter applies {count} change{'' if count == 1 else 's'}" if count else "enter leaves it as it is"
-        self.query_one("#hint", Static).update(Text(f"(arrows move, space or a click changes, {applies}, esc cancels)"))
+        enter = (
+            f"enter saves {count} change{'' if count == 1 else 's'}" if count else "enter leaves the rules as they are"
+        )
+        self.query_one("#hint", Static).update(Text(f"(arrows move, space or a click changes, {enter}, esc cancels)"))
 
     def switch(self, coordinate: Coordinate) -> None:
         """Change the cell at `coordinate`, where it holds a switch that may change."""

@@ -54,13 +54,15 @@ class Folders(DirectoryTree):
 class FolderPicker(App[str | None]):
     """The path under the question, and the folders it could go on to. It returns the path as typed, or None."""
 
+    # A tree takes what is left of its screen unless sized to its lines, and an inline screen leaves it one line;
+    # `auto`, under its `max_height`, shows as many folders as are listed, up to `SHOWN`.
     CSS = """
     Screen { height: auto; }
     Screen:inline { border: none; }
     #ask, #hint { height: 1; }
     #hint { color: $text-muted; }
     #path { border: none; height: 1; padding: 0; background: transparent; }
-    #folders { background: transparent; }
+    #folders { background: transparent; height: auto; }
     """
 
     BINDINGS: ClassVar[list[BindingType]] = [

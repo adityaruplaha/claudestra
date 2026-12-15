@@ -167,7 +167,8 @@ def deny(action: ActionArg = None, who: WhoArg = None, case: CaseOption = None) 
 def _switches(rules: dict[RuleName, Rule]) -> tuple[list[prompt.SwitchColumn], list[prompt.SwitchRow]]:
     """The rules as a table of switches: a row for each, a case under its command; a column for each relation, by
     its slug, then one for each kind a rule on anything else may hold, the user's shared with the relation. A switch
-    may change where the config may add what it is to the rule, or take it away."""
+    may change where the config may add what it is to the rule, or take it away; a rule anyone may take is allowed
+    in every column, and none of its switches changes."""
     every = cases()
     relations = Relation.named()
     by_kind = [r for r in rules.values() if isinstance(r, Kinds)]
@@ -188,13 +189,15 @@ def _switches(rules: dict[RuleName, Rule]) -> tuple[list[prompt.SwitchColumn], l
                 (Relation.USER.value if k is Kind.HUMAN else f"{KIND}{k.slug}"): (k.slug, k in now, k in rule.kinds)
                 for k in [Kind.HUMAN, *kinds]
             }
+        elif isinstance(rule, Anyone):  # allowed to every caller, which nothing in the config changes
+            held = {column.key: (column.key, True, True) for column in columns}
         switches = {
             column: prompt.Switch(on, default, fixed=slug not in (may_take if default else may_add))
             for column, (slug, on, default) in held.items()
         }
         case = every.get(name)
         return prompt.SwitchRow(
-            str(name), listing.rule(name, case), f"{name}: {case.about}" if case else str(name), switches
+            str(name), listing.rule_name(name, case), f"{name}: {case.about}" if case else str(name), switches
         )
 
     return columns, [row(name, rule) for name, rule in rules.items()]

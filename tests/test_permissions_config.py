@@ -329,7 +329,11 @@ def test_the_table_edits_permissions_as_allow_deny_and_reset_would_once_it_is_ap
     stop, purge = rows["session stop"].switches, rows["trash purge"].switches
     assert (stop["manager"].on, stop["manager"].default, stop["manager"].fixed) == (False, True, False)
     assert stop["user"].fixed and stop["login-over-autostart"].fixed  # never taken away, and never given
-    assert purge["user"].fixed and purge["kind:device"].fixed and not rows["audit --fix"].switches
+    assert purge["user"].fixed and purge["kind:device"].fixed
+    assert all(rows[str(n)].label.plain.strip() == n.case for n in perm.matrix() if n.case)  # said in the line
+    anyone = rows["audit --fix"].switches  # a rule anyone may take: allowed in every column, and fixed
+    assert anyone.keys() == {c.key for c in asked.switch_columns}
+    assert all(s.on and s.default and s.fixed for s in anyone.values())
     assert not rows["trash purge (moved copies)"].switches["kind:device"].fixed
     for said in (
         "trust.yaml: manager on session stop back to the default",

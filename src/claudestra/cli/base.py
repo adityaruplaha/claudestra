@@ -60,7 +60,8 @@ class Group(TyperGroup):
     """A command group which refuses --json for a command with no JSON form, rather than ignoring it, which gives a
     usage error as JSON under --json, and which is the one place a refusal that ends a command becomes its exit:
     the reason on standard error, as JSON under --json, and status 1. A refusal of one thing among several a
-    command acts on is that thing's, in the command's `Changes`, and does not end it."""
+    command acts on is that thing's, in the command's `Changes`, and does not end it. A question left unanswered
+    ends the command here too, saying so, with its own status."""
 
     def main(
         self,
@@ -98,6 +99,8 @@ class Group(TyperGroup):
             raise fail(str(e)) from None
         except Refused as e:
             raise fail(f"refused: {e}") from None
+        except prompt.Cancelled as e:
+            raise fail("cancelled; nothing changed", e.exit_code) from None
 
     def resolve_command(self, ctx: ClickContext, args: list[str]) -> Any:
         name, cmd, rest = super().resolve_command(ctx, args)
@@ -229,19 +232,23 @@ def _keep_record(c: Context) -> None:
     _aside("keep this machine's record of the layouts it reads", keep, (OSError,))
 
 
+# The reason can run to several lines; `config migrate --dry-run` gives it in full, as its refusal.
+NOT_MIGRATED = "the config is not migrated yet; `claudestra config migrate --dry-run` says why"
+
+
 def _offer_migration(c: Context) -> None:
     """An older trust.yaml, or a staff file claudestra did not write, is offered its migration before the command
     runs, on standard error so the command's own output stays as it is; declined, the command runs on, and
     anything that would change trust.yaml refuses until it is migrated. It is offered only where it could be
     taken: where the migration is refused (the caller may not, or another machine does not read the new layout
-    yet) a terminal gets one dim line saying so, and anything else nothing."""
+    yet) a terminal gets one dim line saying so and naming the command that says why, and anything else nothing."""
     if not needed(c.trust.config):
         return
     try:
         ConfigMigrate().perform(lambda plan: False)
-    except Refused as e:
+    except Refused:
         if output.asking():
-            ui.err.print(Text(f"claudestra's config is not migrated yet: {e}", style="dim"))
+            ui.err.print(Text(NOT_MIGRATED, style="dim"))
         return
     offer = output.Changes(console=ui.err)
     offer.say(Text("claudestra's config is not all in the layout this claudestra writes:", style="yellow"))

@@ -223,9 +223,16 @@ def tags(c, sid: str, s=None) -> Text:
 def rule(name: RuleName, case: CaseRule | None) -> Text:
     """A who-may-do-what rule: a command by its words; a case of it, indented under it, by its name and what it
     covers."""
+    named = rule_name(name, case)
+    return named + Text(f"  {case.about}", style="dim") if case else named
+
+
+def rule_name(name: RuleName, case: CaseRule | None) -> Text:
+    """A rule by its name alone, for a table that says elsewhere what a case covers: a command by its words; a case
+    of it, indented under it, by its name."""
     if case is None:
         return Text(name.command, style="bold")
-    return Text.assemble("  ", (str(case.case), "bold"), (f"  {case.about}", "dim"))
+    return Text.assemble("  ", (str(case.case), "bold"))
 
 
 # --- the same rows, for shell completion ----------------------------------------------------------------

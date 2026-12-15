@@ -230,6 +230,11 @@ def said(table: tables.Switches) -> str:
 def test_a_table_of_switches_shows_each_as_it_stands_against_its_default_and_enter_alone_changes_none():
     async def nothing(pilot: Pilot, table: tables.Switches) -> None:
         assert said(table) == "session stop, the user: allowed, the default; cannot be changed"
+        assert "enter leaves the rules as they are" in str(table.query_one("#hint", Static).render())
+        legend = str(table.query_one("#legend", Static).render())
+        assert all(mark in legend for mark in ("yes", "-", "*", tables.CHANGED, "·", "blank"))
+        cells = table.query_one(DataTable)
+        assert cells.size.width == cells.virtual_size.width < table.size.width  # as wide as its columns
 
     answer, rows = switched(nothing)
     assert answer == {}
@@ -242,7 +247,7 @@ def test_space_changes_the_switch_under_the_cursor_and_marks_it_and_again_puts_i
         assert said(table) == "session stop, a manager: allowed, the default"
         await pilot.press("down", "right", "space", "space", "space")
         assert said(table) == "tags, a device scope: allowed, unlike the default"
-        assert "2 changes" in str(table.query_one("#hint", Static).render())
+        assert "enter saves 2 changes" in str(table.query_one("#hint", Static).render())
 
     answer, rows = switched(changing)
     assert answer == {("stop", "manager"): True, ("tags", "kind:device"): True}
@@ -373,6 +378,20 @@ def test_what_is_typed_narrows_the_folders_and_tab_takes_the_one_pointed_at(tree
         await settled(pilot, picker)
 
     assert folder(tree, completing) == f"{tree}/Documents/Tools"
+
+
+def test_the_list_shows_each_folder_listed_up_to_its_limit(tree):
+    for n in range(folders.SHOWN + 2):
+        (tree / "many" / f"f{n:02}").mkdir(parents=True)
+
+    async def shown(pilot: Pilot, picker: folders.FolderPicker) -> None:
+        listing = picker.query_one(folders.Folders)
+        assert listing.size.height == len(listed(picker)) < folders.SHOWN
+        await pilot.press(*"many/")
+        await settled(pilot, picker)
+        assert listing.size.height == folders.SHOWN < len(listed(picker))
+
+    folder(tree, shown)
 
 
 def test_a_dot_typed_lists_the_hidden_folders_and_escape_leaves_the_question_unanswered(tree):

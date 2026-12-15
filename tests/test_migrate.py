@@ -8,7 +8,7 @@ import yaml
 
 from claudestra import checks, layouts
 from claudestra.actions.config_migrate import ConfigMigrate, needed
-from claudestra.cli import app
+from claudestra.cli import app, base
 from claudestra.context import Context
 from claudestra.errors import Refused
 from claudestra.ops import migrate
@@ -156,6 +156,17 @@ def test_migrate_waits_for_every_other_machine_to_read_the_new_layout(home: Home
     with pytest.raises(Refused, match=f"(?i){OTHER}: .*update claudestra there"):
         ConfigMigrate().perform()
     assert yaml.safe_load((home.config / "trust.yaml").read_text())["version"] == 1
+
+
+def test_a_migration_that_cannot_be_taken_is_one_line_at_a_terminal_and_config_migrate_says_why(
+    home: Home, as_the_user, at_terminal
+):
+    _trust(home, version=1)
+    r = run(app, ["preferences", "list"])
+    assert r.exit_code == 0, r.output
+    assert base.NOT_MIGRATED in r.stderr.splitlines() and OTHER not in r.stderr
+    why = run(app, ["config", "migrate", "--dry-run"])
+    assert why.exit_code == 1 and f"{OTHER}: no record of what it reads" in why.stderr
 
 
 def test_doctor_warns_while_another_machine_has_left_no_record(home: Home):

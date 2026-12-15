@@ -3,6 +3,8 @@ under pytest), the preamble every changing command runs, and the output."""
 
 from __future__ import annotations
 
+import json
+
 from claudestra.caller import Caller
 from claudestra.cli import app
 from claudestra.context import Context
@@ -53,10 +55,13 @@ def test_menu_asks_for_what_a_command_requires_before_running_it(home: Home, at_
     assert at_terminal.asked[1].message == "Text:"
 
 
-def test_cancelled_picker_changes_nothing(home: Home, at_terminal: Scripted):
+def test_a_cancelled_question_ends_the_command_saying_so_and_under_json_as_json(home: Home, at_terminal: Scripted):
     home.transcript(A, home.folder("w"))
-    at_terminal.answer(None)
-    assert run(app, ["session", "show"]).exit_code == 130
+    at_terminal.answer(None, None)
+    r = run(app, ["session", "show"])
+    assert r.exit_code == 130 and r.stderr == "cancelled; nothing changed\n" and r.stdout == ""
+    r = run(app, ["session", "show", "--json"])
+    assert r.exit_code == 130 and json.loads(r.stderr) == {"error": "cancelled; nothing changed"} and r.stdout == ""
 
 
 def test_confirmation(home: Home, as_the_user, at_terminal: Scripted):
