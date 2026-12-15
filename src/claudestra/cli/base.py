@@ -252,8 +252,10 @@ def _offer_migration(c: Context) -> None:
         return
     offer = output.Changes(console=ui.err)
     offer.say(Text("claudestra's config is not all in the layout this claudestra writes:", style="yellow"))
-    if offer.offer("config migrate", ConfigMigrate(), "Migrate it now?", yes_takes=False) is None:
-        offer.say(Text("not migrated", style="dim"))
+    offer.offer("config migrate", ConfigMigrate(), "Migrate it now?", yes_takes=False)
+    change = offer.changes[-1]
+    if not change.refused:
+        offer.say(Text("migrated", style="green") if change.done else Text("not migrated", style="dim"))
 
 
 def _remind(c: Context) -> None:

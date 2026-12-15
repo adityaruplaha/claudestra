@@ -169,6 +169,21 @@ def test_a_migration_that_cannot_be_taken_is_one_line_at_a_terminal_and_config_m
     assert why.exit_code == 1 and f"{OTHER}: no record of what it reads" in why.stderr
 
 
+def test_a_migration_offered_before_a_command_says_whether_it_was_taken(home: Home, as_the_user, at_terminal):
+    _trust(home, version=1)
+    p = migrate.record_path(home.config, OTHER)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(yaml.safe_dump({"claudestra": "0.9.0", "reads": dict(migrate.ours("x")["reads"])}))
+    home.prompter.every("confirm", False)
+    declined = run(app, ["preferences", "list"])
+    assert declined.exit_code == 0 and "not migrated" in declined.stderr.splitlines()
+    assert yaml.safe_load((home.config / "trust.yaml").read_text())["version"] == 1
+    home.prompter.every("confirm", True)
+    taken = run(app, ["preferences", "list"])
+    assert taken.exit_code == 0 and "migrated" in taken.stderr.splitlines() and "not migrated" not in taken.stderr
+    assert yaml.safe_load((home.config / "trust.yaml").read_text())["version"] == layouts.TRUST.version
+
+
 def test_doctor_warns_while_another_machine_has_left_no_record(home: Home):
     _trust(home)
     home.acting(HUMAN)
