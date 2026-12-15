@@ -21,7 +21,7 @@ export type Command = {
 }
 
 // The claudestra these commands are, which the plugin pins.
-export const VERSION = '0.6.2'
+export const VERSION = '0.7.0'
 
 // The flags every command takes after its name: for JSON, for no question asked, and for a dry run.
 export const GLOBAL: { json: string[]; yes: string[]; dry: string[] } = {"json": ["--json"], "yes": ["--yes", "-y"], "dry": ["--dry-run", "-n"]}
