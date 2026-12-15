@@ -118,7 +118,7 @@ A session tagged `no-trash` can only be trashed by you. With several sessions, `
 
 `clost machine list` shows the machines in `trust.yaml`, and `machine add` and `machine remove` (you only) describe a machine there or take it out. Run `machine add` on a machine to describe it, since its home and derived ID are worked out there; to describe another machine, give the `--home` and `--machine-id` that `machine add` printed there.
 
-`clost session send SESSION HOST` and `session fetch SESSION HOST` (you only) move a stopped session to or from another machine over SSH. Only a machine with an `ssh` address in `trust.yaml` accepts connections, so run the transfer from the other machine. The destination folder comes from the staffer's staff file for that machine, or from `--to`. `send` asks you to type the session's full ID. A session tagged `machine-bound` or `folder-bound` never leaves its machine. `--copy-memory` copies the project's auto-memory too.
+`clost session send SESSION HOST` and `session fetch SESSION HOST` (you only) move a stopped session to or from another machine over SSH. Only a machine with an `ssh` address in `trust.yaml` accepts connections, so run the transfer from the other machine. The destination folder comes from the staffer's staff file for that machine, or from `--to`, which the staff file then records. `send` asks you to type the session's full ID. A session tagged `machine-bound` or `folder-bound` never leaves its machine. `--copy-memory` copies the project's auto-memory too.
 
 ## Permissions
 

@@ -69,7 +69,10 @@ class Fetch(Action):
 
     def apply(self, plan: Plan) -> transfer.TransferPlan:
         c = self.context
-        return transfer.fetch(c.fs, c.machine.hostname, self.transport(), self.subject.describe(), plan.facts)
+        sf = c.trust.staff_file(self.object)
+        return transfer.fetch(
+            c.fs, c.machine.hostname, self.transport(), self.subject.describe(), plan.facts, sf.file if sf else None
+        )
 
     def logged(self, plan: Plan, result: transfer.TransferPlan) -> Logged:
         return Logged(self.object, json.dumps(transfer.moved(result, self.context.machine.hostname).written()))

@@ -261,6 +261,7 @@ class Fetching:
     listing: tuple[str, ...]  # every file of the session on the other machine
     stores: tuple[str, ...]  # its stores there, which go to that machine's trash
     slug: str  # where it is filed there
+    names_folder: bool  # the folder here was given, so the staff file's follows it
 
 
 def plan_fetch(
@@ -334,12 +335,15 @@ def plan_fetch(
         theirs = {r[len(prefix) :]: there_sha.get(r) for r in mem if r.startswith(prefix)}
         names = memory_ops.plan({n: h for n, h in theirs.items() if h}, memory_ops.local(fs, dslug))
         plan.memory = {memory_ops.rel(homes[0], n): memory_ops.rel(dslug, n) for n in names}
-    return Fetching(plan, tuple(listing), tuple(probe["stores"]), homes[0])
+    return Fetching(plan, tuple(listing), tuple(probe["stores"]), homes[0], dest_folder is not None)
 
 
-def fetch(fs: ClaudeFS, host: str, t: Transport, by: str, fetching: Fetching) -> TransferPlan:
+def fetch(
+    fs: ClaudeFS, host: str, t: Transport, by: str, fetching: Fetching, staff_file: Path | None = None
+) -> TransferPlan:
     """Carry out a fetch as planned: copy the session's files here, checked on arrival, then trash the copy
-    there; the plan, with the cwd fields it rewrote. `by` is who fetches it, for the other machine's log."""
+    there; the plan, with the cwd fields it rewrote. `by` is who fetches it, for the other machine's log.
+    `staff_file` is the session's, where it is on the staff: its folder here follows one that was given."""
     plan, listing = fetching.plan, list(fetching.listing)
     sid, src, dest = plan.session_id, plan.src_folder, Path(plan.dest_folder)
     staging = Context.current().paths.staging / f"{portable.stamp()}-{sid}"
@@ -376,6 +380,8 @@ def fetch(fs: ClaudeFS, host: str, t: Transport, by: str, fetching: Fetching) ->
     finally:
         if staging.exists():
             remove_tree(staging)
+    if staff_file and fetching.names_folder:
+        staff_ops.set_folder(staff_file, host, dest, fs.home)
     done = replace(plan, cwd_changes=rewritten)
     t.helper({"action": "log", "entry": moved(done, host).model_copy(update={"caller": by}).written()})
     if plan.memory:

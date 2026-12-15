@@ -211,8 +211,10 @@ def test_send_and_fetch_as_actions(home: Home, tmp_path: Path, monkeypatch: pyte
     with pytest.raises(Refused, match="fetch is for the user"):
         Fetch(A, host=HERE, src=str(far_home / "dest"), dest=home.folder("work")).perform()
     c = home.acting(HUMAN)
-    Fetch(A, host=HERE, src=str(far_home / "dest"), dest=home.folder("work")).perform()
+    (elsewhere := home.home / "elsewhere").mkdir()
+    Fetch(A, host=HERE, src=str(far_home / "dest"), dest=elsewhere).perform()
     assert Session(A).here
+    assert c.trust.staff_file(A).folders[HERE] == "~/elsewhere"  # a folder given is the staff file's from then on
     f.write_text(f.read_text() + f"sessions:\n  {A}:\n    scope: device\n")  # a device scope stays on its machine
     c.refresh()
     with pytest.raises(Refused, match="bound to its own machine"):
