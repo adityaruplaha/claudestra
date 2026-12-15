@@ -13,7 +13,7 @@ from pathlib import Path
 from claudestra import vocabulary
 from claudestra.actions import permissions as perm
 from claudestra.actions.base import Action
-from claudestra.vocabulary import Relation
+from claudestra.vocabulary import Kind, Relation
 
 DESIGN = Path(__file__).resolve().parents[1] / "docs/design.md"
 COLUMNS = {
@@ -68,19 +68,19 @@ def test_the_tables_match_what_each_action_declares():
 
 
 def test_the_delegations_match_what_each_rule_may_be_given():
-    """The table of what the config may add to a rule otherwise the user's alone matches the code, and every
-    other rule otherwise the user's alone can be given nothing."""
+    """The table of what the config may add to a rule otherwise the user's alone, or the user's and the login
+    unit's, matches the code, and every other such rule can be given nothing."""
     rules = perm.matrix()
     kinds = {"a device scope": {"device"}, "a device scope (adding only)": {"device"}}
     written = {}
     for row in _table(
-        "- **Adding, to an action that is otherwise the user's alone:** only these, each of them by a device scope, for its own machine and the staffers on it:"
+        "- **Adding, to an action that is otherwise the user's alone, or the user's and the login unit's:** only these, each of them by a device scope, for its own machine and the staffers on it:"
     )[2:]:
         cell = row[1].replace(" (folder scope only)", "")
         written[row[0]] = kinds.get(cell) or {COLUMNS[c.strip()] for c in cell.split(",")}
     for verb, r in rules.items():
         default = getattr(r, "allowed", None) or getattr(r, "kinds", None) or set()
-        if default <= {Relation.USER, "human"} and not isinstance(r, perm.Anyone):
+        if default <= {Relation.USER, Kind.HUMAN, Kind.LOGIN} and not isinstance(r, perm.Anyone):
             assert set(r.grantable) == written.get(str(verb), set()), verb
 
 

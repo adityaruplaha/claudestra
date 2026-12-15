@@ -44,7 +44,7 @@ export const COMMANDS: Command[] = [
       {"name": "session", "kind": "argument", "type": "string", "many": false, "required": false, "help": "Only what was done to this session."},
       {"name": "last", "kind": "option", "type": "string", "many": false, "required": false, "help": "How many entries to show, newest last.", "flags": ["--last"]},
     ] },
-  {"path": ["autostart"], "help": "Start this machine's autostart staffers, as trust.yaml lists them; the login unit runs this at login.", "json": true, "parameters": [
+  {"path": ["autostart"], "help": "Start this machine's autostart staffers, as trust.yaml lists them; the login unit runs this at login. The user's and the login unit's, and a device scope's where the user allows it, which starts those of them it may.", "json": true, "parameters": [
       {"name": "claude", "kind": "option", "type": "string", "many": false, "required": false, "help": "The claude to run, by exact path (the login unit records it); the user's or the login unit's only.", "flags": ["--claude"]},
     ] },
   {"path": ["tags"], "help": "The tags on folders and sessions: list them, or change one target's at a terminal, or change them with --add, --remove or --set.", "json": true, "parameters": [

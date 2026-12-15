@@ -104,7 +104,7 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 - For `staff hire` and `session spawn`, the columns give the relation the caller would have to the new staffer.
 - A case of a command with a rule of its own is named as the command with the case after it in brackets, and follows that rule instead of the command's. Rotating a staffer that has a scope follows `staff rotate (scoped staffer)`. Rotating one with tags of its own or a place in autostart, and no scope, follows `staff rotate`; its rotation still rewrites `trust.yaml`, so a session makes it only for a staffer on its own machine.
 - `staff rotate` only logs a rotation, for a stopped staffer; its next start carries it out, so who may rotate is settled when the rotation is logged, and whoever starts the staffer needs only the `session start` rule.
-- A start by `claudestra autostart` follows `session start (autostart)`, the only rule that allows the login unit, so the login unit starts this machine's autostart staffers and nothing else.
+- A start by `claudestra autostart` follows `session start (autostart)`, the only rule that allows the login unit, so the login unit starts this machine's autostart staffers and nothing else. Running `autostart` at all follows the rule `autostart` (below): a device scope you allow it starts each autostart staffer that `session start (autostart)` lets it start, and the command reports each other one as refused. Its own session is left out, since it is running.
 - `trash restore (own folder)` is the rule `trash restore` applies to a manager, based on the folder the trashed session worked in. By default it allows no one.
 - Only you can start, stop, or rename a session that is not on the staff.
 
@@ -116,7 +116,7 @@ The D: manager, D: unmanaged, D: managed and D: device relations hold only over 
 | session attach, session fetch, trash purge, trash purge (moved copies), trash purge (rotated sessions), preferences set, uninstall | the user |
 | install login-unit, install remote-control | the user |
 | tags, machine, permissions, config migrate | the user |
-| --claude | the user, or the login unit |
+| autostart, --claude | the user, or the login unit |
 
 `--claude` names the claude that runs the sessions a command starts, in place of the one on `PATH`. Which program runs a session decides what that session is, so only you and the login unit may name one, and the config cannot give it to anyone else.
 
@@ -150,7 +150,7 @@ The config has limits, so that no session can extend its own reach or act on the
 
 - **Taking away:** you can deny any relation or kind except your own.
 - **Adding, to an action on a session:** you can allow any relation except the login unit's. `session send` cannot be delegated.
-- **Adding, to an action that is otherwise the user's alone:** only these, each of them by a device scope, for its own machine and the staffers on it:
+- **Adding, to an action that is otherwise the user's alone, or the user's and the login unit's:** only these, each of them by a device scope, for its own machine and the staffers on it:
 
 | Rule | The config may also allow |
 | :--- | :--- |
@@ -160,9 +160,10 @@ The config has limits, so that no session can extend its own reach or act on the
 | tags | a device scope (adding only) |
 | trash purge (moved copies) | a device scope |
 | trash purge (rotated sessions) | a device scope |
+| autostart | a device scope |
 | trash restore (own folder) | Manager |
 
-- **Fixed:** the config cannot change restricted mode, the rule that sessions cannot act on themselves, who may give `--claude` or start a session as the login unit (which say who a session is, so nothing may grant them), the `permissions` section itself, giving or taking away device scope, `machine`, `config migrate`, removing a tag, or `session attach`, `session fetch`, `session send`, `install login-unit`, `install remote-control`, `uninstall`, and `preferences set`.
+- **Fixed:** the config cannot change restricted mode, the rule that sessions cannot act on themselves, who may give `--claude` or start a session as the login unit (which say who a session is, so nothing may grant them), the login unit's place in `autostart`, the `permissions` section itself, giving or taking away device scope, `machine`, `config migrate`, removing a tag, or `session attach`, `session fetch`, `session send`, `install login-unit`, `install remote-control`, `uninstall`, and `preferences set`.
 
 ## 5. Files and settings
 

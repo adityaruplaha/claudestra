@@ -9,13 +9,14 @@ import json
 import pytest
 import typer
 
+from claudestra.actions.autostart import Autostart
 from claudestra.caller import Caller
 from claudestra.cli import app, session, ui
 from claudestra.errors import Refused
 from claudestra.ops import summary
 from claudestra.vocabulary import Kind
 
-from conftest import HERE, HUMAN, A, B, C, D, Home, Scripted, aged, run
+from conftest import HERE, HUMAN, A, B, C, D, Home, Scripted, aged, argv, run
 
 
 def test_which_claude_runs(home: Home):
@@ -65,6 +66,43 @@ def staffed(home: Home, as_the_user):
     home.trust(
         (home.config / "trust.yaml").read_text() + f"sessions:\n  {A}:\n    scope: folder\n  {C}:\n    scope: device\n"
     )
+
+
+def test_autostart_is_a_device_scopes_only_where_the_user_allows_it(home: Home, staffed, server):
+    """`autostart` is the user's and the login unit's. Allowed a device scope, it starts each autostart staffer
+    `session start (autostart)` lets it start, reports each other one refused, and leaves itself out, since it is
+    running; a manager or a specialist is refused whatever the device scope is allowed."""
+    tmp, _ = server
+    trust = (home.config / "trust.yaml").read_text()
+    home.trust(trust.replace("    home:", f"    autostart: [{A}, {B}, {C}]\n    home:", 1))
+    device = Caller(Kind.DEVICE, C, "device", 1)
+    for caller in (HUMAN, Caller(Kind.LOGIN)):
+        home.acting(caller)
+        assert Autostart().perform() == [A, B, C]
+    home.acting(device)
+    r = run(app, ["autostart", "-y"])
+    assert r.exit_code == 1 and "refused: autostart is for the user at a terminal or login" in r.output
+
+    home.acting(HUMAN)
+    assert run(app, ["permissions", "allow", "autostart", "device", "-y"]).exit_code == 0
+    for caller in (home.manager(A, "manager", home.home / "w"), Caller(Kind.UNSCOPED, B, "worker", 1)):
+        home.acting(caller)
+        r = run(app, ["autostart", "-y"])
+        assert r.exit_code == 1 and "refused: autostart is for a device-scope session" in r.output
+    home.acting(device)
+    r = run(app, ["autostart", "-y", "--json"])
+    assert r.exit_code == 1  # one of them refused
+    changes = {ch["target"]: ch for ch in json.loads(r.stdout)["changes"]}
+    assert set(changes) == {"manager", "worker"}  # not the device scope itself
+    assert changes["manager"]["done"] and A in argv(tmp)
+    assert "relation to it is device over a managed specialist" in changes["worker"]["refused"]
+
+    home.acting(HUMAN)
+    for name in ("manager", "worker"):
+        assert run(app, ["staff", "autostart", name, "off", "-y"]).exit_code == 0
+    home.acting(device)
+    r = run(app, ["autostart", "-y"])
+    assert r.exit_code == 1 and f"autostarts nothing on {HERE} but the session calling" in r.output
 
 
 def test_staff_list_as_a_table_a_tree_and_json(home: Home, staffed):

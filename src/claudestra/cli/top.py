@@ -189,5 +189,6 @@ def log(
 
 @app.command()
 def autostart(ctx: typer.Context, claude: ClaudePath = None) -> Changes:
-    """Start this machine's autostart staffers, as trust.yaml lists them; the login unit runs this at login."""
+    """Start this machine's autostart staffers, as trust.yaml lists them; the login unit runs this at login. The
+    user's and the login unit's, and a device scope's where the user allows it, which starts those of them it may."""
     return lifecycle(ctx.obj, [], stop=False, start=True, autostart=True, claude=claude)

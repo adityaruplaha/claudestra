@@ -88,7 +88,7 @@ const PLUGINS = 'the plugin runs it itself when a session starts'
 export const ABSENT: Record<string, string> = {
   help: 'the tools describe themselves',
   version: 'the plugin asks for the version itself',
-  autostart: "the login unit's",
+  autostart: "the login unit's and the user's, and a device scope's only where the user allows it",
   setup: TERMINAL,
   uninstall: USERS,
   'session attach': TERMINAL,

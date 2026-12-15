@@ -11,6 +11,7 @@ from typing import Annotated
 import typer
 from rich.text import Text
 
+from ..actions.autostart import Autostart
 from ..actions.session_attach import Attach
 from ..actions.session_compact import Compact
 from ..actions.session_fetch import Fetch
@@ -213,13 +214,15 @@ LINE = select.FreeText("Text:", "the line to type")
 
 
 def _sessions(c: Context, refs: list[str], autostart: bool, chooser: select.Sessions | None = None) -> list[Session]:
-    """The sessions named, or this machine's autostart staffers, or those picked at a terminal."""
+    """The sessions named, or this machine's autostart staffers but the caller (`Autostart`, which refuses whoever
+    may not run it), or those picked at a terminal."""
     if autostart:
         if refs:
             raise fail("autostart takes no names")
-        found: list[Session] = [Staffer.find(sid) for sid in c.trust.autostart(c.machine.hostname)]
+        found: list[Session] = [Staffer.find(sid) for sid in Autostart().perform()]
         if not found:
-            raise fail(f"trust.yaml autostarts nothing on {c.machine.hostname}")
+            only_caller = " but the session calling" if c.trust.autostart(c.machine.hostname) else ""
+            raise fail(f"trust.yaml autostarts nothing on {c.machine.hostname}{only_caller}")
         return found
     return (chooser or RESTARTABLE).get(refs or None)
 

@@ -447,7 +447,7 @@ def test_every_changing_action_declares_who_may_take_it():
         "machine", "permissions", "preferences set", "config migrate",
         "install guard", "install completion", "install login-unit", "install remote-control", "uninstall",
         "audit --fix", "staff rotate (scoped staffer)", "trash purge (moved copies)", "trash purge (rotated sessions)",
-        "trash restore (own folder)", "session start (autostart)", "--claude",
+        "trash restore (own folder)", "session start (autostart)", "--claude", "autostart",
     }  # fmt: skip
     # the audit's fixes are each authorized as their own verb; the guard and completion only add; restoring a
     # specialist is no one's by default, only a manager's where trust.yaml allows it
