@@ -47,6 +47,13 @@ class Orphan(AuditError):
     report = "orphans"  # a store or folder with no transcript behind it
 
 
+class EmptyProjectFolder(AuditError):
+    """A project folder under ~/.claude/projects/ that holds nothing at all, as a move, a trash or a send leaves
+    once it has taken a session's files away. One that holds anything, even with no sessions, is an Orphan."""
+
+    report = "orphans"
+
+
 class Stale(AuditError):
     report = "stale"  # a pid file, key or socket of a process that is gone
 

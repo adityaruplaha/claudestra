@@ -34,7 +34,7 @@ export const COMMANDS: Command[] = [
     ] },
   {"path": ["audit"], "help": "What needs attention: forks, subagent copies, links, redirects, orphans, stale state. Read-only but for --fix, whose result is the fix's.", "json": true, "parameters": [
       {"name": "reports", "kind": "argument", "type": "string", "many": true, "required": false, "help": "Reports to run: names, staff, open-items, two-homes, runs, forks, subagents, links, redirects, orphans, stale, jobs, slugs, config. Default: all."},
-      {"name": "fix", "kind": "option", "type": "boolean", "many": false, "required": false, "help": "Fix the trivial drift found: staffers' staff file names following their sessions' titles.", "flags": ["--fix"]},
+      {"name": "fix", "kind": "option", "type": "boolean", "many": false, "required": false, "help": "Fix the trivial drift found: staffers' staff file names following their sessions' titles, and project folders that hold nothing removed.", "flags": ["--fix"]},
     ] },
   {"path": ["doctor"], "help": "Check on this machine every fact about Claude Code's files that claudestra relies on (docs/architecture.md §3).", "json": true, "parameters": [
       {"name": "names", "kind": "argument", "type": "string", "many": true, "required": false, "help": "Checks to run: machine, login-unit, guard, remote-control, config-sync, versions, pid-files, proc-start, slug-rule, transcript-ids, record-types, env-session-id, bridge-ids, subagents, jobs, claude-agents. Default: all."},

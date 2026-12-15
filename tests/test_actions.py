@@ -446,14 +446,14 @@ def test_every_changing_action_declares_who_may_take_it():
         "open-items add", "open-items update", "open-items delete", "open-items reassign",
         "machine", "permissions", "preferences set", "config migrate",
         "install guard", "install completion", "install login-unit", "install remote-control", "uninstall",
-        "audit --fix", "staff rotate (scoped staffer)", "trash purge (moved copies)", "trash purge (rotated sessions)",
+        "audit --fix", "remove-empty-project-folder", "staff rotate (scoped staffer)", "trash purge (moved copies)", "trash purge (rotated sessions)",
         "trash restore (own folder)", "session start (autostart)", "--claude", "autostart",
     }  # fmt: skip
-    # the audit's fixes are each authorized as their own verb; the guard and completion only add; restoring a
-    # specialist is no one's by default, only a manager's where trust.yaml allows it
-    assert all(
-        R[v] for v in R if v not in ("audit --fix", "install guard", "install completion", "trash restore (own folder)")
-    )
+    # the audit's fixes are each authorized as their own verb; an empty project folder holds nothing to lose; the
+    # guard and completion only add; restoring a specialist is no one's by default, only a manager's where
+    # trust.yaml allows it
+    anyones = ("audit --fix", "remove-empty-project-folder", "install guard", "install completion")
+    assert all(R[v] for v in R if v not in (*anyones, "trash restore (own folder)"))
     assert R["session send"] == {Relation.USER} and R["trash restore"] == {"human", "device"}
 
 
@@ -492,6 +492,68 @@ def test_audit_fix_brings_drop_in_names_into_step(home: Home):
     assert len(FixAudit().perform().lines) == 1 and Staffer(C).staff_file.name == "b"
     assert Audit(["names"]).perform()["names"] == []
     del lab
+
+
+def test_audit_fix_removes_an_empty_project_folder_and_undo_makes_it_again(home: Home):
+    """A project folder left holding nothing is its own finding; a dry run leaves it, the fix removes it and logs
+    the removal under its own verb, and undoing the removal makes the folder again."""
+    from claudestra.actions.audit import Audit
+    from claudestra.actions.fix_audit import FixAudit
+    from claudestra.actions.remove_empty_project_folder import RemoveEmptyProjectFolder
+    from claudestra.audit_errors import EmptyProjectFolder
+    from claudestra.ops.common import read_log
+
+    empty = home.projects / "-home-u-gone"
+    empty.mkdir()
+    home.acting(HUMAN)
+    [found] = Audit(["orphans"]).perform()["orphans"]
+    assert isinstance(found, EmptyProjectFolder) and found.subject == empty.name
+    assert FixAudit(["orphans"]).perform(no) is None
+    assert no.plan == [f"remove the empty project folder {empty.name}"] and empty.is_dir()
+    FixAudit(["orphans"]).perform()
+    assert not empty.exists() and Audit(["orphans"]).perform()["orphans"] == []
+    assert [(e.action, e.subject) for e in read_log()][-1] == ("remove-empty-project-folder", empty.name)
+    empty.mkdir()
+    removal = RemoveEmptyProjectFolder(empty.name)
+    removal.perform()
+    removal.undo()
+    assert empty.is_dir() and not any(empty.iterdir())
+
+
+@pytest.mark.parametrize("left", ["notes.txt", ".hidden", "some-folder/"])
+def test_a_project_folder_holding_anything_is_reported_and_left(home: Home, left: str):
+    from claudestra.actions.audit import Audit
+    from claudestra.actions.fix_audit import FixAudit, fix_of
+    from claudestra.actions.remove_empty_project_folder import RemoveEmptyProjectFolder
+    from claudestra.audit_errors import Orphan
+
+    folder = home.projects / "-home-u-gone"
+    folder.mkdir()
+    (folder / left.rstrip("/")).mkdir() if left.endswith("/") else (folder / left).write_text("kept")
+    home.acting(HUMAN)
+    [found] = Audit(["orphans"]).perform()["orphans"]
+    assert isinstance(found, Orphan) and found.subject == folder.name and fix_of(found) is None
+    with pytest.raises(Refused, match="not there, or holds something"):
+        RemoveEmptyProjectFolder(folder.name).perform()
+    FixAudit(["orphans"]).perform()
+    assert (folder / left.rstrip("/")).exists()
+
+
+def test_audit_fix_leaves_the_empty_project_folder_of_a_session_that_runs(home: Home):
+    """A session that runs and has not written its transcript yet files it in its folder's project folder, which
+    may be empty until then."""
+    from claudestra.actions.fix_audit import FixAudit
+    from claudestra.portable import slug
+
+    home.transcript(A, home.folder("w"))
+    home.staff_file(A, "a", {HERE: "~/w"})
+    empty = home.projects / slug(home.home)  # where the caller below runs
+    empty.mkdir()
+    home.acting(Caller("unscoped", A, "a"))
+    FixAudit(["orphans"]).perform()
+    assert empty.is_dir()
+    assert FixAudit(["orphans"]).perform(no) is None
+    assert any(f"skip {empty.name}: session {A} runs in {home.home}" in line for line in no.plan)
 
 
 # --- claudestra trust ---------------------------------------------------------------------------------

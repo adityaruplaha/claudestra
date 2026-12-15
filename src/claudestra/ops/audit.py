@@ -14,6 +14,7 @@ from pathlib import Path
 from ..audit_errors import (
     AuditError,
     BrokenRedirect,
+    EmptyProjectFolder,
     Fork,
     LostStaffer,
     ManyRuns,
@@ -33,6 +34,7 @@ from ..model import Model
 from ..trust import Trust
 from ..vocabulary import Awaited
 from . import open_items as items_ops
+from . import project_folders
 from . import trash as trash_ops
 
 
@@ -159,7 +161,8 @@ def runs(fs: ClaudeFS, m: Model) -> list[AuditError]:
 
 
 def orphans(fs: ClaudeFS, m: Model) -> list[AuditError]:
-    """Leftovers with no transcript: session folders, keyed store entries, set-aside copies."""
+    """Leftovers with no transcript: session folders, keyed store entries, set-aside copies, and project folders
+    that hold no sessions, of which those holding nothing at all are told apart."""
     out = []
     for slug_name, d in fs.session_dirs():
         if not (d.parent / f"{d.name}.jsonl").exists():
@@ -183,8 +186,11 @@ def orphans(fs: ClaudeFS, m: Model) -> list[AuditError]:
             # A memory/ folder, even an empty one, is where auto-memory for that folder goes (and may
             # be a configured auto-memory folder), so only a project folder without one is left over.
             # A `.session-aliases` redirect marks a workspace's other folder, whose sessions are filed
-            # under the first folder's slug, so a folder holding one is not left over.
-            if (
+            # under the first folder's slug, so a folder holding one is not left over. One that holds
+            # nothing at all is a finding of its own, which `audit --fix` removes.
+            if project_folders.empty(d):
+                out.append(EmptyProjectFolder(d.name, "project folder that holds nothing"))
+            elif (
                 d.is_dir()
                 and not any(d.glob("*.jsonl"))
                 and not (d / "memory").is_dir()

@@ -1,9 +1,10 @@
 """`claudestra audit --fix`: fix the trivial drift the audit finds, as a development tool's --fix does.
 
 `FIXES` names each kind of audit error claudestra can fix safely, with the action that fixes it: a staffer's
-staff file name following its session's title (NameMismatch). A folder change is only reported, never
-followed, since following one could widen a manager's reach. Each fix is authorized on its own; the ones
-the caller may take run together, all or nothing, and the rest are reported as skipped, with the reason.
+staff file name following its session's title (NameMismatch), and a project folder that holds nothing removed
+(EmptyProjectFolder). A folder change is only reported, never followed, since following one could widen a
+manager's reach. Each fix is authorized on its own; the ones the caller may take run together, all or nothing,
+and the rest are reported as skipped, with the reason.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from ..audit_errors import AuditError, NameMismatch
+from ..audit_errors import AuditError, EmptyProjectFolder, NameMismatch
 from ..errors import Refused
 from ..ops.common import Logged, Undo
 from ..plan import Did, Plan, note
@@ -20,6 +21,7 @@ from ..session import Staffer
 from .audit import Audit
 from .base import Action
 from .permissions import Anyone
+from .remove_empty_project_folder import RemoveEmptyProjectFolder
 from .set_staff_name import SetStaffName
 from .steps import Part, Steps
 
@@ -31,9 +33,16 @@ def _name_follows_title(error: AuditError) -> Action | None:
         return None  # off the staff since the audit read it
 
 
+def _empty_folder_removed(error: AuditError) -> Action:
+    return RemoveEmptyProjectFolder(error.subject)
+
+
 # The kinds of audit error claudestra fixes, each with what makes the action that fixes one of them. That action
 # is one that can be put back (`reversible`), since the fixes of one audit are made all or nothing.
-FIXES: dict[type[AuditError], Callable[[AuditError], Action | None]] = {NameMismatch: _name_follows_title}
+FIXES: dict[type[AuditError], Callable[[AuditError], Action | None]] = {
+    NameMismatch: _name_follows_title,
+    EmptyProjectFolder: _empty_folder_removed,
+}
 
 
 def fix_of(error: AuditError) -> Action | None:

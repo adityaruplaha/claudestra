@@ -26,7 +26,7 @@ The command is `claudestra`, also installed as the shorter `clost`, which this d
 | `clost whoami` | Who claudestra takes you to be, your scope, your manager, and what you may do. |
 | `clost permissions list` | The rule for every action that changes something, with your `trust.yaml` changes marked `*`. |
 | `clost doctor` | Checks every fact about Claude Code's files that claudestra relies on, and its own setup. |
-| `clost audit` | What needs attention: forks, subagent copies, links, orphans, stale state, and staffers whose conversation is gone. `--fix` fixes what is safe to fix. |
+| `clost audit` | What needs attention: forks, subagent copies, links, orphans, stale state, and staffers whose conversation is gone. `--fix` fixes what is safe to fix: it brings a staffer's name into step with its session's title, and removes a project folder that holds nothing. |
 | `clost config check` | `trust.yaml`, the staff files, and `preferences.yaml`, checked against this machine. |
 | `clost config show` | `trust.yaml` as claudestra reads it, with each session's current name. |
 | `clost log [SESSION]` | What claudestra has done on this machine: who did what to which session, and when. |

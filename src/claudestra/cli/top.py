@@ -90,7 +90,9 @@ def audit(
     fix: Annotated[
         bool,
         typer.Option(
-            "--fix", help="Fix the trivial drift found: staffers' staff file names following their sessions' titles."
+            "--fix",
+            help="Fix the trivial drift found: staffers' staff file names following their sessions' titles, and "
+            "project folders that hold nothing removed.",
         ),
     ] = False,
 ) -> Shown | Changes:

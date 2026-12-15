@@ -26,7 +26,7 @@ It consists of a command-line tool, `claudestra` (also installed as `clost`), an
 - If any Claude process is in the calling chain, claudestra runs in restricted mode and refuses every action reserved for you, regardless of who the caller appears to be.
 - A session cannot act on itself, except to update its own name, description, and staff history, and, for a manager, its own open items.
 - One action on one thing happens in full or not at all. If any part of it is refused, such as a tag that `--set` would remove, the whole action is refused, and one that fails partway through is undone where it can be. The same action applied to several things, such as stopping several sessions, is a separate action on each: claudestra does the ones it may, and says which it refused and why.
-- Only `purge` deletes anything, and by default only you can run it. Removing a session moves it to claudestra's trash, and you can restore it exactly as it was.
+- Only `purge` deletes anything, and by default only you can run it. Removing a session moves it to claudestra's trash, and you can restore it exactly as it was. `audit --fix` removes a project folder of Claude Code's only while it is empty: such a folder holds nothing to delete.
 - Each session's conversation lives under one folder on one machine. A second copy is a fork, and no claudestra operation creates one.
 - claudestra has no database. It reads Claude Code's files on every command and reads them again just before making a change.
 - Claude Code's file format is internal and can change with any release. claudestra checks every fact it relies on, on the machine where it runs (`claudestra doctor`), and refuses to run a command whose checks fail.
