@@ -81,4 +81,5 @@ class SSHTransport(Transport):
         self._rsync(f"{staging}/", f"{self.target}:.claude/", rels)
 
     def pull(self, rels: list[str], staging: Path) -> None:
+        staging.mkdir(parents=True, exist_ok=True)  # rsync makes the last folder of its destination, and no more
         self._rsync(f"{self.target}:.claude/", f"{staging}/", rels)
