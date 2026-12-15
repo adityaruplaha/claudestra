@@ -420,11 +420,11 @@ $ claudestra session list
     "last_active": "<TIME>",
     "claude_versions": [],
     "outdated": false,
-    "size_bytes": 343,
+    "size_bytes": <SIZE>,
     "started": null,
     "compactions": 0,
     "last_compaction": null,
-    "since_compaction_bytes": 343,
+    "since_compaction_bytes": <SIZE>,
     "context_tokens": null
   },
   {
@@ -441,11 +441,11 @@ $ claudestra session list
     "last_active": "<TIME>",
     "claude_versions": [],
     "outdated": false,
-    "size_bytes": 343,
+    "size_bytes": <SIZE>,
     "started": null,
     "compactions": 0,
     "last_compaction": null,
-    "since_compaction_bytes": 343,
+    "since_compaction_bytes": <SIZE>,
     "context_tokens": null
   },
   {
@@ -462,11 +462,11 @@ $ claudestra session list
     "last_active": "<TIME>",
     "claude_versions": [],
     "outdated": false,
-    "size_bytes": 343,
+    "size_bytes": <SIZE>,
     "started": null,
     "compactions": 0,
     "last_compaction": null,
-    "since_compaction_bytes": 343,
+    "since_compaction_bytes": <SIZE>,
     "context_tokens": null
   }
 ]

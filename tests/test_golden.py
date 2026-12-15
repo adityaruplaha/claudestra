@@ -38,6 +38,7 @@ class Record:
         self.out: list[str] = []
 
     def named(self, text: str) -> str:
+        text = re.sub(r"\x1b\[[\d;]*m", "", text)  # colour, which some environments force on a usage error
         text = text.replace(str(self.home.root), "<TMP>").replace(portable.slug(self.home.root), "<TMP>")
         text = text.replace(portable.machine_id(), "<MACHINE-ID>").replace(HERE, "<HOST>")
         text = text.replace(sys.executable, "<PYTHON>")
@@ -53,6 +54,7 @@ class Record:
         text = re.sub(r"\bpid(\"?:?) \d+", r"pid\1 <PID>", text)
         text = re.sub(r"@\d+", "@<N>", text)
         text = re.sub(r"\d+(\.\d+)? ?(B|kB|MB)\b", "<SIZE>", text)
+        text = re.sub(r"(_bytes\": )\d+", r"\1<SIZE>", text)  # a transcript's size varies with the folder's path
         return re.sub(r"\b\d+ (min|s|h|d) ago", r"<AGO>", text)
 
     def go(self, *args: str, table: bool = False) -> None:
