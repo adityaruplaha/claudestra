@@ -33,6 +33,7 @@ from ..model import Model
 from ..trust import Trust
 from ..vocabulary import Awaited
 from . import open_items as items_ops
+from . import trash as trash_ops
 
 
 def forks(fs: ClaudeFS, m: Model) -> list[AuditError]:
@@ -242,13 +243,16 @@ def slugs(fs: ClaudeFS, m: Model) -> list[AuditError]:
 
 
 def config(fs: ClaudeFS, m: Model) -> list[AuditError]:
-    """~/.claude.json project entries whose folder is gone, and lastSessionIds with no transcript."""
+    """~/.claude.json project entries whose folder is gone, and lastSessionIds with no transcript. Claude Code
+    keeps a lastSessionId until the folder's next session ends, so one that names a session in the trash is as
+    expected, and is left out."""
     out = []
+    trashed = {mf.session_id for _, mf in trash_ops.entries(fs) if mf}
     for path, entry in (fs.claude_json().get("projects", {}) or {}).items():
         if not Path(path).is_dir():
             out.append(StaleConfig(path, "~/.claude.json entry for a folder that is gone"))
         last = entry.get("lastSessionId") if isinstance(entry, dict) else None
-        if isinstance(last, str) and UUID.match(last) and last not in m.sessions:
+        if isinstance(last, str) and UUID.match(last) and last not in m.sessions and last not in trashed:
             out.append(StaleConfig(path, f"lastSessionId {last} has no transcript"))
     return out
 

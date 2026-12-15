@@ -32,6 +32,18 @@ def as_unscoped(home: Home) -> None:
 # --- each changing command: its plan, a dry run that changes nothing, and a real run where cheap ---------
 
 
+def test_audit_reports_a_last_session_no_one_knows_and_not_one_in_the_trash(home: Home, as_the_user):
+    """Claude Code keeps a folder's last session until the next one there ends, so one claudestra trashed is as
+    expected; one that is nowhere is reported."""
+    w, x = home.folder("w"), home.folder("x")
+    aged(home.transcript(A, w))
+    assert run(app, ["trash", "add", A, "--recent-minutes", "0", "-y"]).exit_code == 0
+    entries = {str(w): {"lastSessionId": A}, str(x): {"lastSessionId": B}}
+    (home.home / ".claude.json").write_text(json.dumps({"projects": entries}))
+    r = run(app, ["audit", "config"])
+    assert f"lastSessionId {B} has no transcript" in r.output and A not in r.output
+
+
 def test_move_and_trash_and_restore_and_purge(home: Home, as_the_user, tmp_path: Path):
     w, x = home.folder("w"), home.folder("x")
     tr = aged(home.transcript(A, w))
